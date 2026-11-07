@@ -75,6 +75,9 @@ fn status_records_read_with_head() {
     let main = Head {
         branch: Some("main".into()),
         commit: Some("1a2b".into()),
+        upstream: Some("origin/main".into()),
+        ahead: 1,
+        behind: 0,
     };
     assert_eq!(head, main);
     let record = |x, y, path: &str, from: Option<&str>| Record {
@@ -480,4 +483,5 @@ fn a_folder_discards_in_one_call_a_kind_and_names_a_partial_failure() {
 }
 
 mod diffs;
+mod remote;
 mod worktrees;

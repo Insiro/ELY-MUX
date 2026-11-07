@@ -8,9 +8,9 @@ use ely_gpui_component::{
     layout::ScrollArea,
     lists::GitStatus,
     overlays::{ConfirmDialog, Dialog},
-    primitives::{Icon, IconName, Severity},
+    primitives::{IconName, Severity},
     theme::{ActiveTheme, ControlSize, TextSize},
-    typography::{Caption, Ellipsis},
+    typography::Caption,
 };
 use gpui::{
     App, Context, Div, FontWeight, IntoElement, ParentElement, Render, SharedString, Styled,
@@ -101,7 +101,7 @@ pub(super) fn loss(change: &Change, section: ChangeSection) -> &'static str {
 }
 
 /// HEAD's name: its branch, or its commit's short id while detached.
-fn head(repo: &Repo) -> (IconName, String) {
+pub(super) fn head(repo: &Repo) -> (IconName, String) {
     match (&repo.branch, &repo.commit) {
         (Some(branch), _) => (IconName::GitBranch, branch.clone()),
         (None, Some(commit)) => (
@@ -137,7 +137,7 @@ fn heading(words: SharedString, cx: &App) -> Div {
 
 impl GitPanel {
     /// The header's switch between a flat list and a folder tree.
-    fn tree_button(&self, cx: &Context<Self>) -> IconButton {
+    pub(super) fn tree_button(&self, cx: &Context<Self>) -> IconButton {
         let (icon, words) = match self.tree {
             true => (IconName::List, "et.git.as_list"),
             false => (IconName::Folder, "et.git.as_tree"),
@@ -229,18 +229,8 @@ impl Render for GitPanel {
             }
             State::Read(repo, commits, graph) => (repo, commits.clone(), graph.clone()),
         };
-        let theme = cx.theme();
-        let (icon, name) = head(repo);
-        let branch = div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .px_2()
-            .text_size(theme.text_size(TextSize::Sm))
-            .font_weight(FontWeight::MEDIUM)
-            .child(Icon::new(icon).color(theme.colors.fg_muted))
-            .child(div().flex_1().min_w_0().child(Ellipsis::new(name.clone())))
-            .child(self.tree_button(cx));
+        let (_, name) = head(repo);
+        let branch = self.branch_row(repo, cx);
         let error = self.error.as_ref().map(|(what, said)| {
             let dismiss = cx.entity();
             Alert::new("git-error", Severity::Danger, text(cx, what, &[]))
@@ -312,6 +302,7 @@ impl Render for GitPanel {
             .child(body)
             .children(self.diff_dialog(cx))
             .children(self.discard_dialog(cx))
+            .children(self.publish_dialog(cx))
     }
 }
 
@@ -384,12 +375,9 @@ mod tests {
         };
         let mut repo = Repo {
             top: PathBuf::from("/r"),
-            branch: None,
-            commit: None,
-            conflicted: Vec::new(),
             staged: changes(2),
             unstaged: changes(LISTED),
-            untracked: Vec::new(),
+            ..Repo::default()
         };
         assert_eq!(cut(&repo), None);
         repo.unstaged = changes(LISTED + 100);
@@ -403,10 +391,7 @@ mod tests {
             top: PathBuf::from("/r"),
             branch: branch.map(Into::into),
             commit: Some("1a2b3c4d5e6f".into()),
-            conflicted: Vec::new(),
-            staged: Vec::new(),
-            unstaged: Vec::new(),
-            untracked: Vec::new(),
+            ..Repo::default()
         };
         assert_eq!(
             head(&repo(Some("main"))),

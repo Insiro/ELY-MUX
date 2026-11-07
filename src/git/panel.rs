@@ -16,6 +16,7 @@ use super::{Change, Repo};
 use crate::settings::SettingsStore;
 
 mod grouped;
+mod sync;
 mod tree;
 mod view;
 
@@ -86,6 +87,11 @@ pub struct GitPanel {
     opening: Task<()>,
     /// The last action asked; each waits for the one before it.
     acting: Task<()>,
+    /// The network call running, apart from `acting`; one at a time.
+    syncing: Task<()>,
+    busy: bool,
+    /// A branch without upstream asked to go to origin.
+    publishing: Option<String>,
     _language: Subscription,
     _settings: Subscription,
 }
@@ -120,6 +126,9 @@ impl GitPanel {
             reading: Task::ready(()),
             opening: Task::ready(()),
             acting: Task::ready(()),
+            syncing: Task::ready(()),
+            busy: false,
+            publishing: None,
             _language: cx.observe_global::<I18n>(Self::speak),
             _settings: cx.observe_global::<SettingsStore>(|panel, cx| {
                 let tree = SettingsStore::get(cx).git_tree;
@@ -168,6 +177,7 @@ impl GitPanel {
             }
             self.folder = folder.to_path_buf();
             (self.error, self.diff, self.discarding) = (None, None, None);
+            self.publishing = None;
             self.opening = Task::ready(());
             cx.notify();
         }
