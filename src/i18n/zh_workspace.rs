@@ -164,6 +164,17 @@ pub const MESSAGES: &[(&str, &str)] = &[
         "其中 {count} 个文件未暂存的改动会丢失，其中 {new} 个新文件会被删除。",
     ),
     ("et.appearance.panel_scale", "右侧栏大小"),
+    ("et.store.restored_screen", "已恢复的屏幕，{when}"),
+    ("et.terminal.restore_screen", "恢复标签页屏幕"),
+    (
+        "et.terminal.restore_screen_hint",
+        "把每个普通标签页的屏幕和最后 200 行以未加密的纯文本保存在 workspace.json 中，标签页唤醒时以暗色重新显示。Claude 和 Codex 标签页改为恢复其对话。",
+    ),
+    ("et.codex.close_title", "关闭 Codex 标签页？"),
+    (
+        "et.codex.close_body",
+        "Codex 仍在其中运行；关闭标签页会结束它。之后可以用 codex resume 恢复该会话。",
+    ),
     ("et.agents.title", "跟踪 Claude 和 Codex 会话"),
     (
         "et.agents.hint",

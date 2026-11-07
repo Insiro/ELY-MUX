@@ -200,8 +200,12 @@ impl Workspace {
             }
             Asking::CloseClaude { id } => {
                 let id = *id;
-                let title = text(cx, "et.claude.close_title", &[]);
-                let message = text(cx, "et.claude.close_body", &[]);
+                let codex = self.index(id).and_then(|at| self.tabs[at].term());
+                let (title, message) = match codex.is_some_and(|s| s.codex.is_some()) {
+                    true => ("et.codex.close_title", "et.codex.close_body"),
+                    false => ("et.claude.close_title", "et.claude.close_body"),
+                };
+                let (title, message) = (text(cx, title, &[]), text(cx, message, &[]));
                 ConfirmDialog::new("close-claude", title, message, closed)
                     .confirm(text(cx, "et.claude.close_confirm", &[]))
                     .destructive()

@@ -129,6 +129,12 @@ impl SettingsWindow {
             |settings, on| settings.right_click_paste = on,
         );
         let ely = switch(&this, "ely", settings.ely, |settings, on| settings.ely = on);
+        let screen = switch(
+            &this,
+            "restore_screen",
+            settings.restore_screen,
+            |settings, on| settings.restore_screen = on,
+        );
         let drag = switch(
             &this,
             "drag_sessions",
@@ -150,6 +156,11 @@ impl SettingsWindow {
                 SettingsRow::new(word("et.terminal.right_click_paste"))
                     .description(word("et.terminal.right_click_paste_hint"))
                     .control(right),
+            )
+            .row(
+                SettingsRow::new(word("et.terminal.restore_screen"))
+                    .description(word("et.terminal.restore_screen_hint"))
+                    .control(screen),
             )
             .row(
                 SettingsRow::new(word("et.terminal.drag_sessions"))

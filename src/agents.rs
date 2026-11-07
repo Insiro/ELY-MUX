@@ -72,8 +72,12 @@ pub fn parse(line: &str) -> Option<Started> {
         }
     };
     let payload = line.get("payload").and_then(Value::as_object)?;
-    let event = payload.get("hook_event_name").and_then(Value::as_str);
-    if event.is_some_and(|event| event != "SessionStart") {
+    // Codex may spell the event in camel or snake case.
+    let event = ["hook_event_name", "hookEventName"]
+        .iter()
+        .find_map(|key| payload.get(*key).and_then(Value::as_str));
+    let start = |event: &str| event.replace('_', "").eq_ignore_ascii_case("sessionstart");
+    if event.is_some_and(|event| !start(event)) {
         log::debug!("agents: {agent:?}'s {event:?} passes by");
         return None;
     }

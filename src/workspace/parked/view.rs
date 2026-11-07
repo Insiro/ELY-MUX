@@ -21,7 +21,7 @@ use crate::{
 };
 
 /// How long ago `saved` was, in words.
-fn ago(saved: u64, cx: &App) -> String {
+pub(super) fn ago(saved: u64, cx: &App) -> String {
     let n = |n: i64| n.to_string();
     match time::age(time::now(), saved as i64) {
         Age::Now => text(cx, "et.parked.age_now", &[]),

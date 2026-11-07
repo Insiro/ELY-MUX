@@ -201,17 +201,40 @@ pub(in crate::workspace) fn parts(
 /// A tab as `workspace.json` keeps it: a session where it started, not where it is; a document by its path.
 pub(in crate::workspace) fn saved(body: &Body, cx: &App) -> SavedTab {
     match body {
-        Body::Term(session) => SavedTab::Terminal {
-            name: session.name.clone(),
-            shell: session.shell.clone(),
-            args: session.args.clone(),
-            // An agent resumes where it reported, since its session belongs to that folder.
-            folder: (session.agent_folder.clone()).or_else(|| session.start.clone()),
-            claude: session.claude.clone(),
-            codex: session.codex.clone(),
-        },
+        Body::Term(session) => {
+            let on = crate::settings::SettingsStore::get(cx).restore_screen;
+            let read = || session.terminal.read(cx).saved_screen();
+            let now = crate::usage::time::now().max(0) as u64;
+            let (screen, screen_at) = kept_screen(on, session.agent(), read, now);
+            SavedTab::Terminal {
+                name: session.name.clone(),
+                shell: session.shell.clone(),
+                args: session.args.clone(),
+                // An agent resumes where it reported, since its session belongs to that folder.
+                folder: (session.agent_folder.clone()).or_else(|| session.start.clone()),
+                claude: session.claude.clone(),
+                codex: session.codex.clone(),
+                screen,
+                screen_at,
+            }
+        }
         Body::Doc(doc) => SavedTab::Doc {
             path: doc.read(cx).path().to_path_buf(),
         },
     }
+}
+
+/// The screen a tab keeps and when: none while the setting is off or an agent runs in it, which resumes its own.
+pub(in crate::workspace) fn kept_screen(
+    on: bool,
+    agent: bool,
+    read: impl FnOnce() -> String,
+    now: u64,
+) -> (String, u64) {
+    if !on || agent {
+        return (String::new(), 0);
+    }
+    let screen = read();
+    let at = if screen.is_empty() { 0 } else { now };
+    (screen, at)
 }

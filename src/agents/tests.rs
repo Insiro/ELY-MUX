@@ -55,6 +55,8 @@ fn a_session_start_names_its_tab_s_agent() {
 fn subagents_other_events_and_bad_lines_pass_by() {
     let sub = json!({"session_id": ID, "agent_id": "a1", "hook_event_name": "SessionStart"});
     assert_eq!(parse(&line("codex", sub)), None);
+    let snake = json!({"session_id": ID, "hookEventName": "session_start"});
+    assert!(parse(&line("codex", snake)).is_some());
     let stop = json!({"session_id": ID, "hook_event_name": "Stop"});
     assert_eq!(parse(&line("claude", stop)), None);
     assert_eq!(parse(&line("gemini", json!({"session_id": ID}))), None);

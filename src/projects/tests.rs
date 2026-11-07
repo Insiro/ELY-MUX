@@ -22,6 +22,8 @@ fn tab(claude: Option<&str>) -> SavedTab {
         folder: Some("/p/app-feat".into()),
         claude: claude.map(Into::into),
         codex: None,
+        screen: String::new(),
+        screen_at: 0,
     }
 }
 
@@ -80,6 +82,8 @@ fn a_codex_tab_round_trips_and_a_tab_without_one_writes_none() {
         folder: Some("/p/app".into()),
         claude: None,
         codex: Some(id.into()),
+        screen: String::new(),
+        screen_at: 0,
     }];
     let text = serde_json::to_string(&saved).expect("encodes");
     assert!(text.contains(&format!("\"codex\":\"{id}\"")), "{text}");

@@ -105,6 +105,12 @@ pub enum SavedTab {
         claude: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         codex: Option<String>,
+        /// Its screen as plain text when it was saved, shown again as it wakes.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        screen: String,
+        /// When that screen was saved, in seconds since the Unix epoch.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        screen_at: u64,
     },
     /// A document tab of the file at `path`.
     Doc { path: PathBuf },
@@ -179,6 +185,8 @@ impl State {
                 folder: parked.folder.clone(),
                 claude: parked.claude.clone(),
                 codex: parked.codex.clone(),
+                screen: String::new(),
+                screen_at: 0,
             };
             check_tabs(&[tab])?;
         }
@@ -210,6 +218,10 @@ fn check_tabs(tabs: &[SavedTab]) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 fn absolute(path: &Path) -> Result<(), String> {

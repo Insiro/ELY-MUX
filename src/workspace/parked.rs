@@ -2,17 +2,32 @@
 
 use std::path::{Path, PathBuf};
 
-use gpui::{Context, Window};
+use ely_gpui_component::i18n::text;
+use gpui::{App, Context, Entity, Window};
 
 use super::{Asking, Workspace, projects::notice};
 use crate::{
     projects::{Home, TabId, claude::Mode, store::Parked},
     sessions::Session,
+    settings::SettingsStore,
+    term::TerminalView,
     term::shell::Start,
     usage::time,
 };
 
 mod view;
+
+/// Shows `screen`, saved at `at`, again in a fresh `terminal`, dimmed under a line saying when, while the settings ask.
+pub(super) fn show_again(terminal: &Entity<TerminalView>, screen: &str, at: u64, cx: &mut App) {
+    if screen.is_empty() || !SettingsStore::get(cx).restore_screen {
+        return;
+    }
+    let when = view::ago(at, cx);
+    let label = text(cx, "et.store.restored_screen", &[("when", &when)]);
+    if terminal.read(cx).replay(screen, &label) {
+        terminal.update(cx, |_, cx| cx.notify());
+    }
+}
 
 /// The most tabs kept for later; past it the oldest go.
 pub(super) const KEPT: usize = 50;
@@ -138,10 +153,14 @@ impl Workspace {
                 self.parked.remove(at);
                 let id = self.current_id();
                 let shown = id.and_then(|id| self.index(id));
-                if let Some(session) = shown.and_then(|at| self.tabs[at].term_mut())
-                    && parked.renamed
-                {
-                    session.name = parked.name.clone();
+                if let Some(session) = shown.and_then(|at| self.tabs[at].term_mut()) {
+                    if parked.renamed {
+                        session.name = parked.name.clone();
+                    }
+                    if !session.agent() {
+                        let terminal = session.terminal.clone();
+                        show_again(&terminal, &parked.screen, parked.saved, cx);
+                    }
                 }
                 self.dirty(cx);
                 cx.notify();

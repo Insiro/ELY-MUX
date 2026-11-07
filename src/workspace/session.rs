@@ -102,6 +102,12 @@ impl Workspace {
             session.args.clone(),
             session.folder.clone(),
         );
+        if session.codex.is_some() {
+            log::info!(
+                "app: tab {} runs Codex; its duplicate is a plain shell",
+                id.0
+            );
+        }
         // A Claude tab's duplicate starts a Claude session of its own.
         let claude = session
             .claude

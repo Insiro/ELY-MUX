@@ -276,7 +276,7 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ),
     (
         "et.projects.remove_claude",
-        "其中 {count} 个正在运行 Claude，它们也会结束。",
+        "其中 {count} 个正在运行 Claude 或 Codex，它们也会结束。",
     ),
     ("et.projects.remove_confirm", "移除"),
     ("et.projects.missing", "路径不存在"),
