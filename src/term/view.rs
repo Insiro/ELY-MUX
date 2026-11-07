@@ -104,6 +104,8 @@ pub struct TerminalView {
     pub(super) ran: Option<Instant>,
     /// The commands whose end OSC 133 D marked.
     pub(super) done: u64,
+    /// A command's start was marked, OSC 133 C.
+    pub(super) started: bool,
     /// Where the shell stands, as its OSC 133 marks say.
     pub(super) shell: Shell,
     /// The system notifications it posted.
@@ -185,6 +187,7 @@ impl TerminalView {
             ended: None,
             ran: None,
             done: 0,
+            started: false,
             shell: Shell::Busy,
             notices: Notices::default(),
             clips: clipboard::Session::default(),

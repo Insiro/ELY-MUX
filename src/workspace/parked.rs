@@ -8,7 +8,7 @@ use gpui::{App, Context, Window};
 use super::{Asking, Workspace, projects::notice};
 use crate::{
     projects::{Home, TabId, claude::Mode, store::Parked},
-    sessions::Session,
+    sessions::{Restored, Session},
     settings::SettingsStore,
     term::shell::Start,
     usage::time,
@@ -24,8 +24,16 @@ pub(super) fn show_again(session: &mut Session, screen: &str, at: u64, cx: &mut 
     let when = view::ago(at, cx);
     let label = text(cx, "et.store.restored_screen", &[("when", &when)]);
     let terminal = &session.terminal;
-    if terminal.read(cx).replay(screen, &label) {
-        session.restored = Some((screen.to_string(), at, terminal.read(cx).done()));
+    if let Some(shown) = terminal.read(cx).replay(screen, &label) {
+        let (screen, done) = (screen.to_string(), terminal.read(cx).done());
+        let label = label.to_string();
+        session.restored = Some(Restored {
+            screen,
+            at,
+            done,
+            shown,
+            label,
+        });
         terminal.update(cx, |_, cx| cx.notify());
     }
 }

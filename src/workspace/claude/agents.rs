@@ -28,15 +28,15 @@ pub(in crate::workspace) fn take(held: Option<(Agent, &str)>, started: &Started)
         None => Take::Set,
         Some((agent, _)) if agent != started.agent => Take::Keep,
         Some((_, id)) if id == started.id => Take::Set,
-        // A clear or a compaction moves the tab's own session; a fresh start or a resume beside it is a child's.
-        Some(_) if matches!(started.source.as_str(), "clear" | "compact") => Take::Set,
-        Some(_) => Take::Keep,
+        // A fresh start beside a running agent is a child's; a clear, a compaction or `/resume` moves the tab's own session.
+        Some(_) if started.source == "startup" => Take::Keep,
+        Some(_) => Take::Set,
     }
 }
 
 /// The agent `session` holds while it runs: a kept one gives way to the next.
 fn held(session: &Session) -> Option<(Agent, &str)> {
-    if session.hooked == Hooked::Kept {
+    if matches!(session.hooked, Hooked::Kept(_)) {
         return None;
     }
     match (&session.claude, &session.codex) {
@@ -46,18 +46,26 @@ fn held(session: &Session) -> Option<(Agent, &str)> {
     }
 }
 
-/// How a typed agent goes: by its shell's marks while they show its command running, else kept.
-fn follows(busy: bool) -> Hooked {
-    if busy { Hooked::Followed } else { Hooked::Kept }
+/// How a typed agent goes: by C and D where its shell marks commands' starts, else by the next D past `done`.
+fn follows(marked: bool, done: u64) -> Hooked {
+    if marked {
+        Hooked::Followed
+    } else {
+        Hooked::Kept(done)
+    }
 }
 
-/// Whether a typed agent is gone: its marked command ended.
-fn forgets(hooked: Hooked, busy: bool) -> bool {
-    hooked == Hooked::Followed && !busy
+/// Whether a typed agent is gone: its marked command ended, or a D came past its start.
+fn forgets(hooked: Hooked, busy: bool, done: u64) -> bool {
+    match hooked {
+        Hooked::Followed => !busy,
+        Hooked::Kept(at) => done > at,
+        Hooked::No => false,
+    }
 }
 
-/// Hands `session` of tab `tab` the start `started`, its shell `busy` or not; whether it changed.
-fn hand(session: &mut Session, tab: u64, started: Started, busy: bool) -> bool {
+/// Hands `session` of tab `tab` the start `started`, its shell marking commands' starts or not and its ends so far; whether it changed.
+fn hand(session: &mut Session, tab: u64, started: Started, (marked, done): (bool, u64)) -> bool {
     let before = held(session);
     if take(before, &started) == Take::Keep {
         let (agent, id) = (started.agent, &started.id);
@@ -70,7 +78,7 @@ fn hand(session: &mut Session, tab: u64, started: Started, busy: bool) -> bool {
     log::info!("app: tab {tab} runs {:?} {}", started.agent, started.id);
     // One typed follows its shell's marks, or stays where none tell its command.
     if before.is_none() {
-        session.hooked = follows(busy);
+        session.hooked = follows(marked, done);
     }
     let id = Some(started.id);
     (session.claude, session.codex) = match started.agent {
@@ -128,11 +136,12 @@ impl Workspace {
                 true => cx.update_global::<Hooks, _>(|hooks, _| hooks.take(&session.pane)),
                 false => Vec::new(),
             };
-            let busy = session.terminal.read(cx).busy();
+            let view = session.terminal.read(cx);
+            let (busy, marked, done) = (view.busy(), view.marked(), view.done());
             for started in heard {
-                changed |= hand(session, tab.0, started, busy);
+                changed |= hand(session, tab.0, started, (marked, done));
             }
-            let ended = forgets(session.hooked, busy);
+            let ended = forgets(session.hooked, busy, done);
             if ended {
                 log::info!(
                     "app: tab {}'s shell runs no command; its agent is forgotten",
@@ -186,11 +195,7 @@ mod tests {
             Take::Set
         );
         let resume = started(Agent::Claude, two, "resume");
-        assert_eq!(
-            take(held, &resume),
-            Take::Keep,
-            "a running agent's resume beside it is a child's"
-        );
+        assert_eq!(take(held, &resume), Take::Set, "/resume moves the tab");
         assert_eq!(
             take(held, &started(Agent::Claude, two, "startup")),
             Take::Keep
@@ -199,14 +204,17 @@ mod tests {
     }
 
     #[test]
-    fn an_agent_no_mark_tells_stays_and_one_marked_goes_with_its_command() {
-        // bash 3.2 sends no C, so its shell reads idle while claude runs.
-        assert_eq!(follows(false), Hooked::Kept);
-        assert!(!forgets(follows(false), false));
-        assert!(!forgets(follows(true), true));
-        assert!(forgets(follows(true), false));
+    fn an_agent_goes_with_its_marked_command_or_the_next_end() {
+        // zsh marks C, so even an agent quit within a second goes with its command.
+        assert_eq!(follows(true, 4), Hooked::Followed);
+        assert!(!forgets(follows(true, 4), true, 4));
+        assert!(forgets(follows(true, 4), false, 4));
+        // bash 3.2 sends no C, only a D once its command ended.
+        assert_eq!(follows(false, 4), Hooked::Kept(4));
+        assert!(!forgets(follows(false, 4), false, 4));
+        assert!(forgets(follows(false, 4), false, 5));
         assert!(
-            !forgets(Hooked::No, false),
+            !forgets(Hooked::No, false, 9),
             "a tab that started it follows its watch"
         );
     }

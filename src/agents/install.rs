@@ -58,9 +58,17 @@ impl Places {
     }
 }
 
+/// What the login shell names, asked once a run.
+type Named = (Option<std::ffi::OsString>, Option<std::ffi::OsString>);
+
+fn shell_named() -> Named {
+    static NAMED: std::sync::OnceLock<Named> = std::sync::OnceLock::new();
+    NAMED.get_or_init(ask_shell).clone()
+}
+
 /// `CLAUDE_CONFIG_DIR` and `CODEX_HOME` as the login shell sets them; none for each it leaves unset.
 #[cfg(unix)]
-fn shell_named() -> (Option<std::ffi::OsString>, Option<std::ffi::OsString>) {
+fn ask_shell() -> Named {
     let Some(shell) = std::env::var_os("SHELL").filter(|shell| !shell.is_empty()) else {
         return (None, None);
     };
@@ -88,7 +96,7 @@ fn shell_named() -> (Option<std::ffi::OsString>, Option<std::ffi::OsString>) {
 }
 
 #[cfg(not(unix))]
-fn shell_named() -> (Option<std::ffi::OsString>, Option<std::ffi::OsString>) {
+fn ask_shell() -> Named {
     (None, None)
 }
 

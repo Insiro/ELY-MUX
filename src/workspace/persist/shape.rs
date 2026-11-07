@@ -4,6 +4,8 @@ use std::{collections::HashMap, path::Path};
 
 use gpui::App;
 
+use crate::sessions::Restored;
+
 use crate::{
     projects::{
         Home, Worktree,
@@ -204,12 +206,13 @@ pub(in crate::workspace) fn saved(body: &Body, cx: &App) -> SavedTab {
         Body::Term(session) => {
             let on = crate::settings::SettingsStore::get(cx).restore_screen;
             let view = session.terminal.read(cx);
-            let read = || view.saved_screen();
+            let restored = session.restored.as_ref();
+            let read = || view.saved_screen(restored.map(|r| r.label.as_str()));
             let now = crate::usage::time::now().max(0) as u64;
-            // A woken tab whose shell has ended no command since keeps what it woke with, not its fresh prompt too.
-            let restored = (session.restored.as_ref())
-                .filter(|(_, _, done)| *done == view.done())
-                .map(|(screen, at, _)| (screen.as_str(), *at));
+            // A woken tab that shows only a prompt under its screen keeps what it woke with.
+            let quiet =
+                |r: &&Restored| r.done == view.done() && !view.busy() && view.quiet_since(&r.shown);
+            let restored = restored.filter(quiet).map(|r| (r.screen.as_str(), r.at));
             let (screen, screen_at) = kept_screen(on, session.agent(), restored, read, now);
             SavedTab::Terminal {
                 name: session.name.clone(),

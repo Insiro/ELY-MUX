@@ -71,6 +71,7 @@ impl TerminalView {
                 }
                 PtyEvent::Mark(Mark::Output, _) => {
                     self.ran = Some(Instant::now());
+                    self.started = true;
                     self.shell = Shell::Busy;
                     // A command running has not failed, whatever the last did.
                     if let Some(code) = self.ended.take() {

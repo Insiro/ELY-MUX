@@ -44,22 +44,32 @@ impl TerminalView {
     }
 
     /// The screen `workspace.json` keeps: its last 200 lines and 16 KiB.
-    pub fn saved_screen(&self) -> String {
+    pub fn saved_screen(&self, label: Option<&str>) -> String {
         let screen = text(&*self.pty.term.lock(), HISTORY, SAVED);
-        last(&unlabeled(&screen), SAVED_LINES, SAVED)
+        last(&unlabeled(&screen, label), SAVED_LINES, SAVED)
     }
 
-    /// Shows `saved` dimmed, then a line of `label`, unless the grid holds anything; whether it did.
-    pub fn replay(&self, saved: &str, label: &str) -> bool {
+    /// Whether the screen still shows `shown`, as `replay` wrote it, and below it at most a prompt's few lines.
+    pub fn quiet_since(&self, shown: &str) -> bool {
+        quiet(&text(&*self.pty.term.lock(), HISTORY, CAP), shown)
+    }
+
+    /// Shows `saved` dimmed, then a line of `label`, unless the grid holds anything; the lines it wrote.
+    pub fn replay(&self, saved: &str, label: &str) -> Option<String> {
         let shown = replay(&mut self.pty.term.lock(), saved, label);
         let pid = self.pty.pid;
         match shown {
-            true => log::info!("terminal {pid}: its saved screen shows again"),
-            false => log::info!(
+            Some(_) => log::info!("terminal {pid}: its saved screen shows again"),
+            None => log::info!(
                 "terminal {pid}: its grid is not blank or nothing was saved; no screen shows again"
             ),
         }
         shown
+    }
+
+    /// Whether any command's start was marked, OSC 133 C.
+    pub fn marked(&self) -> bool {
+        self.started
     }
 
     /// How many commands' ends OSC 133 D marked.
@@ -84,11 +94,35 @@ fn last(text: &str, lines: usize, cap: usize) -> String {
     kept[at..].to_string()
 }
 
-/// `text` without the lines `replay` labels a restored screen with.
-fn unlabeled(text: &str) -> String {
-    let label = |line: &str| line.starts_with("── ") && line.ends_with(" ──");
-    let lines: Vec<&str> = text.lines().filter(|line| !label(line.trim())).collect();
+/// The line `replay` writes under a restored screen.
+fn label_line(label: &str) -> String {
+    format!("── {} ──", clean(label))
+}
+
+/// `text` without the line `replay` wrote for `label`.
+fn unlabeled(text: &str, label: Option<&str>) -> String {
+    let Some(label) = label.map(label_line) else {
+        return text.to_string();
+    };
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|line| line.trim_end() != label)
+        .collect();
     lines.join("\n")
+}
+
+/// The most lines a prompt drawn under a restored screen takes.
+const PROMPT_LINES: usize = 2;
+
+/// Whether `now` starts with `shown` and holds below it only blanks and a prompt's lines.
+fn quiet(now: &str, shown: &str) -> bool {
+    let (mut now, shown) = (now.lines(), shown.lines());
+    for line in shown {
+        if now.next().map(str::trim_end) != Some(line.trim_end()) {
+            return false;
+        }
+    }
+    now.filter(|line| !line.trim().is_empty()).count() <= PROMPT_LINES
 }
 
 /// `text` with no control but its newlines, a tab a space, so a file's escapes never reach the parser.
@@ -114,21 +148,22 @@ fn format(c: char) -> bool {
 }
 
 /// Writes `saved`, cleaned and dimmed, and a dim line of `label` into a blank `term`; whether it did.
-pub fn replay<T: EventListener>(term: &mut Term<T>, saved: &str, label: &str) -> bool {
+pub fn replay<T: EventListener>(term: &mut Term<T>, saved: &str, label: &str) -> Option<String> {
     let saved = last(&clean(saved), SAVED_LINES, SAVED);
     let origin = term.grid().cursor.point == Point::new(Line(0), Column(0));
     let blank = origin && text(term, term.grid().history_size(), 1).is_empty();
     if saved.trim().is_empty() || !blank {
-        return false;
+        return None;
     }
-    let lines = saved.lines().collect::<Vec<_>>().join("\r\n");
+    let lines: Vec<&str> = saved.lines().map(str::trim_end).collect();
+    let line = label_line(label);
     let bytes = format!(
-        "\x1b[2m{lines}\r\n\x1b[0m\x1b[2m── {} ──\x1b[0m\r\n",
-        clean(label)
+        "\x1b[2m{}\r\n\x1b[0m\x1b[2m{line}\x1b[0m\r\n",
+        lines.join("\r\n")
     );
     let mut parser: Processor = Processor::new();
     parser.advance(term, bytes.as_bytes());
-    true
+    Some(format!("{}\n{line}", lines.join("\n")))
 }
 
 #[cfg(test)]
@@ -166,13 +201,19 @@ mod tests {
             "xyzw 👨\u{200d}👩",
             "Cf goes, a joiner stays"
         );
-        assert_eq!(unlabeled("a\n── Restored screen, now ──\nb"), "a\nb");
+        let both = "a\n── Restored screen, now ──\nb\n── mine ──";
+        assert_eq!(
+            unlabeled(both, Some("Restored screen, now")),
+            "a\nb\n── mine ──"
+        );
+        assert_eq!(unlabeled(both, None), both, "no replay strips nothing");
     }
 
     #[test]
     fn a_saved_screen_shows_dimmed_over_a_blank_grid_alone() {
         let mut term = fed(b"", 6);
-        assert!(replay(&mut term, "one\n\x1b]2;x\x07two", "saved now"));
+        let shown = replay(&mut term, "one\n\x1b]2;x\x07two", "saved now").expect("shown");
+        assert_eq!(shown, "one\n]2;xtwo\n── saved now ──");
         assert_eq!(text(&term, 200, CAP), "one\n]2;xtwo\n── saved now ──");
         let cell = &term.grid()[Point::new(Line(0), Column(0))];
         assert!(
@@ -184,15 +225,34 @@ mod tests {
             Point::new(Line(4), Column(0)),
             "the label wraps at 10 columns"
         );
+        assert!(quiet(&text(&term, 200, CAP), &shown));
+        let mut parser: Processor = Processor::new();
+        parser.advance(&mut term, b"$ \r\n");
         assert!(
-            !replay(&mut term, "again", "x"),
+            quiet(&text(&term, 200, CAP), &shown),
+            "a prompt alone is quiet"
+        );
+        parser.advance(&mut term, b"$ ls\r\na\r\n$ ");
+        assert!(
+            !quiet(&text(&term, 200, CAP), &shown),
+            "a command's output is not"
+        );
+        assert!(
+            !quiet("other\n$", &shown),
+            "nor a screen that lost what was shown"
+        );
+        assert!(
+            replay(&mut term, "again", "x").is_none(),
             "a grid holding text takes none"
         );
         assert!(
-            !replay(&mut fed(b"$ ", 3), "x", "x"),
+            replay(&mut fed(b"$ ", 3), "x", "x").is_none(),
             "nor one the shell drew on"
         );
-        assert!(!replay(&mut fed(b"", 3), " \n ", "x"), "nor a blank save");
+        assert!(
+            replay(&mut fed(b"", 3), " \n ", "x").is_none(),
+            "nor a blank save"
+        );
     }
 
     #[test]

@@ -48,7 +48,15 @@ fn change(on: bool, cx: &mut App) {
         let now = u64::try_from(time::now()).unwrap_or_default();
         let places = Places::found();
         let mut call = codex::server(places.codex_home.clone());
-        apply(&places, &script, on, now, &mut call)
+        let done = apply(&places, &script, on, now, &mut call);
+        // A part that went in comes out again, so a failed install leaves no file holding the hook.
+        match done {
+            Err(error) if on => match apply(&places, &script, false, now, &mut call) {
+                Ok(()) => Err(error.context("agents: the hook is taken out again")),
+                Err(undo) => Err(error.context(format!("{undo:#}"))),
+            },
+            done => done,
+        }
     });
     cx.spawn(async move |cx| {
         let done = done.await;
@@ -57,7 +65,7 @@ fn change(on: bool, cx: &mut App) {
                 log::error!("{error:#}");
                 format!("{error:#}")
             });
-            // A failed install turns the switch back off; a hook left in a file does nothing without the spool.
+            // A failed install turns the switch back off.
             if on && trouble.is_some() {
                 match SettingsStore::update(cx, |settings| settings.agent_hooks = false) {
                     Ok(()) => log::info!("settings: agent_hooks is false, as its install failed"),

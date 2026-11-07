@@ -39,8 +39,8 @@ pub struct Session {
     pub pane: String,
     /// How its agent, if the hook named it, goes.
     pub hooked: Hooked,
-    /// The screen shown again as it woke, when it was saved, and the commands its shell had ended then.
-    pub restored: Option<(String, u64, u64)>,
+    /// The screen shown again as it woke.
+    pub restored: Option<Restored>,
     /// The folder its agent reported, where a resume starts.
     pub agent_folder: Option<PathBuf>,
     /// Follows Claude's command, to drop its id once it ends.
@@ -111,8 +111,21 @@ pub enum Hooked {
     No,
     /// Its shell marked the command it runs in; it goes once the shell runs none.
     Followed,
-    /// No mark told its command, as under bash 3.2: it stays until the tab closes or the next agent starts.
-    Kept,
+    /// No C marked its command, as under bash 3.2: it goes once a D past this count ends it, else stays until the tab closes or the next agent starts.
+    Kept(u64),
+}
+
+/// A saved screen a tab woke with.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Restored {
+    /// As saved, and when.
+    pub screen: String,
+    pub at: u64,
+    /// The commands its shell had ended as it showed.
+    pub done: u64,
+    /// The lines `replay` wrote, its label last.
+    pub shown: String,
+    pub label: String,
 }
 
 /// What a tab asks of the user, the least pressing first.
