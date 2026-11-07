@@ -37,8 +37,10 @@ pub struct Session {
     pub codex: Option<String>,
     /// The id its shell hands agents as `ELY_PANE`, which their hook names.
     pub pane: String,
-    /// Its agent's id came from the hook, so it goes once the shell runs no command.
-    pub hooked: bool,
+    /// How its agent, if the hook named it, goes.
+    pub hooked: Hooked,
+    /// The screen shown again as it woke, when it was saved, and the commands its shell had ended then.
+    pub restored: Option<(String, u64, u64)>,
     /// The folder its agent reported, where a resume starts.
     pub agent_folder: Option<PathBuf>,
     /// Follows Claude's command, to drop its id once it ends.
@@ -99,6 +101,18 @@ impl Session {
     pub fn need(&self) -> Need {
         need(self.look.map(|(look, _)| look), self.waiting, self.bell)
     }
+}
+
+/// How a tab's agent goes when its hook, not the tab, named it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Hooked {
+    /// The tab started it, or none runs.
+    #[default]
+    No,
+    /// Its shell marked the command it runs in; it goes once the shell runs none.
+    Followed,
+    /// No mark told its command, as under bash 3.2: it stays until the tab closes or the next agent starts.
+    Kept,
 }
 
 /// What a tab asks of the user, the least pressing first.

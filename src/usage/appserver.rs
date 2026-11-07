@@ -62,7 +62,7 @@ pub fn fetch() -> Outcome {
 
 /// Starts `program` with `args`, says initialize, initialized, then asks `account/rateLimits/read`; the child is always killed.
 pub fn ask(program: &Path, args: &[&str], wait: Duration) -> anyhow::Result<Value> {
-    talk(program, args, wait, |rpc| {
+    talk(program, args, None, wait, |rpc| {
         rpc.call("account/rateLimits/read", json!({}))
     })
 }
@@ -92,10 +92,11 @@ impl Rpc {
     }
 }
 
-/// Starts `program` with `args`, says initialize and initialized, then lets `asks` talk; the child is always killed.
+/// Starts `program` with `args`, under `CODEX_HOME` `home` if given, says initialize and initialized, then lets `asks` talk; the child is always killed.
 pub fn talk<T>(
     program: &Path,
     args: &[&str],
+    home: Option<&Path>,
     wait: Duration,
     asks: impl FnOnce(&mut Rpc) -> anyhow::Result<T>,
 ) -> anyhow::Result<T> {
@@ -107,6 +108,9 @@ pub fn talk<T>(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    if let Some(home) = home {
+        command.env("CODEX_HOME", home);
+    }
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
     #[cfg(windows)]

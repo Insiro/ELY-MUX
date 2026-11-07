@@ -8,7 +8,10 @@ use std::{
 use anyhow::{Context as _, bail, ensure};
 use serde_json::{Map, Value, json};
 
-use super::Agent;
+use super::{
+    Agent,
+    codex::{self, Call},
+};
 use crate::{atomic, docs::read::stamp, usage::install::pretty};
 
 /// The event both agents hear.
@@ -23,16 +26,26 @@ pub struct Places {
     pub claude: Option<PathBuf>,
     /// Codex's `hooks.json`.
     pub codex: Option<PathBuf>,
+    /// `CODEX_HOME` as named, for Codex's app server; none for `~/.codex`.
+    pub codex_home: Option<PathBuf>,
 }
 
 impl Places {
-    /// Under `CLAUDE_CONFIG_DIR`, else `~/.claude`, and `CODEX_HOME`, else `~/.codex`, each only when it exists.
+    /// Under `CLAUDE_CONFIG_DIR`, else `~/.claude`, and `CODEX_HOME`, else `~/.codex`, each only when it exists; a variable this process lacks is asked of the login shell, as an app the Dock started holds none of the shell's.
     pub fn found() -> Self {
-        let codex = match std::env::var_os("CODEX_HOME") {
-            Some(home) if !home.is_empty() => Some(PathBuf::from(home)),
-            _ => dirs::home_dir().map(|home| home.join(".codex")),
-        };
-        let claude = crate::projects::claude::config_dir();
+        let named = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
+        let (mut claude, mut codex) = (named("CLAUDE_CONFIG_DIR"), named("CODEX_HOME"));
+        if claude.is_none() || codex.is_none() {
+            let (shell_claude, shell_codex) = shell_named();
+            claude = claude.or(shell_claude);
+            codex = codex.or(shell_codex);
+        }
+        let home = dirs::home_dir();
+        let codex_home = codex.map(PathBuf::from);
+        let claude = claude
+            .map(PathBuf::from)
+            .or_else(|| home.as_ref().map(|home| home.join(".claude")));
+        let codex = (codex_home.clone()).or_else(|| home.map(|home| home.join(".codex")));
         Self {
             claude: claude
                 .filter(|dir| dir.is_dir())
@@ -40,8 +53,43 @@ impl Places {
             codex: codex
                 .filter(|dir| dir.is_dir())
                 .map(|dir| dir.join("hooks.json")),
+            codex_home,
         }
     }
+}
+
+/// `CLAUDE_CONFIG_DIR` and `CODEX_HOME` as the login shell sets them; none for each it leaves unset.
+#[cfg(unix)]
+fn shell_named() -> (Option<std::ffi::OsString>, Option<std::ffi::OsString>) {
+    let Some(shell) = std::env::var_os("SHELL").filter(|shell| !shell.is_empty()) else {
+        return (None, None);
+    };
+    let mut command = std::process::Command::new(shell);
+    command.args([
+        "-ilc",
+        "printf '\\036%s\\036%s\\036' \"$CLAUDE_CONFIG_DIR\" \"$CODEX_HOME\"",
+    ]);
+    let wait = std::time::Duration::from_secs(5);
+    let output = match crate::usage::run::run(command, b"", wait, true) {
+        Ok(output) => output,
+        Err(error) => {
+            log::warn!("agents: the login shell named no folders: {error:#}");
+            return (None, None);
+        }
+    };
+    let text = String::from_utf8_lossy(&output.stdout).into_owned();
+    let mut parts = text.split('\u{1e}').skip(1);
+    let mut part = || {
+        let value = parts.next().filter(|value| value.starts_with('/'))?;
+        log::info!("agents: the login shell names {value}");
+        Some(value.into())
+    };
+    (part(), part())
+}
+
+#[cfg(not(unix))]
+fn shell_named() -> (Option<std::ffi::OsString>, Option<std::ffi::OsString>) {
+    (None, None)
 }
 
 /// The command an agent runs: the script's path, quoted for `sh`, and the agent's word.
@@ -110,6 +158,12 @@ pub fn edit(root: &mut Map<String, Value>, command: &str, on: bool) -> anyhow::R
 
 /// Edits `path`'s hooks as `edit` does, backing it up once and writing it whole only on a change; whether it changed.
 pub fn change(path: &Path, command: &str, on: bool, now: u64) -> anyhow::Result<bool> {
+    // A link, as dotfiles keep, is written through to its file.
+    let real = fs::canonicalize(path).ok().filter(|real| real != path);
+    if let Some(real) = &real {
+        log::info!("agents: {} links to {}", path.display(), real.display());
+    }
+    let path = real.as_deref().unwrap_or(path);
     let seen = stamp(path).with_context(|| format!("agents: cannot look at {}", path.display()))?;
     let mut root = match fs::read_to_string(path) {
         Ok(text) => match serde_json::from_str(&text) {
@@ -171,13 +225,17 @@ fn back_up(path: &Path, now: u64) -> anyhow::Result<()> {
         return Ok(());
     }
     let backup = folder.join(format!("{prefix}{now}"));
-    let mut copy = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
+    let mut open = fs::OpenOptions::new();
+    open.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
+    let mut copy = open
         .open(&backup)
         .with_context(|| format!("agents: cannot create {}", backup.display()))?;
     io::copy(&mut fs::File::open(path)?, &mut copy)
         .with_context(|| format!("agents: cannot write {}", backup.display()))?;
+    fs::set_permissions(&backup, fs::metadata(path)?.permissions())
+        .with_context(|| format!("agents: cannot set {}'s mode", backup.display()))?;
     log::info!(
         "agents: {} backed up as {}",
         path.display(),
@@ -186,76 +244,13 @@ fn back_up(path: &Path, now: u64) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Asks Codex's app server to trust `command`'s entries in `hooks.json`, as Codex runs only hooks it trusts.
-pub fn trust(command: &str) -> anyhow::Result<()> {
-    use crate::usage::appserver::{ARGS, WAIT, program, talk};
-    let codex = program().context("agents: no codex found to trust its hook")?;
-    let home = dirs::home_dir().context("agents: no home folder")?;
-    talk(&codex, &ARGS, WAIT, |rpc| {
-        let listed = rpc.call("hooks/list", json!({"cwds": [home]}))?;
-        let ours = untrusted(&listed, command);
-        ensure!(
-            ours.found,
-            "agents: Codex lists no hook of ours; are its hooks off in config.toml?"
-        );
-        if ours.keys.is_empty() {
-            log::info!("agents: Codex trusts the hook already");
-            return Ok(());
-        }
-        let value: Map<String, Value> = ours
-            .keys
-            .into_iter()
-            .map(|(key, hash)| (key, json!({"trusted_hash": hash})))
-            .collect();
-        let edits = json!([{"keyPath": "hooks.state", "value": value, "mergeStrategy": "upsert"}]);
-        rpc.call(
-            "config/batchWrite",
-            json!({"edits": edits, "reloadUserConfig": true}),
-        )?;
-        log::info!("agents: Codex trusts the hook now");
-        Ok(())
-    })
-}
-
-/// What `hooks/list` says of `command`.
-#[derive(Debug, Default, PartialEq)]
-pub struct Listed {
-    pub found: bool,
-    /// Each entry not yet trusted: its key and current hash.
-    pub keys: Vec<(String, String)>,
-}
-
-pub fn untrusted(listed: &Value, command: &str) -> Listed {
-    let mut ours = Listed::default();
-    let data = listed.get("data").and_then(Value::as_array);
-    let hooks = data
-        .into_iter()
-        .flatten()
-        .filter_map(|cwd| cwd.get("hooks")?.as_array());
-    for hook in hooks.flatten() {
-        if hook.get("command").and_then(Value::as_str) != Some(command) {
-            continue;
-        }
-        ours.found = true;
-        let key = hook.get("key").and_then(Value::as_str);
-        let hash = hook.get("currentHash").and_then(Value::as_str);
-        let trusted = hook.get("trustStatus").and_then(Value::as_str) == Some("trusted");
-        if let (Some(key), Some(hash), false) = (key, hash, trusted)
-            && !ours.keys.iter().any(|(kept, _)| kept == key)
-        {
-            ours.keys.push((key.into(), hash.into()));
-        }
-    }
-    ours
-}
-
-/// Puts the hook in, or takes it out, for each agent `places` finds; Codex's is trusted through `trusted`. Every agent is tried; the failures, joined.
+/// Puts the hook in, or takes it out, for each agent `places` finds, asking Codex through `call` to trust ours, or again the hooks a removal moved. Every agent is tried; the failures, joined.
 pub fn apply(
     places: &Places,
     script: &Path,
     on: bool,
     now: u64,
-    trusted: impl FnOnce(&str) -> anyhow::Result<()>,
+    call: &mut Call,
 ) -> anyhow::Result<()> {
     anyhow::ensure!(!cfg!(windows), "agents: Windows waits for its own pass");
     let mut failed = Vec::new();
@@ -266,9 +261,12 @@ pub fn apply(
         }
     }
     if let Some(path) = &places.codex {
-        let done = command(script, Agent::Codex).and_then(|cmd| {
-            change(path, &cmd, on, now)?;
-            if on { trusted(&cmd) } else { Ok(()) }
+        let done = command(script, Agent::Codex).and_then(|cmd| match on {
+            true => {
+                change(path, &cmd, on, now)?;
+                codex::trust(call, &cmd)
+            }
+            false => remove_codex(path, &cmd, now, call),
         });
         if let Err(error) = done {
             failed.push(format!("{error:#}"));
@@ -281,4 +279,51 @@ pub fn apply(
         true => Ok(()),
         false => bail!("{}", failed.join("\n")),
     }
+}
+
+/// Takes our group out of `hooks.json`; Codex keys trust by place, so the hooks after it are trusted again as they were.
+fn remove_codex(path: &Path, command: &str, now: u64, call: &mut Call) -> anyhow::Result<()> {
+    let before = codex::listed(call);
+    if !change(path, command, false, now)? {
+        return Ok(());
+    }
+    let before = before.context(
+        "agents: Codex could not be asked, so hooks after ours may need trust again in Codex's /hooks",
+    )?;
+    codex::retrust(call, &before)?;
+    Ok(())
+}
+
+/// What is wrong with the hook as installed, each a line; none when every agent holds it, Codex trusting it.
+pub fn verify(places: &Places, script: &Path, call: &mut Call) -> Vec<String> {
+    let mut wrong = Vec::new();
+    let holds = |path: &Path, agent: Agent| -> anyhow::Result<bool> {
+        let cmd = command(script, agent)?;
+        let text = fs::read_to_string(path)
+            .with_context(|| format!("agents: cannot read {}", path.display()))?;
+        let Value::Object(mut root) = serde_json::from_str(&text)? else {
+            bail!("agents: {} is not a JSON object", path.display());
+        };
+        Ok(!edit(&mut root, &cmd, true)?)
+    };
+    for (path, agent) in [
+        (&places.claude, Agent::Claude),
+        (&places.codex, Agent::Codex),
+    ] {
+        let Some(path) = path else { continue };
+        match holds(path, agent) {
+            Ok(true) => {}
+            Ok(false) => wrong.push(format!("agents: {} lacks the hook", path.display())),
+            Err(error) => wrong.push(format!("{error:#}")),
+        }
+    }
+    if places.codex.is_some() {
+        let cmd = command(script, Agent::Codex).unwrap_or_default();
+        match codex::listed(call) {
+            Ok(all) if all.iter().any(|e| e.command == cmd && e.trusted) => {}
+            Ok(_) => wrong.push("agents: Codex does not trust the hook".into()),
+            Err(error) => wrong.push(format!("{error:#}")),
+        }
+    }
+    wrong
 }

@@ -10,6 +10,8 @@ use super::{Started, parse};
 
 /// Past this many bytes read, the spool is set aside and a fresh one starts.
 pub const ROTATE: u64 = 1 << 20;
+/// The longest line kept; past it the line is dropped.
+const PARTIAL: usize = 128 << 10;
 /// The most read at once.
 const CHUNK: u64 = 4 << 20;
 
@@ -21,6 +23,8 @@ pub struct Spool {
     partial: Vec<u8>,
     /// The spool set aside, read once more for what a hook wrote as it moved.
     aside: Option<PathBuf>,
+    /// A line past `PARTIAL` is being passed by, up to its end.
+    skip: bool,
 }
 
 impl Spool {
@@ -30,6 +34,17 @@ impl Spool {
             offset: 0,
             partial: Vec::new(),
             aside: None,
+            skip: false,
+        }
+    }
+
+    /// The spool read from its end, so a start reads nothing an earlier run left.
+    pub fn at_end(path: PathBuf) -> Self {
+        let offset = fs::metadata(&path).map_or(0, |meta| meta.len());
+        log::info!("agents: the spool is read from byte {offset}");
+        Self {
+            offset,
+            ..Self::new(path)
         }
     }
 
@@ -91,7 +106,21 @@ impl Spool {
         }
         self.offset += bytes.len() as u64;
         self.partial.extend_from_slice(&bytes);
+        if self.skip {
+            match self.partial.iter().position(|byte| *byte == b'\n') {
+                Some(at) => {
+                    self.partial.drain(..=at);
+                    self.skip = false;
+                }
+                None => return self.partial.clear(),
+            }
+        }
         let Some(end) = self.partial.iter().rposition(|byte| *byte == b'\n') else {
+            if self.partial.len() > PARTIAL {
+                log::warn!("agents: a spool line passed {PARTIAL} bytes; it is dropped");
+                self.partial.clear();
+                self.skip = true;
+            }
             return;
         };
         let whole: Vec<u8> = self.partial.drain(..=end).collect();

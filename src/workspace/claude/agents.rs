@@ -7,7 +7,7 @@ use gpui::{BorrowAppContext, Context};
 use super::super::Workspace;
 use crate::{
     agents::{Agent, Hooks, Started},
-    sessions::Session,
+    sessions::{Hooked, Session},
 };
 
 /// How often the spool is read.
@@ -22,25 +22,63 @@ pub(in crate::workspace) enum Take {
     Keep,
 }
 
-/// What a tab holding `held` does with `started`.
+/// What a tab holding `held`, its agent running, does with `started`.
 pub(in crate::workspace) fn take(held: Option<(Agent, &str)>, started: &Started) -> Take {
     match held {
         None => Take::Set,
         Some((agent, _)) if agent != started.agent => Take::Keep,
         Some((_, id)) if id == started.id => Take::Set,
-        // A clear, a compaction or a resume moves the tab's own session to a new id.
-        Some(_) if started.source != "startup" => Take::Set,
+        // A clear or a compaction moves the tab's own session; a fresh start or a resume beside it is a child's.
+        Some(_) if matches!(started.source.as_str(), "clear" | "compact") => Take::Set,
         Some(_) => Take::Keep,
     }
 }
 
-/// The agent `session` holds.
+/// The agent `session` holds while it runs: a kept one gives way to the next.
 fn held(session: &Session) -> Option<(Agent, &str)> {
+    if session.hooked == Hooked::Kept {
+        return None;
+    }
     match (&session.claude, &session.codex) {
         (Some(id), _) => Some((Agent::Claude, id)),
         (None, Some(id)) => Some((Agent::Codex, id)),
         (None, None) => None,
     }
+}
+
+/// How a typed agent goes: by its shell's marks while they show its command running, else kept.
+fn follows(busy: bool) -> Hooked {
+    if busy { Hooked::Followed } else { Hooked::Kept }
+}
+
+/// Whether a typed agent is gone: its marked command ended.
+fn forgets(hooked: Hooked, busy: bool) -> bool {
+    hooked == Hooked::Followed && !busy
+}
+
+/// Hands `session` of tab `tab` the start `started`, its shell `busy` or not; whether it changed.
+fn hand(session: &mut Session, tab: u64, started: Started, busy: bool) -> bool {
+    let before = held(session);
+    if take(before, &started) == Take::Keep {
+        let (agent, id) = (started.agent, &started.id);
+        log::info!("app: tab {tab} keeps its agent; {agent:?} {id} is another's");
+        return false;
+    }
+    if before == Some((started.agent, started.id.as_str())) {
+        return false;
+    }
+    log::info!("app: tab {tab} runs {:?} {}", started.agent, started.id);
+    // One typed follows its shell's marks, or stays where none tell its command.
+    if before.is_none() {
+        session.hooked = follows(busy);
+    }
+    let id = Some(started.id);
+    (session.claude, session.codex) = match started.agent {
+        Agent::Claude => (id, None),
+        Agent::Codex => (None, id),
+    };
+    session.agent_folder = started.cwd;
+    true
 }
 
 impl Workspace {
@@ -88,37 +126,20 @@ impl Workspace {
             };
             let heard = match has && !session.pane.is_empty() {
                 true => cx.update_global::<Hooks, _>(|hooks, _| hooks.take(&session.pane)),
-                false => None,
+                false => Vec::new(),
             };
-            if let Some(started) = heard {
-                if take(held(session), &started) == Take::Keep {
-                    log::info!(
-                        "app: tab {} keeps its agent; {:?} {} is another's",
-                        tab.0,
-                        started.agent,
-                        started.id
-                    );
-                } else if held(session) != Some((started.agent, started.id.as_str())) {
-                    log::info!("app: tab {} runs {:?} {}", tab.0, started.agent, started.id);
-                    // A tab that started its agent follows its marks; one typed follows its shell.
-                    session.hooked |= held(session).is_none();
-                    let id = Some(started.id);
-                    (session.claude, session.codex) = match started.agent {
-                        Agent::Claude => (id, None),
-                        Agent::Codex => (None, id),
-                    };
-                    session.agent_folder = started.cwd;
-                    changed = true;
-                }
+            let busy = session.terminal.read(cx).busy();
+            for started in heard {
+                changed |= hand(session, tab.0, started, busy);
             }
-            let ended = session.hooked && session.reports && !session.terminal.read(cx).busy();
+            let ended = forgets(session.hooked, busy);
             if ended {
                 log::info!(
                     "app: tab {}'s shell runs no command; its agent is forgotten",
                     tab.0
                 );
                 (session.claude, session.codex) = (None, None);
-                (session.hooked, session.agent_folder) = (false, None);
+                (session.hooked, session.agent_folder) = (Hooked::No, None);
                 changed = true;
             }
         }
@@ -161,13 +182,32 @@ mod tests {
         );
         assert_eq!(take(held, &started(Agent::Claude, two, "clear")), Take::Set);
         assert_eq!(
-            take(held, &started(Agent::Claude, two, "resume")),
+            take(held, &started(Agent::Claude, two, "compact")),
             Take::Set
+        );
+        let resume = started(Agent::Claude, two, "resume");
+        assert_eq!(
+            take(held, &resume),
+            Take::Keep,
+            "a running agent's resume beside it is a child's"
         );
         assert_eq!(
             take(held, &started(Agent::Claude, two, "startup")),
             Take::Keep
         );
         assert_eq!(take(held, &started(Agent::Codex, two, "clear")), Take::Keep);
+    }
+
+    #[test]
+    fn an_agent_no_mark_tells_stays_and_one_marked_goes_with_its_command() {
+        // bash 3.2 sends no C, so its shell reads idle while claude runs.
+        assert_eq!(follows(false), Hooked::Kept);
+        assert!(!forgets(follows(false), false));
+        assert!(!forgets(follows(true), true));
+        assert!(forgets(follows(true), false));
+        assert!(
+            !forgets(Hooked::No, false),
+            "a tab that started it follows its watch"
+        );
     }
 }

@@ -1,4 +1,5 @@
 use std::{
+    collections::HashMap,
     fs,
     io::Write,
     path::{Path, PathBuf},
@@ -9,7 +10,8 @@ use serde_json::{Value, json};
 
 use super::{
     Agent, SCRIPT, Spool, Started,
-    install::{Places, apply, change, command, edit, untrusted},
+    codex::entries,
+    install::{Places, apply, change, command, edit, verify},
     parse, write_script,
 };
 
@@ -231,59 +233,200 @@ fn a_file_is_backed_up_once_and_written_only_on_a_change() {
     fs::remove_dir_all(folder).unwrap();
 }
 
+/// Codex's app server as far as trust goes: entries keyed by place in `hooks.json`, a hash of each command.
+struct Fake {
+    file: PathBuf,
+    trusted: HashMap<String, String>,
+    calls: Vec<String>,
+    down: bool,
+}
+
+impl Fake {
+    fn new(file: PathBuf) -> Self {
+        let (trusted, calls) = (HashMap::new(), Vec::new());
+        Self {
+            file,
+            trusted,
+            calls,
+            down: false,
+        }
+    }
+
+    fn call(&mut self, method: &str, params: Value) -> anyhow::Result<Value> {
+        self.calls.push(method.into());
+        anyhow::ensure!(!self.down, "no codex");
+        if method == "config/batchWrite" {
+            let value = params["edits"][0]["value"].as_object().unwrap();
+            for (key, state) in value {
+                let hash = state["trusted_hash"].as_str().unwrap();
+                self.trusted.insert(key.clone(), hash.into());
+            }
+            return Ok(json!({"status": "ok"}));
+        }
+        let text = fs::read_to_string(&self.file).unwrap_or("{}".into());
+        let root: Value = serde_json::from_str(&text).unwrap();
+        let groups = root["hooks"]["SessionStart"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let mut hooks = Vec::new();
+        for (group, list) in groups.iter().enumerate() {
+            for (at, hook) in list["hooks"].as_array().unwrap().iter().enumerate() {
+                let key = format!("{}:session_start:{group}:{at}", self.file.display());
+                let hash = format!("h:{}", hook["command"].as_str().unwrap());
+                let status = match self.trusted.get(&key) == Some(&hash) {
+                    true => "trusted",
+                    false => "untrusted",
+                };
+                let command = &hook["command"];
+                hooks.push(json!({"key": key, "command": command, "currentHash": hash, "trustStatus": status}));
+            }
+        }
+        Ok(json!({"data": [{"hooks": hooks}]}))
+    }
+}
+
 #[cfg(unix)]
 #[test]
-fn apply_edits_each_agent_and_trusts_codex_s_hook() {
+fn apply_edits_each_agent_and_keeps_codex_s_trust_whole() {
     let folder = folder("apply");
     let (claude, codex) = (folder.join("claude"), folder.join("codex"));
     fs::create_dir_all(&claude).unwrap();
     fs::create_dir_all(&codex).unwrap();
+    let hooks = codex.join("hooks.json");
     let places = Places {
         claude: Some(claude.join("settings.json")),
-        codex: Some(codex.join("hooks.json")),
+        codex: Some(hooks.clone()),
+        codex_home: None,
     };
     let script = folder.join("ely-hook.sh");
-    let mut asked = Vec::new();
-    apply(&places, &script, true, 1, |cmd| {
-        asked.push(cmd.to_string());
-        Ok(())
-    })
-    .unwrap();
-    assert_eq!(asked, [format!("'{}' codex", script.display())]);
-    let hooks: Value =
-        serde_json::from_str(&fs::read_to_string(codex.join("hooks.json")).unwrap()).unwrap();
-    assert_eq!(hooks["hooks"]["SessionStart"][0]["hooks"][0]["timeout"], 10);
-    let failed = apply(&places, &script, true, 2, |_| anyhow::bail!("no codex"));
-    assert!(failed.unwrap_err().to_string().contains("no codex"));
-    apply(&places, &script, false, 3, |_| unreachable!()).unwrap();
+    let ours = format!("'{}' codex", script.display());
+    let mut fake = Fake::new(hooks.clone());
+    apply(&places, &script, true, 1, &mut |m, p| fake.call(m, p)).unwrap();
+    assert!(
+        fake.trusted
+            .values()
+            .any(|hash| *hash == format!("h:{ours}"))
+    );
+    // The user's hook lands after ours and is trusted at its place.
+    let mut root: Value = serde_json::from_str(&fs::read_to_string(&hooks).unwrap()).unwrap();
+    let theirs = json!({"hooks": [{"type": "command", "command": "theirs"}]});
+    root["hooks"]["SessionStart"]
+        .as_array_mut()
+        .unwrap()
+        .push(theirs);
+    fs::write(&hooks, root.to_string()).unwrap();
+    let key = |at: usize| format!("{}:session_start:{at}:0", hooks.display());
+    fake.trusted.insert(key(1), "h:theirs".into());
+    apply(&places, &script, false, 2, &mut |m, p| fake.call(m, p)).unwrap();
+    assert_eq!(
+        fake.trusted.get(&key(0)),
+        Some(&"h:theirs".to_string()),
+        "moved, trusted again"
+    );
     assert_eq!(
         fs::read_to_string(claude.join("settings.json")).unwrap(),
         "{}\n"
     );
+    fake.down = true;
+    let failed = apply(&places, &script, true, 3, &mut |m, p| fake.call(m, p));
+    assert!(failed.unwrap_err().to_string().contains("no codex"));
+    let failed = apply(&places, &script, false, 4, &mut |m, p| fake.call(m, p));
+    assert!(
+        failed.unwrap_err().to_string().contains("/hooks"),
+        "a removal Codex could not see says so"
+    );
     let none = Places {
         claude: None,
         codex: None,
+        codex_home: None,
     };
-    assert!(apply(&none, &script, true, 4, |_| Ok(())).is_err());
-    assert!(apply(&none, &script, false, 4, |_| Ok(())).is_ok());
+    assert!(apply(&none, &script, true, 5, &mut |m, p| fake.call(m, p)).is_err());
+    assert!(apply(&none, &script, false, 5, &mut |m, p| fake.call(m, p)).is_ok());
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn verify_names_a_missing_or_untrusted_hook() {
+    let folder = folder("verify");
+    let hooks = folder.join("hooks.json");
+    let places = Places {
+        claude: None,
+        codex: Some(hooks.clone()),
+        codex_home: None,
+    };
+    let script = folder.join("ely-hook.sh");
+    let mut fake = Fake::new(hooks.clone());
+    fs::write(&hooks, "{}").unwrap();
+    assert_eq!(
+        verify(&places, &script, &mut |m, p| fake.call(m, p)).len(),
+        2
+    );
+    apply(&places, &script, true, 1, &mut |m, p| fake.call(m, p)).unwrap();
+    assert!(verify(&places, &script, &mut |m, p| fake.call(m, p)).is_empty());
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_linked_file_is_written_through_and_its_backup_keeps_its_mode() {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = folder("link");
+    let real = folder.join("dotfiles-settings.json");
+    fs::write(&real, "{}").unwrap();
+    fs::set_permissions(&real, fs::Permissions::from_mode(0o600)).unwrap();
+    let link = folder.join("settings.json");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    assert!(change(&link, "'/h' claude", true, 7).unwrap());
+    assert!(
+        fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink(),
+        "the link stays"
+    );
+    assert!(fs::read_to_string(&real).unwrap().contains("'/h' claude"));
+    let backup = folder.join("dotfiles-settings.json.ely-backup-7");
+    assert_eq!(
+        fs::metadata(&backup).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
     fs::remove_dir_all(folder).unwrap();
 }
 
 #[test]
-fn codex_s_list_names_our_untrusted_entries() {
+fn codex_s_list_reads_each_entry_once() {
     let listed = json!({"data": [{"hooks": [
-        {"key": "/h/hooks.json:session_start:0:0", "command": "ours", "currentHash": "sha256:a", "trustStatus": "untrusted"},
-        {"key": "/h/hooks.json:session_start:1:0", "command": "theirs", "currentHash": "sha256:b", "trustStatus": "untrusted"},
-        {"key": "/h/hooks.json:session_start:2:0", "command": "ours", "currentHash": "sha256:c", "trustStatus": "trusted"}
+        {"key": "k0", "command": "ours", "currentHash": "a", "trustStatus": "untrusted"},
+        {"key": "k1", "command": "theirs", "currentHash": "b", "trustStatus": "trusted"},
+        {"key": "k1", "command": "theirs", "currentHash": "b", "trustStatus": "trusted"},
+        {"key": "k2", "command": "broken"}
     ]}]});
-    let ours = untrusted(&listed, "ours");
-    assert!(ours.found);
-    assert_eq!(
-        ours.keys,
-        [(
-            "/h/hooks.json:session_start:0:0".to_string(),
-            "sha256:a".to_string()
-        )]
+    let found = entries(&listed);
+    assert_eq!(found.len(), 2);
+    assert!(!found[0].trusted && found[1].trusted);
+}
+
+#[test]
+fn a_new_run_reads_the_spool_from_its_end_and_drops_an_endless_line() {
+    let folder = folder("spool-end");
+    let path = folder.join("spool.ndjson");
+    let one = line("claude", json!({"session_id": ID}));
+    fs::write(&path, format!("{one}\n")).unwrap();
+    let mut spool = Spool::at_end(path.clone());
+    assert!(
+        spool.read().is_empty(),
+        "an earlier run's lines stay unread"
     );
-    assert!(!untrusted(&listed, "none").found);
+    let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
+    file.write_all(&vec![b'x'; 200 << 10]).unwrap();
+    assert!(spool.read().is_empty());
+    writeln!(file, "tail of the long line\n{one}").unwrap();
+    assert_eq!(
+        spool.read().len(),
+        1,
+        "the long line goes whole, the next reads"
+    );
+    fs::remove_dir_all(folder).unwrap();
 }

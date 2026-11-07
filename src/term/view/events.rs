@@ -61,7 +61,10 @@ impl TerminalView {
                 PtyEvent::Mouse(mode) => self.mouse = mode,
                 #[cfg(windows)]
                 PtyEvent::Win32(on) => self.win32 = on,
-                PtyEvent::Mark(Mark::Done(status), _) => self.finished(status, cx),
+                PtyEvent::Mark(Mark::Done(status), _) => {
+                    self.done += 1;
+                    self.finished(status, cx)
+                }
                 PtyEvent::Mark(Mark::Prompt(click), _) => {
                     self.shell = Shell::Prompting(click);
                     self.restate(cx);

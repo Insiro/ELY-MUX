@@ -203,9 +203,14 @@ pub(in crate::workspace) fn saved(body: &Body, cx: &App) -> SavedTab {
     match body {
         Body::Term(session) => {
             let on = crate::settings::SettingsStore::get(cx).restore_screen;
-            let read = || session.terminal.read(cx).saved_screen();
+            let view = session.terminal.read(cx);
+            let read = || view.saved_screen();
             let now = crate::usage::time::now().max(0) as u64;
-            let (screen, screen_at) = kept_screen(on, session.agent(), read, now);
+            // A woken tab whose shell has ended no command since keeps what it woke with, not its fresh prompt too.
+            let restored = (session.restored.as_ref())
+                .filter(|(_, _, done)| *done == view.done())
+                .map(|(screen, at, _)| (screen.as_str(), *at));
+            let (screen, screen_at) = kept_screen(on, session.agent(), restored, read, now);
             SavedTab::Terminal {
                 name: session.name.clone(),
                 shell: session.shell.clone(),
@@ -228,11 +233,15 @@ pub(in crate::workspace) fn saved(body: &Body, cx: &App) -> SavedTab {
 pub(in crate::workspace) fn kept_screen(
     on: bool,
     agent: bool,
+    restored: Option<(&str, u64)>,
     read: impl FnOnce() -> String,
     now: u64,
 ) -> (String, u64) {
     if !on || agent {
         return (String::new(), 0);
+    }
+    if let Some((screen, at)) = restored {
+        return (screen.to_string(), at);
     }
     let screen = read();
     let at = if screen.is_empty() { 0 } else { now };

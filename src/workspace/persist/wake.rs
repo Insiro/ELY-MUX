@@ -83,8 +83,7 @@ impl Workspace {
                             .update(cx, |view, _| view.set_front(false, window));
                         // An agent's tab resumes its own conversation instead.
                         if !session.agent() {
-                            let terminal = session.terminal.clone();
-                            show_again(&terminal, &screen.0, screen.1, cx);
+                            show_again(session, &screen.0, screen.1, cx);
                         }
                     }
                     woken.push((at, id));

@@ -228,10 +228,23 @@ fn a_document_whose_file_is_gone_waits_to_wake_as_any_tab() {
 #[test]
 fn a_plain_tab_keeps_its_screen_and_an_agent_s_keeps_none() {
     let read = || "$ ls\nsrc".to_string();
-    assert_eq!(kept_screen(true, false, read, 9), ("$ ls\nsrc".into(), 9));
-    assert_eq!(kept_screen(true, true, read, 9), (String::new(), 0));
-    assert_eq!(kept_screen(false, false, read, 9), (String::new(), 0));
-    assert_eq!(kept_screen(true, false, String::new, 9), (String::new(), 0));
+    assert_eq!(
+        kept_screen(true, false, None, read, 9),
+        ("$ ls\nsrc".into(), 9)
+    );
+    assert_eq!(kept_screen(true, true, None, read, 9), (String::new(), 0));
+    assert_eq!(kept_screen(false, false, None, read, 9), (String::new(), 0));
+    assert_eq!(
+        kept_screen(true, false, None, String::new, 9),
+        (String::new(), 0)
+    );
+    let woke = Some(("old", 3));
+    assert_eq!(
+        kept_screen(true, false, woke, read, 9),
+        ("old".into(), 3),
+        "nothing new keeps the old"
+    );
+    assert_eq!(kept_screen(true, true, woke, read, 9), (String::new(), 0));
 }
 
 #[test]

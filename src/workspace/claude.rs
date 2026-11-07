@@ -174,7 +174,7 @@ impl Workspace {
         if let Some(id) = session.codex.take() {
             log::info!("app: tab {} forgets Codex {id}", tab.0);
         }
-        (session.hooked, session.agent_folder) = (false, None);
+        (session.hooked, session.agent_folder) = (Default::default(), None);
         session.watch = Watch::Off;
         let terminal = session.terminal.clone();
         terminal.update(cx, |view, _| view.watch_marks(false));

@@ -45,11 +45,8 @@ impl TerminalView {
 
     /// The screen `workspace.json` keeps: its last 200 lines and 16 KiB.
     pub fn saved_screen(&self) -> String {
-        last(
-            &text(&*self.pty.term.lock(), HISTORY, SAVED),
-            SAVED_LINES,
-            SAVED,
-        )
+        let screen = text(&*self.pty.term.lock(), HISTORY, SAVED);
+        last(&unlabeled(&screen), SAVED_LINES, SAVED)
     }
 
     /// Shows `saved` dimmed, then a line of `label`, unless the grid holds anything; whether it did.
@@ -63,6 +60,11 @@ impl TerminalView {
             ),
         }
         shown
+    }
+
+    /// How many commands' ends OSC 133 D marked.
+    pub fn done(&self) -> u64 {
+        self.done
     }
 
     /// The shell runs a command, as OSC 133 C without its D says; a shell without marks runs none.
@@ -82,16 +84,33 @@ fn last(text: &str, lines: usize, cap: usize) -> String {
     kept[at..].to_string()
 }
 
+/// `text` without the lines `replay` labels a restored screen with.
+fn unlabeled(text: &str) -> String {
+    let label = |line: &str| line.starts_with("── ") && line.ends_with(" ──");
+    let lines: Vec<&str> = text.lines().filter(|line| !label(line.trim())).collect();
+    lines.join("\n")
+}
+
 /// `text` with no control but its newlines, a tab a space, so a file's escapes never reach the parser.
 pub fn clean(text: &str) -> String {
     text.chars()
         .filter_map(|c| match c {
             '\n' => Some('\n'),
             '\t' => Some(' '),
-            c if c.is_control() => None,
+            c if c.is_control() || (format(c) && c != '\u{200d}') => None,
             c => Some(c),
         })
         .collect()
+}
+
+/// Whether `c` is Unicode's invisible formatting, Cf, which can turn text around.
+fn format(c: char) -> bool {
+    matches!(c,
+        '\u{ad}' | '\u{600}'..='\u{605}' | '\u{61c}' | '\u{6dd}' | '\u{70f}' | '\u{890}'..='\u{891}'
+        | '\u{8e2}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
+        | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}'
+        | '\u{110bd}' | '\u{110cd}' | '\u{13430}'..='\u{1343f}' | '\u{1bca0}'..='\u{1bca3}'
+        | '\u{1d173}'..='\u{1d17a}' | '\u{e0001}' | '\u{e0020}'..='\u{e007f}')
 }
 
 /// Writes `saved`, cleaned and dimmed, and a dim line of `label` into a blank `term`; whether it did.
@@ -141,6 +160,13 @@ mod tests {
     fn a_saved_screen_loses_every_control_but_its_newlines() {
         let dirty = "a\x1b]0;evil\x07b\x1b[31mc\u{9b}2Jd\te\r\nf\u{85}";
         assert_eq!(clean(dirty), "a]0;evilb[31mc2Jd e\nf");
+        let turned = "x\u{202e}y\u{200b}z\u{2066}w 👨\u{200d}👩";
+        assert_eq!(
+            clean(turned),
+            "xyzw 👨\u{200d}👩",
+            "Cf goes, a joiner stays"
+        );
+        assert_eq!(unlabeled("a\n── Restored screen, now ──\nb"), "a\nb");
     }
 
     #[test]

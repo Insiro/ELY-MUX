@@ -3,28 +3,29 @@
 use std::path::{Path, PathBuf};
 
 use ely_gpui_component::i18n::text;
-use gpui::{App, Context, Entity, Window};
+use gpui::{App, Context, Window};
 
 use super::{Asking, Workspace, projects::notice};
 use crate::{
     projects::{Home, TabId, claude::Mode, store::Parked},
     sessions::Session,
     settings::SettingsStore,
-    term::TerminalView,
     term::shell::Start,
     usage::time,
 };
 
 mod view;
 
-/// Shows `screen`, saved at `at`, again in a fresh `terminal`, dimmed under a line saying when, while the settings ask.
-pub(super) fn show_again(terminal: &Entity<TerminalView>, screen: &str, at: u64, cx: &mut App) {
+/// Shows `screen`, saved at `at`, again in `session`'s fresh terminal, dimmed under a line saying when, while the settings ask; it keeps them until its shell ends a command.
+pub(super) fn show_again(session: &mut Session, screen: &str, at: u64, cx: &mut App) {
     if screen.is_empty() || !SettingsStore::get(cx).restore_screen {
         return;
     }
     let when = view::ago(at, cx);
     let label = text(cx, "et.store.restored_screen", &[("when", &when)]);
+    let terminal = &session.terminal;
     if terminal.read(cx).replay(screen, &label) {
+        session.restored = Some((screen.to_string(), at, terminal.read(cx).done()));
         terminal.update(cx, |_, cx| cx.notify());
     }
 }
@@ -158,8 +159,7 @@ impl Workspace {
                         session.name = parked.name.clone();
                     }
                     if !session.agent() {
-                        let terminal = session.terminal.clone();
-                        show_again(&terminal, &parked.screen, parked.saved, cx);
+                        show_again(session, &parked.screen, parked.saved, cx);
                     }
                 }
                 self.dirty(cx);

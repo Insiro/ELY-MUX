@@ -14,6 +14,7 @@ use serde_json::Value;
 
 use crate::{projects::claude, term::Launch};
 
+pub mod codex;
 pub mod install;
 mod spool;
 #[cfg(test)]
@@ -113,7 +114,7 @@ pub fn parse(line: &str) -> Option<Started> {
 pub struct Hooks {
     pub dir: PathBuf,
     spool: Arc<Mutex<Spool>>,
-    heard: HashMap<String, (Started, Instant)>,
+    heard: HashMap<String, Vec<(Started, Instant)>>,
     /// An install or removal runs.
     pub busy: bool,
     /// What the last one failed at.
@@ -127,7 +128,10 @@ impl Hooks {
     pub fn init(cx: &mut App) -> anyhow::Result<()> {
         let dir = crate::identity::data_dir()?.join("agent-hooks");
         write_script(&dir)?;
-        let spool = Spool::new(dir.join("spool.ndjson"));
+        let spool = Spool::at_end(dir.join("spool.ndjson"));
+        if crate::settings::SettingsStore::get(cx).agent_hooks {
+            check(dir.join("ely-hook.sh"));
+        }
         cx.set_global(Self {
             dir,
             spool: Arc::new(Mutex::new(spool)),
@@ -149,11 +153,13 @@ impl Hooks {
             .flatten()
     }
 
-    /// Keeps `started`, the latest per tab, until a window takes it.
+    /// Keeps `started`, in order per tab, until a window takes them.
     pub fn hear(&mut self, started: Vec<Started>) {
         let now = Instant::now();
-        self.heard
-            .retain(|_, (_, at)| now.duration_since(*at) < KEPT);
+        for heard in self.heard.values_mut() {
+            heard.retain(|(_, at)| now.duration_since(*at) < KEPT);
+        }
+        self.heard.retain(|_, heard| !heard.is_empty());
         for started in started {
             log::info!(
                 "agents: tab {} runs {:?} {} ({})",
@@ -162,13 +168,15 @@ impl Hooks {
                 started.id,
                 started.source
             );
-            self.heard.insert(started.pane.clone(), (started, now));
+            let heard = self.heard.entry(started.pane.clone()).or_default();
+            heard.push((started, now));
         }
     }
 
-    /// Takes the start heard for `pane`.
-    pub fn take(&mut self, pane: &str) -> Option<Started> {
-        self.heard.remove(pane).map(|(started, _)| started)
+    /// Takes the starts heard for `pane`, oldest first.
+    pub fn take(&mut self, pane: &str) -> Vec<Started> {
+        let heard = self.heard.remove(pane).unwrap_or_default();
+        heard.into_iter().map(|(started, _)| started).collect()
     }
 }
 
@@ -176,13 +184,30 @@ impl Hooks {
 pub fn pane(launch: &mut Launch, cx: &App) -> String {
     let pane = claude::new_id();
     launch.env.push((PANE.into(), pane.clone()));
-    if let Some(hooks) = cx.try_global::<Hooks>() {
+    // The spool waits only while the settings track agents.
+    let on = crate::settings::SettingsStore::get(cx).agent_hooks;
+    if let Some(hooks) = cx.try_global::<Hooks>().filter(|_| on) {
         let spool = hooks.dir.join("spool.ndjson");
         launch
             .env
             .push((SPOOL.into(), spool.to_string_lossy().into_owned()));
     }
     pane
+}
+
+/// Checks off the main thread that each agent still holds the hook, Codex trusting it; what is wrong is logged.
+fn check(script: PathBuf) {
+    std::thread::spawn(move || {
+        let places = install::Places::found();
+        let mut call = codex::server(places.codex_home.clone());
+        let wrong = install::verify(&places, &script, &mut call);
+        if wrong.is_empty() {
+            log::info!("agents: every agent holds the hook");
+        }
+        for wrong in wrong {
+            log::warn!("{wrong}; turn Track Claude and Codex sessions off and on again");
+        }
+    });
 }
 
 /// Writes the hook, executable, unless it holds it already.

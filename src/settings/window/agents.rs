@@ -6,8 +6,8 @@ use gpui::{App, BorrowAppContext, Entity};
 use super::{SettingsWindow, set};
 use crate::{
     agents::{
-        Hooks,
-        install::{Places, apply, trust},
+        Hooks, codex,
+        install::{Places, apply},
     },
     settings::SettingsStore,
     usage::time,
@@ -46,7 +46,9 @@ fn change(on: bool, cx: &mut App) {
     log::info!("agents: the hook goes {}", if on { "in" } else { "out" });
     let done = cx.background_executor().spawn(async move {
         let now = u64::try_from(time::now()).unwrap_or_default();
-        apply(&Places::found(), &script, on, now, trust)
+        let places = Places::found();
+        let mut call = codex::server(places.codex_home.clone());
+        apply(&places, &script, on, now, &mut call)
     });
     cx.spawn(async move |cx| {
         let done = done.await;
@@ -55,6 +57,13 @@ fn change(on: bool, cx: &mut App) {
                 log::error!("{error:#}");
                 format!("{error:#}")
             });
+            // A failed install turns the switch back off; a hook left in a file does nothing without the spool.
+            if on && trouble.is_some() {
+                match SettingsStore::update(cx, |settings| settings.agent_hooks = false) {
+                    Ok(()) => log::info!("settings: agent_hooks is false, as its install failed"),
+                    Err(error) => log::error!("settings: agent_hooks stays on: {error:#}"),
+                }
+            }
             cx.update_global::<Hooks, _>(|hooks, _| (hooks.busy, hooks.trouble) = (false, trouble));
             cx.refresh_windows();
         });

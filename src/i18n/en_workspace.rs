@@ -190,6 +190,6 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("et.agents.title", "Track Claude and Codex sessions"),
     (
         "et.agents.hint",
-        "Adds a SessionStart hook to Claude's settings.json (CLAUDE_CONFIG_DIR, else ~/.claude) and Codex's hooks.json (CODEX_HOME, else ~/.codex), each backed up once, and asks Codex to trust it, so each tab knows its session and resumes it after a restart. Off takes the hook out.",
+        "Adds a SessionStart hook to Claude's settings.json (CLAUDE_CONFIG_DIR, else ~/.claude) and Codex's hooks.json (CODEX_HOME, else ~/.codex; either variable read from the login shell when the app lacks it), each backed up once, and asks Codex to trust it, so each tab knows its session and resumes it after a restart. Off takes the hook out.",
     ),
 ];

@@ -8,5 +8,5 @@ umask 077
 payload=$(head -c 65536 | tr -d '\r\n') || exit 0
 cat >/dev/null 2>&1
 [ -n "$payload" ] || exit 0
-printf '{"pane":"%s","agent":"%s","payload":%s}\n' "$ELY_PANE" "$1" "$payload" >>"$ELY_AGENT_SPOOL" 2>/dev/null
+printf '{"payload":%s,"pane":"%s","agent":"%s"}\n' "$payload" "$ELY_PANE" "$1" >>"$ELY_AGENT_SPOOL" 2>/dev/null
 exit 0
