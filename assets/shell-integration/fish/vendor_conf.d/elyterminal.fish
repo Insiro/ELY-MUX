@@ -18,12 +18,14 @@ if status is-interactive
             set -l word
             switch "$_ely_cl_ask"
                 case 'new:*'
-                    set word --session-id
+                    set word 'claude --session-id'
                 case 'resume:*'
-                    set word --resume
+                    set word 'claude --resume'
+                case 'codex:*'
+                    set word 'codex -c tui.resume_cwd=current resume'
             end
             set -l id (string replace -r '^[^:]*:' '' -- "$_ely_cl_ask")
-            set -l line "claude $word $id"
+            set -l line "$word $id"
             test -n "$_ely_cl_pre"; and set line "$_ely_cl_pre"\n"$line"
             set -e _ely_cl_ask
             set -e _ely_cl_pre

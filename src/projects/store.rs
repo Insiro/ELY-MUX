@@ -45,6 +45,8 @@ pub struct Parked {
     pub args: Vec<String>,
     #[serde(default)]
     pub claude: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex: Option<String>,
     /// When it was saved, in seconds since the Unix epoch.
     pub saved: u64,
     /// Its screen and last history lines as plain text.
@@ -101,6 +103,8 @@ pub enum SavedTab {
         /// The folder it started in; none for home, which `wsl` takes as its distribution's.
         folder: Option<PathBuf>,
         claude: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        codex: Option<String>,
     },
     /// A document tab of the file at `path`.
     Doc { path: PathBuf },
@@ -174,6 +178,7 @@ impl State {
                 args: Vec::new(),
                 folder: parked.folder.clone(),
                 claude: parked.claude.clone(),
+                codex: parked.codex.clone(),
             };
             check_tabs(&[tab])?;
         }
@@ -184,14 +189,21 @@ impl State {
 fn check_tabs(tabs: &[SavedTab]) -> Result<(), String> {
     for tab in tabs {
         match tab {
-            SavedTab::Terminal { folder, claude, .. } => {
+            SavedTab::Terminal {
+                folder,
+                claude,
+                codex,
+                ..
+            } => {
                 if let Some(folder) = folder {
                     absolute(folder)?;
                 }
-                if let Some(id) = claude
-                    && !claude::valid(id)
-                {
-                    return Err(format!("claude id `{id}` is not a UUID"));
+                for (agent, id) in [("claude", claude), ("codex", codex)] {
+                    if let Some(id) = id
+                        && !claude::valid(id)
+                    {
+                        return Err(format!("{agent} id `{id}` is not a UUID"));
+                    }
                 }
             }
             SavedTab::Doc { path } => absolute(path)?,

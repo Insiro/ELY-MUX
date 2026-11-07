@@ -22,9 +22,9 @@ use super::{
 /// The longest line the server may write.
 const LINE: u64 = 1 << 20;
 /// Each answer's wait.
-const WAIT: Duration = Duration::from_secs(10);
+pub const WAIT: Duration = Duration::from_secs(10);
 /// The arguments Orca starts the server with: read only, never asking.
-const ARGS: [&str; 5] = ["-s", "read-only", "-a", "never", "app-server"];
+pub const ARGS: [&str; 5] = ["-s", "read-only", "-a", "never", "app-server"];
 
 /// What the login shell found, asked once a run: `codex` and the folder of its `node`, each by its real path.
 static FOUND: Mutex<Option<Option<Found>>> = Mutex::new(None);
@@ -62,6 +62,43 @@ pub fn fetch() -> Outcome {
 
 /// Starts `program` with `args`, says initialize, initialized, then asks `account/rateLimits/read`; the child is always killed.
 pub fn ask(program: &Path, args: &[&str], wait: Duration) -> anyhow::Result<Value> {
+    talk(program, args, wait, |rpc| {
+        rpc.call("account/rateLimits/read", json!({}))
+    })
+}
+
+/// A started server's input and its lines, numbering each call.
+pub struct Rpc {
+    stdin: std::process::ChildStdin,
+    read: mpsc::Receiver<String>,
+    wait: Duration,
+    next: i64,
+}
+
+impl Rpc {
+    fn say(&mut self, message: Value) -> anyhow::Result<()> {
+        writeln!(self.stdin, "{message}").context("usage: codex's app server closed its input")?;
+        self.stdin
+            .flush()
+            .context("usage: codex's app server closed its input")
+    }
+
+    /// Asks `method` with `params`; its result.
+    pub fn call(&mut self, method: &str, params: Value) -> anyhow::Result<Value> {
+        let id = self.next;
+        self.next += 1;
+        self.say(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))?;
+        answer(&self.read, id, self.wait)
+    }
+}
+
+/// Starts `program` with `args`, says initialize and initialized, then lets `asks` talk; the child is always killed.
+pub fn talk<T>(
+    program: &Path,
+    args: &[&str],
+    wait: Duration,
+    asks: impl FnOnce(&mut Rpc) -> anyhow::Result<T>,
+) -> anyhow::Result<T> {
     let mut command = Command::new(program);
     command
         .args(args)
@@ -84,24 +121,22 @@ pub fn ask(program: &Path, args: &[&str], wait: Duration) -> anyhow::Result<Valu
         child,
         group: cfg!(unix),
     };
-    let mut stdin = child.child.stdin.take().context("usage: no stdin")?;
+    let stdin = child.child.stdin.take().context("usage: no stdin")?;
     let stdout = child.child.stdout.take().context("usage: no stdout")?;
     let stderr = drain(child.child.stderr.take());
     let (lines, read) = mpsc::channel();
     thread::spawn(move || capped(BufReader::new(stdout), LINE, &lines));
-    let mut say = |message: Value| -> anyhow::Result<()> {
-        writeln!(stdin, "{message}").context("usage: codex's app server closed its input")?;
-        stdin
-            .flush()
-            .context("usage: codex's app server closed its input")
+    let mut rpc = Rpc {
+        stdin,
+        read,
+        wait,
+        next: 2,
     };
-    say(json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+    rpc.say(json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
         "params": {"clientInfo": {"name": "elyterminal", "version": crate::updates::VERSION}}}))?;
-    let answered = answer(&read, 1, wait);
-    let answered = answered.and_then(|_| {
-        say(json!({"jsonrpc": "2.0", "method": "initialized", "params": {}}))?;
-        say(json!({"jsonrpc": "2.0", "id": 2, "method": "account/rateLimits/read", "params": {}}))?;
-        answer(&read, 2, wait)
+    let answered = answer(&rpc.read, 1, wait).and_then(|_| {
+        rpc.say(json!({"jsonrpc": "2.0", "method": "initialized", "params": {}}))?;
+        asks(&mut rpc)
     });
     drop(child);
     answered.map_err(|error| {

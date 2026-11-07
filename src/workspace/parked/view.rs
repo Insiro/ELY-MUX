@@ -45,9 +45,9 @@ impl Workspace {
             .enumerate()
             .filter(|(_, parked)| parked.home == *home)
             .map(|(at, parked)| {
-                let icon = match parked.claude {
-                    Some(_) => IconName::Bot,
-                    None => IconName::Terminal,
+                let icon = match parked.claude.is_some() || parked.codex.is_some() {
+                    true => IconName::Bot,
+                    false => IconName::Terminal,
                 };
                 let (resume, kept) = (workspace.clone(), parked.clone());
                 let row = ListItem::new(("parked", at), parked.name.clone())

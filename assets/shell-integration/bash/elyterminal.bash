@@ -72,10 +72,11 @@ _ely_claude() {
   builtin local _ely_c_word= _ely_c_id=${_ely_cl_ask#*:} _ely_c_line= _ely_c_ret _ely_c_old _ely_c_errexit=
   builtin local _ely_c_re='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
   case ${_ely_cl_ask%%:*} in
-    new) _ely_c_word=--session-id ;;
-    resume) _ely_c_word=--resume ;;
+    new) _ely_c_word='claude --session-id' ;;
+    resume) _ely_c_word='claude --resume' ;;
+    codex) _ely_c_word='codex -c tui.resume_cwd=current resume' ;;
   esac
-  _ely_c_line="claude $_ely_c_word $_ely_c_id"
+  _ely_c_line="$_ely_c_word $_ely_c_id"
   [ -n "$_ely_cl_pre" ] && _ely_c_line=$_ely_cl_pre$'\n'$_ely_c_line
   _ely_cl_ask= _ely_cl_pre=
   # D with our name and no status tells the terminal Claude does not start.

@@ -20,6 +20,7 @@ use gpui::{
 use super::{Settings, SettingsStore};
 use crate::{app::APP_ID, menus, term::BLINK, updates::Updates};
 
+mod agents;
 mod appearance;
 #[cfg(windows)]
 mod explorer;

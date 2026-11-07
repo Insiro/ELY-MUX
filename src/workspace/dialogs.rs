@@ -180,7 +180,7 @@ impl Workspace {
                 let claude = open
                     .iter()
                     .filter_map(|id| self.index(*id))
-                    .filter(|at| self.tabs[*at].term().is_some_and(|s| s.claude.is_some()))
+                    .filter(|at| self.tabs[*at].term().is_some_and(|s| s.agent()))
                     .count();
                 let message = match claude {
                     0 => message,

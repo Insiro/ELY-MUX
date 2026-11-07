@@ -1,0 +1,200 @@
+//! Claude and Codex sessions heard through their SessionStart hooks, by the tab they run in.
+
+use std::{
+    collections::HashMap,
+    fs,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+use anyhow::Context as _;
+use gpui::{App, Global};
+use serde_json::Value;
+
+use crate::{projects::claude, term::Launch};
+
+pub mod install;
+mod spool;
+#[cfg(test)]
+mod tests;
+
+pub use spool::Spool;
+
+/// The hook both agents run.
+pub const SCRIPT: &str = include_str!("../assets/agent-hooks/ely-hook.sh");
+/// The variables a tab's shell hands its agents.
+pub const PANE: &str = "ELY_PANE";
+pub const SPOOL: &str = "ELY_AGENT_SPOOL";
+/// How long a heard start waits for its tab, which another window may hold.
+const KEPT: Duration = Duration::from_secs(600);
+
+/// An agent the hook reports.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Agent {
+    Claude,
+    Codex,
+}
+
+impl Agent {
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Codex => "codex",
+        }
+    }
+}
+
+/// A session start the hook wrote.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Started {
+    pub pane: String,
+    pub agent: Agent,
+    pub id: String,
+    pub cwd: Option<PathBuf>,
+    /// Why it started: `startup`, `resume`, `clear` or `compact`.
+    pub source: String,
+}
+
+/// One spool line; none when it is not a top session's start, logged when it does not read.
+pub fn parse(line: &str) -> Option<Started> {
+    let Ok(Value::Object(line)) = serde_json::from_str::<Value>(line) else {
+        log::warn!("agents: a spool line is not a JSON object; it is dropped");
+        return None;
+    };
+    let pane = line.get("pane").and_then(Value::as_str)?;
+    let agent = match line.get("agent").and_then(Value::as_str) {
+        Some("claude") => Agent::Claude,
+        Some("codex") => Agent::Codex,
+        other => {
+            log::warn!("agents: a spool line names agent {other:?}; it is dropped");
+            return None;
+        }
+    };
+    let payload = line.get("payload").and_then(Value::as_object)?;
+    let event = payload.get("hook_event_name").and_then(Value::as_str);
+    if event.is_some_and(|event| event != "SessionStart") {
+        log::debug!("agents: {agent:?}'s {event:?} passes by");
+        return None;
+    }
+    // A subagent's start names its parent's session.
+    if payload.get("agent_id").is_some_and(|id| !id.is_null()) {
+        log::debug!("agents: a {agent:?} subagent's start passes by");
+        return None;
+    }
+    let id = payload.get("session_id").and_then(Value::as_str)?;
+    if !claude::valid(id) || !claude::valid(pane) {
+        log::warn!("agents: a {agent:?} start names no session or tab id; it is dropped");
+        return None;
+    }
+    let cwd = payload
+        .get("cwd")
+        .and_then(Value::as_str)
+        .map(PathBuf::from)
+        .filter(|cwd| cwd.is_absolute());
+    let source = payload
+        .get("source")
+        .and_then(Value::as_str)
+        .unwrap_or("startup");
+    Some(Started {
+        pane: pane.into(),
+        agent,
+        id: id.into(),
+        cwd,
+        source: source.into(),
+    })
+}
+
+/// The hook's folder, the spool, the starts heard for tabs not yet seen, and the settings row's word.
+pub struct Hooks {
+    pub dir: PathBuf,
+    spool: Arc<Mutex<Spool>>,
+    heard: HashMap<String, (Started, Instant)>,
+    /// An install or removal runs.
+    pub busy: bool,
+    /// What the last one failed at.
+    pub trouble: Option<String>,
+}
+
+impl Global for Hooks {}
+
+impl Hooks {
+    /// Writes the hook into the data folder and keeps its path.
+    pub fn init(cx: &mut App) -> anyhow::Result<()> {
+        let dir = crate::identity::data_dir()?.join("agent-hooks");
+        write_script(&dir)?;
+        let spool = Spool::new(dir.join("spool.ndjson"));
+        cx.set_global(Self {
+            dir,
+            spool: Arc::new(Mutex::new(spool)),
+            heard: HashMap::new(),
+            busy: false,
+            trouble: None,
+        });
+        Ok(())
+    }
+
+    pub fn script(&self) -> PathBuf {
+        self.dir.join("ely-hook.sh")
+    }
+
+    /// The spool to read while the settings track agents.
+    pub fn spool(cx: &App) -> Option<Arc<Mutex<Spool>>> {
+        let on = crate::settings::SettingsStore::get(cx).agent_hooks;
+        on.then(|| cx.try_global::<Self>().map(|hooks| hooks.spool.clone()))
+            .flatten()
+    }
+
+    /// Keeps `started`, the latest per tab, until a window takes it.
+    pub fn hear(&mut self, started: Vec<Started>) {
+        let now = Instant::now();
+        self.heard
+            .retain(|_, (_, at)| now.duration_since(*at) < KEPT);
+        for started in started {
+            log::info!(
+                "agents: tab {} runs {:?} {} ({})",
+                started.pane,
+                started.agent,
+                started.id,
+                started.source
+            );
+            self.heard.insert(started.pane.clone(), (started, now));
+        }
+    }
+
+    /// Takes the start heard for `pane`.
+    pub fn take(&mut self, pane: &str) -> Option<Started> {
+        self.heard.remove(pane).map(|(started, _)| started)
+    }
+}
+
+/// Hands `launch`'s shell a new tab id and the spool; the id.
+pub fn pane(launch: &mut Launch, cx: &App) -> String {
+    let pane = claude::new_id();
+    launch.env.push((PANE.into(), pane.clone()));
+    if let Some(hooks) = cx.try_global::<Hooks>() {
+        let spool = hooks.dir.join("spool.ndjson");
+        launch
+            .env
+            .push((SPOOL.into(), spool.to_string_lossy().into_owned()));
+    }
+    pane
+}
+
+/// Writes the hook, executable, unless it holds it already.
+pub fn write_script(dir: &Path) -> anyhow::Result<()> {
+    let path = dir.join("ely-hook.sh");
+    fs::create_dir_all(dir).with_context(|| format!("agents: cannot create {}", dir.display()))?;
+    if fs::read_to_string(&path).is_ok_and(|kept| kept == SCRIPT) {
+        return Ok(());
+    }
+    crate::atomic::write(&path, SCRIPT, "agents")?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755))
+            .with_context(|| format!("agents: cannot make {} executable", path.display()))?;
+    }
+    log::info!("agents: wrote {}", path.display());
+    Ok(())
+}

@@ -33,6 +33,14 @@ pub struct Session {
     pub start: Option<PathBuf>,
     /// The Claude session it runs, kept as `workspace.json` gave it.
     pub claude: Option<String>,
+    /// The Codex session it runs.
+    pub codex: Option<String>,
+    /// The id its shell hands agents as `ELY_PANE`, which their hook names.
+    pub pane: String,
+    /// Its agent's id came from the hook, so it goes once the shell runs no command.
+    pub hooked: bool,
+    /// The folder its agent reported, where a resume starts.
+    pub agent_folder: Option<PathBuf>,
     /// Follows Claude's command, to drop its id once it ends.
     pub watch: crate::projects::claude::Watch,
     /// fish waits for Claude's key once its first prompt reads.
@@ -53,6 +61,11 @@ pub struct Session {
 }
 
 impl Session {
+    /// Whether Claude or Codex runs in it.
+    pub fn agent(&self) -> bool {
+        self.claude.is_some() || self.codex.is_some()
+    }
+
     /// What it is called: the user's name, else its program's title, else the app's name.
     pub fn named(&self) -> &str {
         [self.name.as_str(), self.title.as_str()]

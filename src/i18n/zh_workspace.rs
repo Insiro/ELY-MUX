@@ -164,4 +164,9 @@ pub const MESSAGES: &[(&str, &str)] = &[
         "其中 {count} 个文件未暂存的改动会丢失，其中 {new} 个新文件会被删除。",
     ),
     ("et.appearance.panel_scale", "右侧栏大小"),
+    ("et.agents.title", "跟踪 Claude 和 Codex 会话"),
+    (
+        "et.agents.hint",
+        "在 Claude 的 settings.json（CLAUDE_CONFIG_DIR，否则 ~/.claude）和 Codex 的 hooks.json（CODEX_HOME，否则 ~/.codex）中加入 SessionStart 钩子，各备份一次，并请 Codex 信任它，让每个标签页知道自己的会话并在重启后恢复。关闭时移除钩子。",
+    ),
 ];

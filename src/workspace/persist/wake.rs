@@ -30,14 +30,15 @@ impl Workspace {
         log::info!("workspace: {} tabs of {home:?} wake", asleep.tabs.len());
         let (mut woken, mut failed, mut kept) = (Vec::new(), Vec::new(), Vec::new());
         for (at, tab) in asleep.tabs.into_iter().enumerate() {
-            let (name, shell, args, folder, claude) = match tab.clone() {
+            let (name, shell, args, folder, claude, codex) = match tab.clone() {
                 SavedTab::Terminal {
                     name,
                     shell,
                     args,
                     folder,
                     claude,
-                } => (name, shell, args, folder, claude),
+                    codex,
+                } => (name, shell, args, folder, claude, codex),
                 // A document opens though its file is gone, which its banner says.
                 SavedTab::Doc { path } => {
                     woken.push((at, self.add_doc(path, home.clone(), window, cx)));
@@ -58,6 +59,7 @@ impl Workspace {
                 };
                 (id, mode)
             });
+            let claude = claude.or_else(|| codex.map(|id| (id, Mode::Codex)));
             let shown = folder
                 .as_deref()
                 .map_or_else(|| "~".into(), |at| at.display().to_string());

@@ -16,6 +16,7 @@ fn tab(folder: &str, name: &str) -> SavedTab {
         args: vec!["-l".into()],
         folder: (!folder.is_empty()).then(|| PathBuf::from(folder)),
         claude: (name == "claude").then(|| "6f1c2b3a-1d2e-4f5a-8b6c-7d8e9f0a1b2c".into()),
+        codex: None,
     }
 }
 

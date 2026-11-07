@@ -9,6 +9,8 @@ use std::{
 pub enum Mode {
     New,
     Resume,
+    /// Resumes a Codex session, which the integration runs as Claude's.
+    Codex,
 }
 
 /// A random version 4 UUID, lowercase.
@@ -75,6 +77,7 @@ pub fn env(id: &str, mode: Mode) -> String {
     let word = match mode {
         Mode::New => "new",
         Mode::Resume => "resume",
+        Mode::Codex => "codex",
     };
     format!("{word}:{id}")
 }
@@ -251,6 +254,7 @@ pub fn cmd_line(id: &str, mode: Mode, prelude: &str) -> anyhow::Result<String> {
     let word = match mode {
         Mode::New => "--session-id",
         Mode::Resume => "--resume",
+        Mode::Codex => anyhow::bail!("cmd resumes no Codex session"),
     };
     Ok(match prelude {
         "" => format!("claude {word} {id}"),

@@ -176,4 +176,9 @@ pub const MESSAGES: &[(&str, &str)] = &[
         "The unstaged changes of its {count} files are lost; {new} new files among them are deleted.",
     ),
     ("et.appearance.panel_scale", "Right column size"),
+    ("et.agents.title", "Track Claude and Codex sessions"),
+    (
+        "et.agents.hint",
+        "Adds a SessionStart hook to Claude's settings.json (CLAUDE_CONFIG_DIR, else ~/.claude) and Codex's hooks.json (CODEX_HOME, else ~/.codex), each backed up once, and asks Codex to trust it, so each tab knows its session and resumes it after a restart. Off takes the hook out.",
+    ),
 ];

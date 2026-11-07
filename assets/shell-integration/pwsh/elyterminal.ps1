@@ -42,7 +42,7 @@ function global:prompt {
 function global:ElyClaude {
     $ask, $prelude = $global:ElyClaude, $global:ElyClaudePrelude
     $global:ElyClaude, $global:ElyClaudePrelude = $null, $null
-    $word = if ($ask -clike 'new:*') { '--session-id' } elseif ($ask -clike 'resume:*') { '--resume' }
+    $word = if ($ask -clike 'new:*') { 'claude --session-id' } elseif ($ask -clike 'resume:*') { 'claude --resume' } elseif ($ask -clike 'codex:*') { 'codex -c tui.resume_cwd=current resume' }
     $id = $ask -creplace '^[^:]*:', ''
     $why = if (-not $word -or $id -cnotmatch '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') {
         'ELY_CLAUDE names no Claude session'
@@ -52,7 +52,7 @@ function global:ElyClaude {
         [Console]::Write("$([char]27)]133;D;aid=elyterminal$([char]7)")
         return
     }
-    $global:ElyClaudeLine = if ($prelude) { "$prelude`nclaude $word $id" } else { "claude $word $id" }
+    $global:ElyClaudeLine = if ($prelude) { "$prelude`n$word $id" } else { "$word $id" }
 }
 # Git Bash's /e/x is E:\x where nothing lies at \e\x here.
 function global:ElyDrivePath([string]$line) {

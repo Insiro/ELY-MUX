@@ -56,7 +56,7 @@ impl Workspace {
             let tab = &self.tabs[self.index(id)?];
             let icon = match &tab.body {
                 Body::Term(session) => match session.need() {
-                    Need::Calm if session.claude.is_some() => IconName::Bot,
+                    Need::Calm if session.agent() => IconName::Bot,
                     need => icon(need),
                 },
                 Body::Doc(doc) if doc.read(cx).missing() => IconName::CircleX,

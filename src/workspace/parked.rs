@@ -38,7 +38,9 @@ fn keepable(path: &Path) -> Option<PathBuf> {
 
 /// What `session` of `home` keeps as it is saved for later at `saved`.
 pub(super) fn record(home: Home, session: &Session, screen: String, saved: u64) -> Parked {
-    let folder = keepable(&session.folder).or_else(|| session.start.as_deref().and_then(keepable));
+    let folder = (session.agent_folder.as_deref().and_then(keepable))
+        .or_else(|| keepable(&session.folder))
+        .or_else(|| session.start.as_deref().and_then(keepable));
     Parked {
         home,
         name: session.named().to_string(),
@@ -47,6 +49,7 @@ pub(super) fn record(home: Home, session: &Session, screen: String, saved: u64) 
         shell: session.shell.clone(),
         args: session.args.clone(),
         claude: session.claude.clone(),
+        codex: session.codex.clone(),
         saved,
         screen,
     }
@@ -70,9 +73,10 @@ pub(super) fn resume(parked: &Parked, is_dir: impl Fn(&Path) -> bool) -> Resume 
         Some(_) => (home, true),
         None => (None, false),
     };
-    let claude = (parked.claude.clone())
-        .filter(|_| !moved)
-        .map(|id| (id, Mode::Resume));
+    let codex = (parked.codex.clone()).map(|id| (id, Mode::Codex));
+    let claude = (parked.claude.clone().map(|id| (id, Mode::Resume)))
+        .or(codex)
+        .filter(|_| !moved);
     Resume {
         folder,
         moved,
@@ -86,7 +90,7 @@ impl Workspace {
         let Some(session) = self.index(id).and_then(|at| self.tabs[at].term()) else {
             return;
         };
-        if session.claude.is_none() && session.terminal.read(cx).busy() {
+        if !session.agent() && session.terminal.read(cx).busy() {
             log::debug!("app: tab {} runs a command, so saving asks", id.0);
             self.asking = Some(Asking::Park { id });
             cx.notify();
@@ -144,7 +148,7 @@ impl Workspace {
                 if plan.moved {
                     let gone = parked.folder.as_deref().unwrap_or(Path::new(""));
                     let gone = gone.display();
-                    match &parked.claude {
+                    match parked.claude.as_ref().or(parked.codex.as_ref()) {
                         Some(id) => {
                             let error = anyhow::anyhow!("{gone} is gone; Claude conversation {id}");
                             notice("et.parked.claude_folder_gone", error, window, cx)

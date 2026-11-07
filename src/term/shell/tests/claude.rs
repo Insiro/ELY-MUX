@@ -6,7 +6,7 @@ use crate::projects::claude::{self as session, End, Heard, Watch};
 
 use super::*;
 
-/// A fake `claude`, which logs its arguments and whether it holds the terminal, and a prelude, each logging to the folder's `log`.
+/// A fake `claude` and `codex`, which log their arguments and whether they hold the terminal, and a prelude, each logging to the folder's `log`.
 fn fakes(name: &str) -> (PathBuf, PathBuf) {
     use std::os::unix::fs::PermissionsExt;
     static FAKES: AtomicUsize = AtomicUsize::new(0);
@@ -15,12 +15,13 @@ fn fakes(name: &str) -> (PathBuf, PathBuf) {
     let log = bin.join("log");
     let claude = concat!(
         "t0=no t1=no\n[ -t 0 ] && t0=yes\n[ -t 1 ] && t1=yes\n",
-        "printf 'claude %s tty %s %s\\n' \"$*\" $t0 $t1 >> \"$ELY_TEST_LOG\"\n",
+        "printf '%s %s tty %s %s\\n' \"${0##*/}\" \"$*\" $t0 $t1 >> \"$ELY_TEST_LOG\"\n",
         "printf 'env %s|%s\\n' \"${ELY_CLAUDE-unset}\" \"${ELY_CLAUDE_PRELUDE-unset}\" >> \"$ELY_TEST_LOG\"\n",
         "[ $t0 = yes ] && [ $t1 = yes ] || exit 9\nexit 3\n",
     );
     let scripts = [
         ("claude", claude),
+        ("codex", claude),
         ("claude-pre", "echo pre >> \"$ELY_TEST_LOG\"\n"),
     ];
     for (name, body) in scripts {
@@ -62,8 +63,9 @@ fn watched(marks: &[Mark]) -> Vec<(End, Heard)> {
 /// Runs Claude in `shell` once, on the terminal, its exit heard, then a command of the user's; `files` slow the start, and with `ahead` a line is typed before it.
 fn runs_once(shell: &str, mode: session::Mode, files: &[(&str, &str)], ahead: bool) {
     let word = match mode {
-        session::Mode::New => "--session-id",
-        session::Mode::Resume => "--resume",
+        session::Mode::New => "claude --session-id",
+        session::Mode::Resume => "claude --resume",
+        session::Mode::Codex => "codex -c tui.resume_cwd=current resume",
     };
     let id = session::new_id();
     let (mut run, bin, log) = start(shell, &session::env(&id, mode), files);
@@ -93,7 +95,7 @@ fn runs_once(shell: &str, mode: session::Mode, files: &[(&str, &str)], ahead: bo
     run.until("the next command", |run| run.shows("\nAFTER"));
     assert_eq!(
         read(&log),
-        format!("pre\nclaude {word} {id} tty yes yes\nenv unset|unset\n"),
+        format!("pre\n{word} {id} tty yes yes\nenv unset|unset\n"),
         "{shell}:\n{}",
         run.screen()
     );
@@ -124,6 +126,7 @@ fn zsh_runs_claude_once() {
     let zsh = installed("zsh");
     runs_once(&zsh, session::Mode::New, &[], false);
     runs_once(&zsh, session::Mode::Resume, &[(".zshrc", "sleep 1")], true);
+    runs_once(&zsh, session::Mode::Codex, &[], false);
     refuses(&zsh);
 }
 
@@ -133,6 +136,7 @@ fn bash_runs_claude_once() {
     runs_once(&bash, session::Mode::New, &[], false);
     let slow = [(".bashrc", "sleep 1"), (".bash_profile", "sleep 1")];
     runs_once(&bash, session::Mode::Resume, &slow, true);
+    runs_once(&bash, session::Mode::Codex, &[], false);
     refuses(&bash);
 }
 
@@ -142,6 +146,7 @@ fn fish_runs_claude_once() {
     runs_once(&fish, session::Mode::New, &[], false);
     let slow = [(".config/fish/config.fish", "sleep 1")];
     runs_once(&fish, session::Mode::Resume, &slow, true);
+    runs_once(&fish, session::Mode::Codex, &[], false);
     refuses(&fish);
 }
 
@@ -154,6 +159,7 @@ fn pwsh_runs_claude_once() {
         "Start-Sleep 1",
     )];
     runs_once(&pwsh, session::Mode::Resume, &slow, true);
+    runs_once(&pwsh, session::Mode::Codex, &[], false);
     refuses(&pwsh);
 }
 

@@ -205,8 +205,10 @@ pub(in crate::workspace) fn saved(body: &Body, cx: &App) -> SavedTab {
             name: session.name.clone(),
             shell: session.shell.clone(),
             args: session.args.clone(),
-            folder: session.start.clone(),
+            // An agent resumes where it reported, since its session belongs to that folder.
+            folder: (session.agent_folder.clone()).or_else(|| session.start.clone()),
             claude: session.claude.clone(),
+            codex: session.codex.clone(),
         },
         Body::Doc(doc) => SavedTab::Doc {
             path: doc.read(cx).path().to_path_buf(),

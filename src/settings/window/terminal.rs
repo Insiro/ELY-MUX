@@ -90,6 +90,7 @@ impl SettingsWindow {
                     .description(word("et.terminal.claude_prelude_hint"))
                     .control(self.prelude_field(cx)),
             )
+            .row(super::agents::row(&this, cx))
             .row(SettingsRow::new(word("et.terminal.scrollback")).control(lines));
         // Off macOS, Alt is always Alt.
         if cfg!(target_os = "macos") {
