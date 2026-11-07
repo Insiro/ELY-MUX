@@ -1,5 +1,7 @@
 //! Claude tabs: a shell whose integration starts `claude` at its first prompt, by id.
 
+mod agents;
+
 use std::{path::Path, time::Duration};
 
 use ely_gpui_component::i18n::text;
@@ -103,9 +105,9 @@ impl Workspace {
         let running = self
             .index(id)
             .and_then(|at| self.tabs[at].term())
-            .is_some_and(|session| session.claude.is_some());
+            .is_some_and(|session| session.agent());
         if running {
-            log::debug!("app: tab {} runs Claude, so closing asks", id.0);
+            log::debug!("app: tab {} runs an agent, so closing asks", id.0);
             self.asking = Some(Asking::CloseClaude { id });
             cx.notify();
         } else {
@@ -139,7 +141,7 @@ impl Workspace {
         let Some(session) = self.tabs[index].term_mut() else {
             return;
         };
-        let Some(claude) = session.claude.clone() else {
+        let Some(claude) = session.claude.clone().or_else(|| session.codex.clone()) else {
             return;
         };
         let before = session.watch;
@@ -169,6 +171,10 @@ impl Workspace {
         if let Some(id) = session.claude.take() {
             log::info!("app: tab {} forgets Claude {id}", tab.0);
         }
+        if let Some(id) = session.codex.take() {
+            log::info!("app: tab {} forgets Codex {id}", tab.0);
+        }
+        (session.hooked, session.agent_folder) = (Default::default(), None);
         session.watch = Watch::Off;
         let terminal = session.terminal.clone();
         terminal.update(cx, |view, _| view.watch_marks(false));
@@ -176,10 +182,11 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Tab `id` runs Claude `claude`, heard as `hearing` says.
+    /// Tab `id` runs Claude, or Codex as `mode` says, by id `claude`, heard as `hearing` says.
     pub(super) fn watch_claude(
         &mut self,
         (id, claude): (TabId, String),
+        mode: Mode,
         hearing: Hearing,
         cx: &mut Context<Self>,
     ) {
@@ -189,7 +196,10 @@ impl Workspace {
         let Some(session) = self.tabs[index].term_mut() else {
             return;
         };
-        session.claude = Some(claude);
+        match mode {
+            Mode::Codex => session.codex = Some(claude),
+            Mode::New | Mode::Resume => session.claude = Some(claude),
+        }
         let watched = hearing != Hearing::Blind;
         session.watch = if watched {
             Watch::Starting
@@ -217,7 +227,8 @@ impl Workspace {
                 let Some(session) = this.tabs[index].term() else {
                     return;
                 };
-                if session.claude.as_ref() != Some(&claude) || !session.watch.waiting() {
+                let held = session.claude.as_ref().or(session.codex.as_ref());
+                if held != Some(&claude) || !session.watch.waiting() {
                     return;
                 }
                 log::warn!(

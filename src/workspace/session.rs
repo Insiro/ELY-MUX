@@ -102,6 +102,12 @@ impl Workspace {
             session.args.clone(),
             session.folder.clone(),
         );
+        if session.codex.is_some() {
+            log::info!(
+                "app: tab {} runs Codex; its duplicate is a plain shell",
+                id.0
+            );
+        }
         // A Claude tab's duplicate starts a Claude session of its own.
         let claude = session
             .claude
@@ -170,14 +176,15 @@ impl Workspace {
             Start::In(folder) => Some(folder.clone()),
         };
         let mut launch = launch(shell, &args, start, &cx.global::<ShellIntegration>().0)?;
+        crate::agents::pane(&mut launch, cx);
         let hearing = match &claude {
             Some((id, mode)) => Some(ready(&mut launch, id, *mode, &settings.claude_prelude, cx)?),
             None => None,
         };
         let (pty, events) = spawn(&launch, (80, 24), (8, 16), config(settings))?;
         let id = self.add(pty, events, launch, (args, home, started), window, cx);
-        if let (Some((claude, _)), Some(hearing)) = (claude, hearing) {
-            self.watch_claude((id, claude), hearing, cx);
+        if let (Some((claude, mode)), Some(hearing)) = (claude, hearing) {
+            self.watch_claude((id, claude), mode, hearing, cx);
         }
         if let Some(at) = after.and_then(|after| self.index(after)) {
             let tab = self.tabs.pop().expect("the tab just added");
@@ -207,6 +214,11 @@ impl Workspace {
             .as_ref()
             .map_or_else(String::new, |(program, _)| program.clone());
         let pid = terminal.read(cx).pid();
+        let pane = launch
+            .env
+            .iter()
+            .find(|(name, _)| name == crate::agents::PANE);
+        let pane = pane.map(|(_, pane)| pane.clone()).unwrap_or_default();
         let id = TabId(self.next_tab);
         self.next_tab += 1;
         log::info!(
@@ -222,6 +234,11 @@ impl Workspace {
             folder: launch.cwd,
             start,
             claude: None,
+            codex: None,
+            pane,
+            hooked: Default::default(),
+            restored: None,
+            agent_folder: None,
             watch: Default::default(),
             keyed: false,
             shell,

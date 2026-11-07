@@ -16,6 +16,9 @@ fn tab(folder: &str, name: &str) -> SavedTab {
         args: vec!["-l".into()],
         folder: (!folder.is_empty()).then(|| PathBuf::from(folder)),
         claude: (name == "claude").then(|| "6f1c2b3a-1d2e-4f5a-8b6c-7d8e9f0a1b2c".into()),
+        codex: None,
+        screen: String::new(),
+        screen_at: 0,
     }
 }
 
@@ -220,4 +223,42 @@ fn a_document_whose_file_is_gone_waits_to_wake_as_any_tab() {
     assert_eq!(asleep.tabs[1], gone);
     assert!(!asleep.failed, "a missing file is no failed start");
     assert_eq!(state(&projects, Vec::new(), &dormant, &selected), original);
+}
+
+#[test]
+fn a_plain_tab_keeps_its_screen_and_an_agent_s_keeps_none() {
+    let read = || "$ ls\nsrc".to_string();
+    assert_eq!(
+        kept_screen(true, false, None, read, 9),
+        ("$ ls\nsrc".into(), 9)
+    );
+    assert_eq!(kept_screen(true, true, None, read, 9), (String::new(), 0));
+    assert_eq!(kept_screen(false, false, None, read, 9), (String::new(), 0));
+    assert_eq!(
+        kept_screen(true, false, None, String::new, 9),
+        (String::new(), 0)
+    );
+    let woke = Some(("old", 3));
+    assert_eq!(
+        kept_screen(true, false, woke, read, 9),
+        ("old".into(), 3),
+        "nothing new keeps the old"
+    );
+    assert_eq!(kept_screen(true, true, woke, read, 9), (String::new(), 0));
+}
+
+#[test]
+fn a_saved_screen_round_trips_and_none_writes_none() {
+    let mut kept = tab("/p", "plain");
+    if let SavedTab::Terminal {
+        screen, screen_at, ..
+    } = &mut kept
+    {
+        (*screen, *screen_at) = ("$ make\nok".into(), 1_700_000_000);
+    }
+    let text = serde_json::to_string(&kept).unwrap();
+    assert!(text.contains("\"screen\":\"$ make\\nok\""), "{text}");
+    assert_eq!(serde_json::from_str::<SavedTab>(&text).unwrap(), kept);
+    let bare = serde_json::to_string(&tab("/p", "plain")).unwrap();
+    assert!(!bare.contains("screen"), "{bare}");
 }

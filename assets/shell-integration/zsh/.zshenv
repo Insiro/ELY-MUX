@@ -76,8 +76,9 @@ if [[ -o interactive ]]; then
     builtin setopt local_options unset no_ksh_arrays no_sh_word_split no_err_return no_err_exit
     builtin local word= id=${_ely_cl_ask#*:} re='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
     case ${_ely_cl_ask%%:*} in
-      new) word=--session-id ;;
-      resume) word=--resume ;;
+      new) word='claude --session-id' ;;
+      resume) word='claude --resume' ;;
+      codex) word='codex -c tui.resume_cwd=current resume' ;;
     esac
     _ely_cl_ask=
     # A bare D before the prompt tells the terminal Claude does not start.
@@ -88,7 +89,7 @@ if [[ -o interactive ]]; then
       builtin print -ru2 'ELYTerminal: claude does not start while zle is off'
       builtin printf '\e]133;D;aid=elyterminal\a'
     else
-      _ely_cl_line="claude $word $id"
+      _ely_cl_line="$word $id"
       [[ -n $_ely_cl_pre ]] && _ely_cl_line=$_ely_cl_pre$'\n'$_ely_cl_line
       builtin autoload -Uz add-zle-hook-widget
       add-zle-hook-widget zle-line-init _ely_claude_line

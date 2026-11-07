@@ -291,7 +291,7 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ),
     (
         "et.projects.remove_claude",
-        "{count} of them run Claude, which ends.",
+        "{count} of them run Claude or Codex, which ends.",
     ),
     ("et.projects.remove_confirm", "Remove"),
     ("et.projects.missing", "Path missing"),

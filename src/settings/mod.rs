@@ -183,6 +183,10 @@ pub struct Settings {
     pub claude_api_usage: bool,
     /// Codex's limits asked of `codex app-server`, else ChatGPT's page.
     pub codex_live_usage: bool,
+    /// Claude's and Codex's SessionStart hook, which names the session each tab runs.
+    pub agent_hooks: bool,
+    /// A plain tab's screen is kept in `workspace.json` and shown again, dimmed, as it wakes.
+    pub restore_screen: bool,
     /// The projects column ends with a line of usage.
     pub usage_summary: bool,
     pub show_sessions: bool,
@@ -262,6 +266,8 @@ impl Default for Settings {
             codex_usage: true,
             claude_api_usage: true,
             codex_live_usage: true,
+            agent_hooks: false,
+            restore_screen: true,
             usage_summary: true,
             show_sessions: true,
             drag_sessions: true,

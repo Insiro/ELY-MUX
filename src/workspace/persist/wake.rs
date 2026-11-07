@@ -8,7 +8,7 @@ use super::{Dormant, Workspace};
 use crate::{
     projects::{Home, TabId, claude::Mode, store::SavedTab},
     term::shell::Start,
-    workspace::{projects::notice, tabs::Tab},
+    workspace::{parked::show_again, projects::notice, tabs::Tab},
 };
 
 impl Workspace {
@@ -30,14 +30,25 @@ impl Workspace {
         log::info!("workspace: {} tabs of {home:?} wake", asleep.tabs.len());
         let (mut woken, mut failed, mut kept) = (Vec::new(), Vec::new(), Vec::new());
         for (at, tab) in asleep.tabs.into_iter().enumerate() {
-            let (name, shell, args, folder, claude) = match tab.clone() {
+            let (name, shell, args, folder, claude, codex, screen) = match tab.clone() {
                 SavedTab::Terminal {
                     name,
                     shell,
                     args,
                     folder,
                     claude,
-                } => (name, shell, args, folder, claude),
+                    codex,
+                    screen,
+                    screen_at,
+                } => (
+                    name,
+                    shell,
+                    args,
+                    folder,
+                    claude,
+                    codex,
+                    (screen, screen_at),
+                ),
                 // A document opens though its file is gone, which its banner says.
                 SavedTab::Doc { path } => {
                     woken.push((at, self.add_doc(path, home.clone(), window, cx)));
@@ -58,6 +69,7 @@ impl Workspace {
                 };
                 (id, mode)
             });
+            let claude = claude.or_else(|| codex.map(|id| (id, Mode::Codex)));
             let shown = folder
                 .as_deref()
                 .map_or_else(|| "~".into(), |at| at.display().to_string());
@@ -69,6 +81,10 @@ impl Workspace {
                         session
                             .terminal
                             .update(cx, |view, _| view.set_front(false, window));
+                        // An agent's tab resumes its own conversation instead.
+                        if !session.agent() {
+                            show_again(session, &screen.0, screen.1, cx);
+                        }
                     }
                     woken.push((at, id));
                 }

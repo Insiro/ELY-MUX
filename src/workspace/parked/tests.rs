@@ -17,6 +17,7 @@ fn parked(claude: Option<&str>) -> Parked {
         shell: "/bin/zsh".into(),
         args: vec!["-l".into()],
         claude: claude.map(str::to_string),
+        codex: None,
         saved: 1_700_000_000,
         screen: "$ make\nok".into(),
     }
@@ -50,6 +51,24 @@ fn a_shell_resumes_in_its_folder_else_its_home_s() {
     assert!(gone.moved);
     let none = resume(&tab, |_| false);
     assert_eq!((none.folder, none.moved), (None, true));
+}
+
+#[test]
+fn codex_resumes_by_its_id_in_its_folder_alone() {
+    let mut tab = parked(None);
+    tab.codex = Some(ID.into());
+    let plan = resume(&tab, |_| true);
+    assert_eq!(plan.claude, Some((ID.to_string(), Mode::Codex)));
+    let moved = resume(&tab, |path: &Path| path == Path::new("/p/wt"));
+    assert!(moved.moved && moved.claude.is_none());
+    assert_eq!(
+        crate::projects::claude::env(ID, Mode::Codex),
+        format!("codex:{ID}")
+    );
+    let mut state = State::empty();
+    state.parked = vec![tab];
+    let text = serde_json::to_string(&state).unwrap();
+    assert_eq!(serde_json::from_str::<State>(&text).unwrap(), state);
 }
 
 #[test]

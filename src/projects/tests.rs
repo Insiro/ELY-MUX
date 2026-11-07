@@ -21,6 +21,9 @@ fn tab(claude: Option<&str>) -> SavedTab {
         args: vec!["-l".into()],
         folder: Some("/p/app-feat".into()),
         claude: claude.map(Into::into),
+        codex: None,
+        screen: String::new(),
+        screen_at: 0,
     }
 }
 
@@ -66,6 +69,30 @@ fn a_saved_state_loads_back_and_leaves_no_temp() {
     assert_eq!(load(&path).expect("loads"), Loaded::Ok(saved));
     assert_eq!(fs::read_dir(&folder).expect("folder").count(), 1);
     fs::remove_dir_all(folder).expect("cleanup");
+}
+
+#[test]
+fn a_codex_tab_round_trips_and_a_tab_without_one_writes_none() {
+    let id = "019a3f2e-7b6c-7d5e-8f40-1a2b3c4d5e6f";
+    let mut saved = state(None);
+    saved.others.tabs = vec![SavedTab::Terminal {
+        name: String::new(),
+        shell: String::new(),
+        args: Vec::new(),
+        folder: Some("/p/app".into()),
+        claude: None,
+        codex: Some(id.into()),
+        screen: String::new(),
+        screen_at: 0,
+    }];
+    let text = serde_json::to_string(&saved).expect("encodes");
+    assert!(text.contains(&format!("\"codex\":\"{id}\"")), "{text}");
+    assert_eq!(
+        serde_json::from_str::<State>(&text).expect("decodes"),
+        saved
+    );
+    assert!(!json(|_| {}).contains("codex"), "no codex writes none");
+    corrupt("ws-codex-uuid", &text.replace(id, "NOT-A-UUID"));
 }
 
 #[test]

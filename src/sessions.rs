@@ -33,6 +33,16 @@ pub struct Session {
     pub start: Option<PathBuf>,
     /// The Claude session it runs, kept as `workspace.json` gave it.
     pub claude: Option<String>,
+    /// The Codex session it runs.
+    pub codex: Option<String>,
+    /// The id its shell hands agents as `ELY_PANE`, which their hook names.
+    pub pane: String,
+    /// How its agent, if the hook named it, goes.
+    pub hooked: Hooked,
+    /// The screen shown again as it woke.
+    pub restored: Option<Restored>,
+    /// The folder its agent reported, where a resume starts.
+    pub agent_folder: Option<PathBuf>,
     /// Follows Claude's command, to drop its id once it ends.
     pub watch: crate::projects::claude::Watch,
     /// fish waits for Claude's key once its first prompt reads.
@@ -53,6 +63,11 @@ pub struct Session {
 }
 
 impl Session {
+    /// Whether Claude or Codex runs in it.
+    pub fn agent(&self) -> bool {
+        self.claude.is_some() || self.codex.is_some()
+    }
+
     /// What it is called: the user's name, else its program's title, else the app's name.
     pub fn named(&self) -> &str {
         [self.name.as_str(), self.title.as_str()]
@@ -86,6 +101,31 @@ impl Session {
     pub fn need(&self) -> Need {
         need(self.look.map(|(look, _)| look), self.waiting, self.bell)
     }
+}
+
+/// How a tab's agent goes when its hook, not the tab, named it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Hooked {
+    /// The tab started it, or none runs.
+    #[default]
+    No,
+    /// Its shell marked the command it runs in; it goes once the shell runs none.
+    Followed,
+    /// No C marked its command, as under bash 3.2: it goes once a D past this count ends it, else stays until the tab closes or the next agent starts.
+    Kept(u64),
+}
+
+/// A saved screen a tab woke with.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Restored {
+    /// As saved, and when.
+    pub screen: String,
+    pub at: u64,
+    /// The commands its shell had ended as it showed.
+    pub done: u64,
+    /// The lines `replay` wrote, its label last.
+    pub shown: String,
+    pub label: String,
 }
 
 /// What a tab asks of the user, the least pressing first.

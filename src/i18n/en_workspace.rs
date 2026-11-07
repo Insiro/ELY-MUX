@@ -176,4 +176,20 @@ pub const MESSAGES: &[(&str, &str)] = &[
         "The unstaged changes of its {count} files are lost; {new} new files among them are deleted.",
     ),
     ("et.appearance.panel_scale", "Right column size"),
+    ("et.store.restored_screen", "Restored screen, {when}"),
+    ("et.terminal.restore_screen", "Restore tab screens"),
+    (
+        "et.terminal.restore_screen_hint",
+        "Keeps each plain tab's screen and last 200 lines as plain text, unencrypted, in workspace.json, and shows it again dimmed when the tab wakes. Claude and Codex tabs resume their conversation instead.",
+    ),
+    ("et.codex.close_title", "Close the Codex tab?"),
+    (
+        "et.codex.close_body",
+        "Codex still runs in it; closing the tab ends it. Its session can be resumed later with codex resume.",
+    ),
+    ("et.agents.title", "Track Claude and Codex sessions"),
+    (
+        "et.agents.hint",
+        "Adds a SessionStart hook to Claude's settings.json (CLAUDE_CONFIG_DIR, else ~/.claude) and Codex's hooks.json (CODEX_HOME, else ~/.codex; either variable read from the login shell when the app lacks it), each backed up once, and asks Codex to trust it, so each tab knows its session and resumes it after a restart. Tabs opened while it is off stay untracked until opened again. Off takes the hook out.",
+    ),
 ];

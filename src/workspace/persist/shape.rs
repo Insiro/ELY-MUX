@@ -4,6 +4,8 @@ use std::{collections::HashMap, path::Path};
 
 use gpui::App;
 
+use crate::sessions::Restored;
+
 use crate::{
     projects::{
         Home, Worktree,
@@ -201,15 +203,50 @@ pub(in crate::workspace) fn parts(
 /// A tab as `workspace.json` keeps it: a session where it started, not where it is; a document by its path.
 pub(in crate::workspace) fn saved(body: &Body, cx: &App) -> SavedTab {
     match body {
-        Body::Term(session) => SavedTab::Terminal {
-            name: session.name.clone(),
-            shell: session.shell.clone(),
-            args: session.args.clone(),
-            folder: session.start.clone(),
-            claude: session.claude.clone(),
-        },
+        Body::Term(session) => {
+            let on = crate::settings::SettingsStore::get(cx).restore_screen;
+            let view = session.terminal.read(cx);
+            let restored = session.restored.as_ref();
+            let read = || view.saved_screen(restored.map(|r| r.label.as_str()));
+            let now = crate::usage::time::now().max(0) as u64;
+            // A woken tab that shows only a prompt under its screen keeps what it woke with.
+            let quiet =
+                |r: &&Restored| r.done == view.done() && !view.busy() && view.quiet_since(&r.shown);
+            let restored = restored.filter(quiet).map(|r| (r.screen.as_str(), r.at));
+            let (screen, screen_at) = kept_screen(on, session.agent(), restored, read, now);
+            SavedTab::Terminal {
+                name: session.name.clone(),
+                shell: session.shell.clone(),
+                args: session.args.clone(),
+                // An agent resumes where it reported, since its session belongs to that folder.
+                folder: (session.agent_folder.clone()).or_else(|| session.start.clone()),
+                claude: session.claude.clone(),
+                codex: session.codex.clone(),
+                screen,
+                screen_at,
+            }
+        }
         Body::Doc(doc) => SavedTab::Doc {
             path: doc.read(cx).path().to_path_buf(),
         },
     }
+}
+
+/// The screen a tab keeps and when: none while the setting is off or an agent runs in it, which resumes its own.
+pub(in crate::workspace) fn kept_screen(
+    on: bool,
+    agent: bool,
+    restored: Option<(&str, u64)>,
+    read: impl FnOnce() -> String,
+    now: u64,
+) -> (String, u64) {
+    if !on || agent {
+        return (String::new(), 0);
+    }
+    if let Some((screen, at)) = restored {
+        return (screen.to_string(), at);
+    }
+    let screen = read();
+    let at = if screen.is_empty() { 0 } else { now };
+    (screen, at)
 }

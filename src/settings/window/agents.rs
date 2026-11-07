@@ -1,0 +1,80 @@
+//! Settings › Terminal's switch that puts the agents' SessionStart hook in and takes it out.
+
+use ely_gpui_component::{forms::Switch, i18n::text, settings::SettingsRow};
+use gpui::{App, BorrowAppContext, Entity};
+
+use super::{SettingsWindow, set};
+use crate::{
+    agents::{
+        Hooks, codex,
+        install::{Places, apply},
+    },
+    settings::SettingsStore,
+    usage::time,
+};
+
+/// The switch, the files it edits, and what the last change failed at.
+pub(super) fn row(this: &Entity<SettingsWindow>, cx: &App) -> SettingsRow {
+    let on = SettingsStore::get(cx).agent_hooks;
+    let hooks = cx.try_global::<Hooks>();
+    let busy = hooks.is_some_and(|hooks| hooks.busy);
+    let this = this.clone();
+    let switch = Switch::new("agent_hooks", on)
+        .disabled(busy || hooks.is_none())
+        .on_change(move |on, _, cx| {
+            if set(&this, format!("agent_hooks is {on}"), cx, |s| {
+                s.agent_hooks = on
+            }) {
+                change(on, cx);
+            }
+        });
+    let mut hint = text(cx, "et.agents.hint", &[]).to_string();
+    if let Some(trouble) = hooks.and_then(|hooks| hooks.trouble.as_ref()) {
+        hint = format!("{hint}\n{trouble}");
+    }
+    SettingsRow::new(text(cx, "et.agents.title", &[]))
+        .description(hint)
+        .control(switch)
+}
+
+/// Installs the hook, or removes it, off the main thread; the row shows how it went.
+fn change(on: bool, cx: &mut App) {
+    let Some(script) = cx.try_global::<Hooks>().map(Hooks::script) else {
+        return;
+    };
+    cx.update_global::<Hooks, _>(|hooks, _| (hooks.busy, hooks.trouble) = (true, None));
+    log::info!("agents: the hook goes {}", if on { "in" } else { "out" });
+    let done = cx.background_executor().spawn(async move {
+        let now = u64::try_from(time::now()).unwrap_or_default();
+        let places = Places::found();
+        let mut call = codex::server(places.codex_home.clone());
+        let done = apply(&places, &script, on, now, &mut call);
+        // A part that went in comes out again, so a failed install leaves no file holding the hook.
+        match done {
+            Err(error) if on => match apply(&places, &script, false, now, &mut call) {
+                Ok(()) => Err(error.context("agents: the hook is taken out again")),
+                Err(undo) => Err(error.context(format!("{undo:#}"))),
+            },
+            done => done,
+        }
+    });
+    cx.spawn(async move |cx| {
+        let done = done.await;
+        cx.update(|cx| {
+            let trouble = done.err().map(|error| {
+                log::error!("{error:#}");
+                format!("{error:#}")
+            });
+            // A failed install turns the switch back off.
+            if on && trouble.is_some() {
+                match SettingsStore::update(cx, |settings| settings.agent_hooks = false) {
+                    Ok(()) => log::info!("settings: agent_hooks is false, as its install failed"),
+                    Err(error) => log::error!("settings: agent_hooks stays on: {error:#}"),
+                }
+            }
+            cx.update_global::<Hooks, _>(|hooks, _| (hooks.busy, hooks.trouble) = (false, trouble));
+            cx.refresh_windows();
+        });
+    })
+    .detach();
+}

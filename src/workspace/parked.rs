@@ -2,17 +2,41 @@
 
 use std::path::{Path, PathBuf};
 
-use gpui::{Context, Window};
+use ely_gpui_component::i18n::text;
+use gpui::{App, Context, Window};
 
 use super::{Asking, Workspace, projects::notice};
 use crate::{
     projects::{Home, TabId, claude::Mode, store::Parked},
-    sessions::Session,
+    sessions::{Restored, Session},
+    settings::SettingsStore,
     term::shell::Start,
     usage::time,
 };
 
 mod view;
+
+/// Shows `screen`, saved at `at`, again in `session`'s fresh terminal, dimmed under a line saying when, while the settings ask; it keeps them until its shell ends a command.
+pub(super) fn show_again(session: &mut Session, screen: &str, at: u64, cx: &mut App) {
+    if screen.is_empty() || !SettingsStore::get(cx).restore_screen {
+        return;
+    }
+    let when = view::ago(at, cx);
+    let label = text(cx, "et.store.restored_screen", &[("when", &when)]);
+    let terminal = &session.terminal;
+    if let Some(shown) = terminal.read(cx).replay(screen, &label) {
+        let (screen, done) = (screen.to_string(), terminal.read(cx).done());
+        let label = label.to_string();
+        session.restored = Some(Restored {
+            screen,
+            at,
+            done,
+            shown,
+            label,
+        });
+        terminal.update(cx, |_, cx| cx.notify());
+    }
+}
 
 /// The most tabs kept for later; past it the oldest go.
 pub(super) const KEPT: usize = 50;
@@ -38,7 +62,9 @@ fn keepable(path: &Path) -> Option<PathBuf> {
 
 /// What `session` of `home` keeps as it is saved for later at `saved`.
 pub(super) fn record(home: Home, session: &Session, screen: String, saved: u64) -> Parked {
-    let folder = keepable(&session.folder).or_else(|| session.start.as_deref().and_then(keepable));
+    let folder = (session.agent_folder.as_deref().and_then(keepable))
+        .or_else(|| keepable(&session.folder))
+        .or_else(|| session.start.as_deref().and_then(keepable));
     Parked {
         home,
         name: session.named().to_string(),
@@ -47,6 +73,7 @@ pub(super) fn record(home: Home, session: &Session, screen: String, saved: u64) 
         shell: session.shell.clone(),
         args: session.args.clone(),
         claude: session.claude.clone(),
+        codex: session.codex.clone(),
         saved,
         screen,
     }
@@ -70,9 +97,10 @@ pub(super) fn resume(parked: &Parked, is_dir: impl Fn(&Path) -> bool) -> Resume 
         Some(_) => (home, true),
         None => (None, false),
     };
-    let claude = (parked.claude.clone())
-        .filter(|_| !moved)
-        .map(|id| (id, Mode::Resume));
+    let codex = (parked.codex.clone()).map(|id| (id, Mode::Codex));
+    let claude = (parked.claude.clone().map(|id| (id, Mode::Resume)))
+        .or(codex)
+        .filter(|_| !moved);
     Resume {
         folder,
         moved,
@@ -86,7 +114,7 @@ impl Workspace {
         let Some(session) = self.index(id).and_then(|at| self.tabs[at].term()) else {
             return;
         };
-        if session.claude.is_none() && session.terminal.read(cx).busy() {
+        if !session.agent() && session.terminal.read(cx).busy() {
             log::debug!("app: tab {} runs a command, so saving asks", id.0);
             self.asking = Some(Asking::Park { id });
             cx.notify();
@@ -134,17 +162,20 @@ impl Workspace {
                 self.parked.remove(at);
                 let id = self.current_id();
                 let shown = id.and_then(|id| self.index(id));
-                if let Some(session) = shown.and_then(|at| self.tabs[at].term_mut())
-                    && parked.renamed
-                {
-                    session.name = parked.name.clone();
+                if let Some(session) = shown.and_then(|at| self.tabs[at].term_mut()) {
+                    if parked.renamed {
+                        session.name = parked.name.clone();
+                    }
+                    if !session.agent() {
+                        show_again(session, &parked.screen, parked.saved, cx);
+                    }
                 }
                 self.dirty(cx);
                 cx.notify();
                 if plan.moved {
                     let gone = parked.folder.as_deref().unwrap_or(Path::new(""));
                     let gone = gone.display();
-                    match &parked.claude {
+                    match parked.claude.as_ref().or(parked.codex.as_ref()) {
                         Some(id) => {
                             let error = anyhow::anyhow!("{gone} is gone; Claude conversation {id}");
                             notice("et.parked.claude_folder_gone", error, window, cx)
