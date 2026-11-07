@@ -150,6 +150,10 @@ pub(super) struct Persist {
     closed: bool,
     /// The tab the command line opened and its folder, homed again once every project's worktrees list.
     pending: Option<(TabId, PathBuf)>,
+    /// Tabs whose programs ended lately, still saved for their grace.
+    ended: Vec<ends::Ended>,
+    /// A signal quits the app: the ended tabs stay saved.
+    recalled: bool,
     _hooks: [Subscription; 2],
 }
 
@@ -230,6 +234,8 @@ impl Workspace {
             saving: None,
             closed: false,
             pending,
+            ended: Vec::new(),
+            recalled: false,
             _hooks: [released, quit],
         });
         self.dirty(cx);
@@ -255,6 +261,11 @@ impl Workspace {
                 (tab.home.clone(), saved(&tab.body, cx), shown)
             })
             .collect();
+        let ended = self
+            .persist
+            .as_ref()
+            .map_or(&[][..], |persist| &persist.ended);
+        let live = ends::merged(live, ended);
         let mut state = state(&self.projects, live, &self.dormant, &self.selected);
         state.panels = self.saved_panels(cx);
         state.parked = self.parked.clone();
@@ -291,6 +302,9 @@ impl Workspace {
 
     /// Saves now, on this thread, once, as the window closes or the app quits; later changes are the programs ending.
     fn flush(&mut self, cx: &App) {
+        if let Some(persist) = self.persist.as_mut().filter(|persist| !persist.closed) {
+            ends::at_quit(&mut persist.ended, persist.recalled);
+        }
         let state = self.snapshot(cx);
         let Some(persist) = self.persist.as_mut().filter(|persist| !persist.closed) else {
             return;
@@ -395,6 +409,7 @@ impl Workspace {
     }
 }
 
+mod ends;
 mod shape;
 #[cfg(test)]
 mod tests;

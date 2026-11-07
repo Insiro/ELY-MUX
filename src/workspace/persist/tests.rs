@@ -262,3 +262,53 @@ fn a_saved_screen_round_trips_and_none_writes_none() {
     let bare = serde_json::to_string(&tab("/p", "plain")).unwrap();
     assert!(!bare.contains("screen"), "{bare}");
 }
+
+#[test]
+fn an_older_file_s_homes_keep_every_tab_through_load_and_save() {
+    let folder = tempfile_dir();
+    let path = folder.join("workspace.json");
+    let old = |dir: &str| {
+        format!(
+            r#"{{"kind":"terminal","name":"","shell":"","args":[],"folder":"{dir}","claude":null}}"#
+        )
+    };
+    let space = |dir: &str| {
+        format!(
+            r#"{{"path":"{dir}","shown":2,"tabs":[{0},{0},{0}]}}"#,
+            old(dir)
+        )
+    };
+    let project = |dir: &str| {
+        format!(
+            r#"{{"folder":"{dir}","name":null,"open":true,"worktrees":[],"spaces":[{}]}}"#,
+            space(dir)
+        )
+    };
+    let text = format!(
+        r#"{{"version":1,"selected":{{"tree":{{"project":"/p/a","path":"/p/a"}}}},"projects":[{},{}],"others":{{"shown":0,"tabs":[{},{}]}},"panels":[]}}"#,
+        project("/p/a"),
+        project("/p/b"),
+        old("/tmp"),
+        old("/tmp"),
+    );
+    std::fs::write(&path, text).expect("the file writes");
+    let Loaded::Ok(loaded) = store::load(&path).expect("the file reads") else {
+        panic!("an older file loads");
+    };
+    let mut next = 0;
+    let (projects, dormant, selected) = parts(loaded.clone(), &mut next);
+    let counts = |home: &Home| dormant[home].tabs.len();
+    assert_eq!(counts(&tree("/p/a", "/p/a")), 3);
+    assert_eq!(counts(&tree("/p/b", "/p/b")), 3);
+    assert_eq!(counts(&Home::Others), 2);
+    let again = state(&projects, Vec::new(), &dormant, &selected);
+    assert_eq!(again.projects, loaded.projects);
+    assert_eq!(again.others, loaded.others);
+    let writer = Writer::new(path.clone(), modified(&path));
+    assert!(writer.write(1, &again).expect("a save"));
+    let Loaded::Ok(back) = store::load(&path).expect("the file reads") else {
+        panic!("the saved file loads");
+    };
+    assert_eq!(back.projects, loaded.projects);
+    std::fs::remove_dir_all(folder).expect("the temp folder goes");
+}

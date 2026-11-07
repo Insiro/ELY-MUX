@@ -19,6 +19,8 @@ use crate::{
 };
 
 pub mod args;
+#[cfg(unix)]
+mod signals;
 
 /// How long the window's size holds before it is kept, so a drag saves once.
 const SETTLE: Duration = Duration::from_millis(500);
@@ -58,6 +60,8 @@ pub fn start(cx: &mut App) -> anyhow::Result<()> {
     workspace::bind_keys(cx);
     settings::window::bind_keys(cx);
     menus::init(cx);
+    #[cfg(unix)]
+    signals::listen(cx)?;
     cx.set_app_identity(APP_ID, TITLE);
     // A press on a notification goes to the window whose session posted it, or to a newer release's page.
     cx.on_system_notification_response(|response, cx| {
