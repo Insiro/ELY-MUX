@@ -8,7 +8,7 @@ use super::{Workspace, shape::saved};
 use crate::projects::{Home, TabId, store::SavedTab};
 
 /// How long a closed tab's saved form outlives it, unless the app quits by a signal meanwhile.
-pub(in crate::workspace) const GRACE: Duration = Duration::from_secs(3);
+pub(in crate::workspace) const GRACE: Duration = Duration::from_secs(5);
 
 /// A tab whose program ended, as it was saved: its home, its place in that home's strip and whether it showed.
 #[derive(Clone, Debug, PartialEq)]
