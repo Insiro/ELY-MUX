@@ -96,9 +96,10 @@ pub struct GitPanel {
     acting: Task<()>,
     /// The network call running, apart from `acting`; one at a time.
     syncing: Task<()>,
-    busy: bool,
+    /// The network call running: where, and the key its failure takes.
+    busy: Option<(PathBuf, &'static str)>,
     /// A branch without upstream asked to go to origin.
-    publishing: Option<String>,
+    publishing: Option<(PathBuf, String)>,
     /// The branch picker's list while it is open.
     branches: Option<(Rc<Vec<Branch>>, bool)>,
     listing: Task<()>,
@@ -154,7 +155,7 @@ impl GitPanel {
             opening: Task::ready(()),
             acting: Task::ready(()),
             syncing: Task::ready(()),
-            busy: false,
+            busy: None,
             publishing: None,
             branches: None,
             listing: Task::ready(()),
@@ -214,6 +215,8 @@ impl GitPanel {
                 matches!(&self.state, State::Read(repo, ..) if folder.starts_with(&repo.top));
             if !inside {
                 (self.state, self.count) = (State::Reading, RECENT);
+                (self.amend, self.prefilled) = (false, None);
+                (self.prefilling, self.checking) = (Task::ready(()), Task::ready(()));
             }
             (self.picked, self.picking) = (None, Task::ready(()));
             self.folder = folder.to_path_buf();
@@ -225,6 +228,16 @@ impl GitPanel {
             cx.notify();
         }
         self.read(cx);
+    }
+
+    /// Whether the repository shown is the one at `top`.
+    fn shows_top(&self, top: &Path) -> bool {
+        self.current().is_some_and(|repo| repo.top == top)
+    }
+
+    /// Whether a network call runs on the repository shown.
+    fn busy_here(&self) -> bool {
+        (self.busy.as_ref()).is_some_and(|(top, _)| self.shows_top(top))
     }
 
     /// The repository shown, once it was read in the shown folder.
@@ -316,15 +329,28 @@ impl GitPanel {
         let before = std::mem::replace(&mut self.acting, Task::ready(()));
         self.acting = cx.spawn(async move |panel, cx| {
             before.await;
-            let done = cx.background_spawn(async move { work(&top) }).await;
+            let ran = top.clone();
+            let done = cx.background_spawn(async move { work(&ran) }).await;
+            // A result for a repository no longer shown changes nothing shown.
             let acted = |panel: &mut Self, cx: &mut Context<Self>| {
+                if (panel.busy.as_ref()).is_some_and(|busy| busy.0 == top && busy.1 == what) {
+                    panel.busy = None;
+                }
+                let shown = panel.shows_top(&top);
                 match done {
-                    Ok(()) => then(panel, cx),
+                    Ok(()) if shown => then(panel, cx),
+                    Ok(()) => log::info!(
+                        "git panel: {what} done in {}, no longer shown",
+                        top.display()
+                    ),
                     Err(error) => {
-                        let what =
-                            (error.downcast_ref::<super::Refused>()).map_or(what, |no| no.key());
-                        log::error!("git panel: {what}: {error:#}");
-                        panel.error = Some((what, format!("{error:#}").into()));
+                        let said = format!("{error:#}");
+                        let what = (error.downcast_ref::<super::Refused>())
+                            .map_or_else(|| super::failure(what, &said), |no| no.key());
+                        log::error!("git panel: {what} in {}: {said}", top.display());
+                        if shown {
+                            panel.error = Some((what, said.into()));
+                        }
                     }
                 }
                 panel.read(cx);

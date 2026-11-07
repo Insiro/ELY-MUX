@@ -61,7 +61,8 @@ fn git_with<A: AsRef<OsStr>>(
     env: &[(&str, String)],
 ) -> anyhow::Result<Output> {
     let named = || format!("git: `git {}` in {}", line(args), folder.display());
-    let mut command = command(folder);
+    let keys: Vec<&str> = env.iter().map(|(key, _)| *key).collect();
+    let mut command = command(folder, &keys);
     command.envs(env.iter().map(|(key, value)| (key, value)));
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut command, CREATE_NO_WINDOW);
@@ -92,12 +93,17 @@ fn git_with<A: AsRef<OsStr>>(
     Ok(output)
 }
 
-/// git in `folder`: inside its WSL distribution where it lies in one, since Windows' git refuses that share as another's.
-fn command(folder: &Path) -> Command {
+/// git in `folder`: inside its WSL distribution where it lies in one, since Windows' git refuses that share as another's; `keys`, set for it, cross there too.
+fn command(folder: &Path, keys: &[&str]) -> Command {
     #[cfg(windows)]
     if let Some((share, inside)) = wsl::split(folder) {
+        let crossing = ["LC_ALL", "GIT_TERMINAL_PROMPT"]
+            .iter()
+            .chain(keys)
+            .copied();
+        let crossing = crossing.collect::<Vec<_>>().join(":");
         let shared =
-            std::env::var("WSLENV").map_or("LC_ALL".into(), |list| format!("{list}:LC_ALL"));
+            std::env::var("WSLENV").map_or(crossing.clone(), |list| format!("{list}:{crossing}"));
         let mut command = Command::new("wsl.exe");
         command
             .args(["-d", wsl::distro(share), "--exec", "git", "-C", &inside])
@@ -105,6 +111,8 @@ fn command(folder: &Path) -> Command {
             .env("WSL_UTF8", "1");
         return command;
     }
+    #[cfg(not(windows))]
+    let _ = keys;
     let mut command = Command::new("git");
     command.arg("-C").arg(folder);
     command

@@ -13,8 +13,11 @@ fn network(top: &Path) -> Vec<(&'static str, String)> {
     let configured = git(top, &["config", "--get", "core.sshCommand"], &[])
         .is_ok_and(|output| output.status.success() && !output.stdout.trim_ascii().is_empty());
     if unset("GIT_SSH_COMMAND") && unset("GIT_SSH") && !configured {
-        let ssh = "ssh -o BatchMode=yes -o ConnectTimeout=15";
+        let ssh = "ssh -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=2";
         env.push(("GIT_SSH_COMMAND", ssh.to_string()));
+    }
+    if unset("SSH_ASKPASS_REQUIRE") {
+        env.push(("SSH_ASKPASS_REQUIRE", "never".into()));
     }
     if unset("GIT_HTTP_LOW_SPEED_LIMIT") && unset("GIT_HTTP_LOW_SPEED_TIME") {
         env.push(("GIT_HTTP_LOW_SPEED_LIMIT", "1".into()));
@@ -44,7 +47,7 @@ pub fn fetch(top: &Path) -> anyhow::Result<()> {
 
 /// Pulls only what fast-forwards, so nothing merges unasked.
 pub fn pull(top: &Path) -> anyhow::Result<()> {
-    reach(top, &["pull", "--ff-only"])
+    reach(top, &["pull", "--ff-only", "--no-rebase"])
 }
 
 pub fn push(top: &Path) -> anyhow::Result<()> {

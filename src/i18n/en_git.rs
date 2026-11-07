@@ -19,7 +19,7 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("et.git.publish_title", "Push {branch} to origin?"),
     (
         "et.git.publish_body",
-        "{branch} has no upstream. `git push -u origin {branch}` pushes it and makes origin/{branch} its upstream.",
+        "It has no upstream yet; origin's becomes it.",
     ),
     ("et.git.publish", "Push"),
     ("et.git.no_upstream", "Pull: the branch has no upstream"),
@@ -33,7 +33,7 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("et.git.switch_title", "Switch to {branch}?"),
     (
         "et.git.switch_body",
-        "There are uncommitted changes. Git carries them to {branch} where it can, and refuses the switch where they would be overwritten.",
+        "Uncommitted changes go along where git allows.",
     ),
     ("et.git.switch", "Switch"),
     (
@@ -44,11 +44,11 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("et.git.undo_title", "Undo the last commit?"),
     (
         "et.git.undo_body",
-        "The commit goes; its changes stay staged and its message returns to the commit box.",
+        "Its changes stay staged, its message in the box.",
     ),
     (
         "et.git.undo_pushed",
-        "A remote branch holds this commit already. The commit goes here; its changes stay staged, and the branch will need a force push.",
+        "A remote holds it: the branch needs a force push.",
     ),
     ("et.git.undo_failed", "Undo failed"),
     ("et.git.merge", "Merge a branch"),
@@ -63,14 +63,18 @@ pub const MESSAGES: &[(&str, &str)] = &[
         "All conflicts are resolved. Commit to finish the merge.",
     ),
     (
+        "et.git.merge_conflict",
+        "1 conflicted file left. Stage it once resolved.",
+    ),
+    (
         "et.git.merge_conflicts",
-        "{count} conflicted files left. Stage each one once resolved.",
+        "{count} conflicted files left. Stage each once resolved.",
     ),
     ("et.git.abort", "Abort merge"),
     ("et.git.abort_title", "Abort the merge?"),
     (
         "et.git.abort_body",
-        "The merge stops and the tree goes back to how it was before it, resolutions included.",
+        "The tree goes back to before the merge.",
     ),
     ("et.git.abort_failed", "Abort failed"),
     ("et.git.stage_resolved", "Stage resolved"),
@@ -80,7 +84,7 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ),
     (
         "et.git.markers_body",
-        "Lines starting with <<<<<<< or >>>>>>> remain. Staging marks them resolved as they are.",
+        "Staging marks them resolved as they are.",
     ),
     ("et.git.stage_anyway", "Stage anyway"),
     ("et.git.load_more", "Load more"),

@@ -150,7 +150,7 @@ impl GitPanel {
         if commits.is_empty() {
             return None;
         }
-        let full = commits.len() >= self.count;
+        let full = commits.len() >= self.count || self.more;
         // Ely's list scrolls itself and needs a definite height: one row each.
         let rows = commits.len() as f32;
         let (pick, more) = (cx.entity(), cx.entity());
@@ -190,12 +190,18 @@ impl GitPanel {
     pub(super) fn commit_dialog(&self, cx: &Context<Self>) -> Option<Dialog> {
         let picked = self.picked.as_ref()?;
         let close = cx.entity();
+        let words = text(cx, "dialog.close", &[]);
         let dialog = Dialog::new("git-commit-files", picked.title.clone(), move |_, cx| {
             close.update(cx, |panel, cx| {
                 log::debug!("git panel: the commit closes");
                 panel.picked = None;
                 cx.notify();
             })
+        })
+        .action(move |close| {
+            Button::new("git-commit-files-close", words)
+                .variant(ButtonVariant::Ghost)
+                .on_click(move |_, window, cx| close(window, cx))
         });
         let files = match &picked.files {
             None => return Some(dialog.child(Caption::new(text(cx, "et.git.reading", &[])))),

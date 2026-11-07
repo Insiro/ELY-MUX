@@ -27,7 +27,7 @@ pub(super) enum Remote {
 }
 
 impl GitPanel {
-    /// Runs `work` at `top` off the main thread, one network call at a time; then a fresh read and word to other views.
+    /// Runs `work` at `top` off the main thread, one network call at a time; then a fresh read and word to other views. A result for a repository no longer shown leaves no word.
     fn reach(
         &mut self,
         failed: &'static str,
@@ -35,15 +35,18 @@ impl GitPanel {
         work: impl FnOnce(&Path) -> anyhow::Result<()> + Send + 'static,
         cx: &mut Context<Self>,
     ) {
-        (self.busy, self.error) = (true, None);
+        (self.busy, self.error) = (Some((top.clone(), failed)), None);
         self.syncing = cx.spawn(async move |panel, cx| {
-            let done = cx.background_spawn(async move { work(&top) }).await;
+            let ran = top.clone();
+            let done = cx.background_spawn(async move { work(&ran) }).await;
             let reached = |panel: &mut Self, cx: &mut Context<Self>| {
-                panel.busy = false;
+                panel.busy = None;
                 if let Err(error) = done {
                     let said = format!("{error:#}");
-                    log::error!("git panel: {failed}: {said}");
-                    panel.error = Some((git::failure(failed, &said), said.into()));
+                    log::error!("git panel: {failed} in {}: {said}", top.display());
+                    if panel.shows_top(&top) {
+                        panel.error = Some((git::failure(failed, &said), said.into()));
+                    }
                 }
                 panel.read(cx);
                 cx.emit(Acted);
@@ -59,7 +62,7 @@ impl GitPanel {
         let Some(repo) = self.current() else {
             return self.waits(&format!("{asked:?}"));
         };
-        if self.busy {
+        if self.busy_here() {
             return log::info!(
                 "git panel: {asked:?} waits for the last network call; nothing done"
             );
@@ -69,7 +72,11 @@ impl GitPanel {
         log::info!("git panel: {asked:?} in {}", top.display());
         match (asked, upstream, branch) {
             (Remote::Fetch, ..) => self.reach("et.git.fetch_failed", top, git::fetch, cx),
-            (Remote::Pull, ..) => self.reach("et.git.pull_failed", top, git::pull, cx),
+            // Pull touches the index, so it waits in the local queue.
+            (Remote::Pull, ..) => {
+                self.busy = Some((top.clone(), "et.git.pull_failed"));
+                self.act("et.git.pull_failed", top, git::pull, |_, _| {}, cx)
+            }
             (Remote::Push, Some(_), _) => self.reach("et.git.push_failed", top, git::push, cx),
             (Remote::Push, None, Some(branch)) => self.ask_publish(top, branch, cx),
             (Remote::Push, None, None) => log::warn!("git panel: a detached HEAD pushes nothing"),
@@ -78,7 +85,7 @@ impl GitPanel {
 
     /// Asks to publish `branch` once origin is found; without it, says so.
     fn ask_publish(&mut self, top: PathBuf, branch: String, cx: &mut Context<Self>) {
-        (self.busy, self.error) = (true, None);
+        (self.busy, self.error) = (Some((top.clone(), "et.git.push_failed")), None);
         let found = cx.background_spawn({
             let top = top.clone();
             async move { git::has_origin(&top) }
@@ -86,9 +93,15 @@ impl GitPanel {
         self.syncing = cx.spawn(async move |panel, cx| {
             let found = found.await;
             let asked = |panel: &mut Self, cx: &mut Context<Self>| {
-                panel.busy = false;
+                panel.busy = None;
+                if !panel.shows_top(&top) {
+                    return log::info!(
+                        "git panel: {} is no longer shown; no push asked",
+                        top.display()
+                    );
+                }
                 match found {
-                    Ok(true) => panel.publishing = Some(branch),
+                    Ok(true) => panel.publishing = Some((top, branch)),
                     Ok(false) => {
                         let said = format!(
                             "git: {branch} has no upstream, and {} has no remote named origin",
@@ -109,13 +122,16 @@ impl GitPanel {
         cx.notify();
     }
 
-    fn publish(&mut self, branch: String, cx: &mut Context<Self>) {
-        let Some(repo) = self.current() else {
-            return self.waits(&format!("Push -u origin {branch}"));
-        };
+    fn publish(&mut self, top: PathBuf, branch: String, cx: &mut Context<Self>) {
+        if !self.shows_top(&top) {
+            return log::warn!(
+                "git panel: {} is no longer shown; {branch} not pushed",
+                top.display()
+            );
+        }
         log::info!("git panel: publishing {branch} to origin confirmed");
         let work = move |top: &Path| git::publish(top, &branch);
-        self.reach("et.git.push_failed", repo.top.clone(), work, cx);
+        self.reach("et.git.push_failed", top, work, cx);
     }
 
     /// The branch, dirty and how far from its upstream, then the network buttons and the list's switch.
@@ -135,7 +151,7 @@ impl GitPanel {
             IconButton::new(("git-remote", asked as usize), icon)
                 .variant(ButtonVariant::Ghost)
                 .size(ControlSize::Sm)
-                .disabled(self.busy || off)
+                .disabled(self.busy_here() || off)
                 .tooltip(text(cx, words, &[]))
                 .on_click(move |_, _, cx| panel.update(cx, |panel, cx| panel.remote(asked, cx)))
         };
@@ -149,35 +165,35 @@ impl GitPanel {
             .dirty(dirty)
             .sync(repo.ahead, repo.behind)
             .on_click(move |_, cx| pick.update(cx, |panel, cx| panel.list_branches(false, cx)));
-        div()
+        // The branch keeps a row of its own, so its distance shows beside a long name.
+        let branch = div()
             .flex()
             .items_center()
             .gap_1()
             .px_2()
-            .child(div().flex_1().min_w_0().overflow_hidden().child(indicator))
-            .when(self.busy, |row| {
+            .child(div().flex().flex_1().min_w_0().child(indicator))
+            .when(self.busy_here(), |row| {
                 row.child(Spinner::new("git-syncing").size(IconSize::Sm))
-            })
-            .child(button(
-                Remote::Fetch,
-                IconName::RefreshCw,
-                "et.git.fetch",
-                false,
-            ))
+            });
+        let fetch = button(Remote::Fetch, IconName::RefreshCw, "et.git.fetch", false);
+        let push = button(Remote::Push, IconName::ArrowUp, "et.git.push", detached);
+        let actions = div()
+            .flex()
+            .items_center()
+            .justify_end()
+            .gap_1()
+            .px_2()
+            .child(fetch)
             .child(button(Remote::Pull, IconName::ArrowDown, pull, !tracked))
-            .child(button(
-                Remote::Push,
-                IconName::ArrowUp,
-                "et.git.push",
-                detached,
-            ))
+            .child(push)
             .child(self.merge_button(repo, cx))
-            .child(self.tree_button(cx))
+            .child(self.tree_button(cx));
+        div().flex().flex_col().child(branch).child(actions)
     }
 
     /// The question before a branch without upstream goes to origin.
     pub(super) fn publish_dialog(&self, cx: &Context<Self>) -> Option<ConfirmDialog> {
-        let branch = self.publishing.clone()?;
+        let (top, branch) = self.publishing.clone()?;
         let (close, confirm) = (cx.entity(), cx.entity());
         let named = [("branch", branch.as_str())];
         let title = text(cx, "et.git.publish_title", &named);
@@ -189,8 +205,8 @@ impl GitPanel {
             })
         });
         let confirmed = move |_: &mut Window, cx: &mut App| {
-            let branch = branch.clone();
-            confirm.update(cx, |panel, cx| panel.publish(branch, cx))
+            let (top, branch) = (top.clone(), branch.clone());
+            confirm.update(cx, |panel, cx| panel.publish(top, branch, cx))
         };
         Some(
             dialog

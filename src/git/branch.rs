@@ -40,16 +40,24 @@ impl Refused {
 }
 
 /// `ahead 1, behind 2` of `%(upstream:track,nobracket)`; `gone` and none are even.
-fn track(text: &str) -> (usize, usize) {
+fn track(text: &str) -> anyhow::Result<(usize, usize)> {
     let (mut ahead, mut behind) = (0, 0);
-    for part in text.split(", ") {
+    for part in text
+        .split(", ")
+        .filter(|part| !part.is_empty() && *part != "gone")
+    {
+        let count = |count: &str| {
+            count
+                .parse()
+                .with_context(|| format!("git: branch distance {text:?} is malformed"))
+        };
         match part.split_once(' ') {
-            Some(("ahead", count)) => ahead = count.parse().unwrap_or(0),
-            Some(("behind", count)) => behind = count.parse().unwrap_or(0),
-            _ => {}
+            Some(("ahead", n)) => ahead = count(n)?,
+            Some(("behind", n)) => behind = count(n)?,
+            _ => anyhow::bail!("git: branch distance {text:?} is malformed"),
         }
     }
-    (ahead, behind)
+    Ok((ahead, behind))
 }
 
 /// Lines of `for-each-ref`'s format into branches; a remote's HEAD is no branch.
@@ -68,7 +76,7 @@ fn parse(out: &str) -> anyhow::Result<Vec<Branch>> {
                 None => anyhow::bail!("git: {refname} is no branch"),
             },
         };
-        let (ahead, behind) = track(tracked);
+        let (ahead, behind) = track(tracked)?;
         branches.push(Branch {
             name: name.to_string().into(),
             remote,
@@ -105,11 +113,19 @@ fn held(top: &Path, branch: &str) -> anyhow::Result<Option<PathBuf>> {
     Ok(other.map(|tree| tree.path))
 }
 
-/// Whether `branch` names a local branch.
+/// Whether `branch` names a local branch; git's exit 1 alone means none.
 fn local(top: &Path, branch: &str) -> anyhow::Result<bool> {
     let name = format!("refs/heads/{branch}");
     let output = git(top, &["show-ref", "--verify", "--quiet", &name], &[])?;
-    Ok(output.status.success())
+    match output.status.code() {
+        Some(0) => Ok(true),
+        Some(1) => Ok(false),
+        _ => anyhow::bail!(
+            "git: show-ref {name} failed in {}: {}",
+            top.display(),
+            said(&output)
+        ),
+    }
 }
 
 fn switched(top: &Path, args: &[&str], branch: &str) -> anyhow::Result<()> {
@@ -139,10 +155,19 @@ pub fn track_remote(top: &Path, remote: &str) -> anyhow::Result<()> {
 
 /// Makes the branch `name` at HEAD and switches to it.
 pub fn create(top: &Path, name: &str) -> anyhow::Result<()> {
-    let checked = git(top, &["check-ref-format", "--branch", name], &[])?;
-    if !checked.status.success() || name.starts_with('-') {
-        log::warn!("git: {name:?} refused as a branch name: {}", said(&checked));
-        return Err(Refused::Invalid(name.into()).into());
+    let full = format!("refs/heads/{name}");
+    let checked = git(top, &["check-ref-format", &full], &[])?;
+    match checked.status.code() {
+        Some(0) if !name.starts_with('-') => {}
+        Some(0 | 1) => {
+            log::warn!("git: {name:?} refused as a branch name");
+            return Err(Refused::Invalid(name.into()).into());
+        }
+        _ => anyhow::bail!(
+            "git: check-ref-format failed in {}: {}",
+            top.display(),
+            said(&checked)
+        ),
     }
     ensure!(!local(top, name)?, "git: a branch named {name} exists");
     switched(top, &["switch", "-c", name], name)
@@ -169,5 +194,6 @@ mod tests {
         ];
         assert_eq!(seen, expected);
         assert!(parse("refs/heads/x\0*\n").is_err());
+        assert!(parse("refs/heads/x\0*\0ahead x\0s\0now\n").is_err());
     }
 }

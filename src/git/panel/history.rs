@@ -39,6 +39,10 @@ impl GitPanel {
             return self.waits("Amend");
         };
         let (top, committed) = (repo.top.clone(), repo.commit.is_some());
+        if on && self.busy_here() {
+            log::info!("git panel: amend refused while a network call runs");
+            return cx.notify();
+        }
         if on && !committed {
             log::info!("git panel: amend refused: no commit yet");
             return cx.notify();
@@ -89,7 +93,7 @@ impl GitPanel {
         let undo = IconButton::new("git-undo", IconName::Undo2)
             .variant(ButtonVariant::Ghost)
             .size(ControlSize::Sm)
-            .disabled(!repo.parent)
+            .disabled(!repo.parent || self.busy_here())
             .tooltip(text(cx, "et.git.undo", &[]))
             .on_click(move |_, _, cx| {
                 ask.update(cx, |panel, cx| {
@@ -111,6 +115,9 @@ impl GitPanel {
         let Some(repo) = self.current() else {
             return self.waits("Undo commit");
         };
+        if self.busy_here() {
+            return log::info!("git panel: undo refused while a network call runs");
+        }
         log::info!("git panel: undoing the last commit confirmed");
         let kept = Arc::new(Mutex::new(None));
         let message = kept.clone();

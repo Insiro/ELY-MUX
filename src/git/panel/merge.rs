@@ -10,7 +10,7 @@ use ely_gpui_component::{
     primitives::{IconName, Severity},
     theme::ControlSize,
 };
-use gpui::{App, AppContext, Context, Window};
+use gpui::{App, AppContext, Context, Div, ParentElement, Styled, Window, div};
 
 use super::GitPanel;
 use crate::git::{self, Change, Repo};
@@ -124,9 +124,19 @@ impl GitPanel {
             let top = top.clone();
             async move { git::with_markers(&top, &paths) }
         });
+        log::debug!(
+            "git panel: checking {} files for conflict markers",
+            changes.len()
+        );
         self.checking = cx.spawn(async move |panel, cx| {
             let found = found.await;
             let checked = |panel: &mut Self, cx: &mut Context<Self>| match found {
+                _ if !panel.shows_top(&top) => {
+                    log::info!(
+                        "git panel: {} is no longer shown; nothing staged",
+                        top.display()
+                    )
+                }
                 Ok(marked) if marked.is_empty() => panel.stage_resolved(changes, cx),
                 Ok(marked) => {
                     log::info!(
@@ -165,14 +175,15 @@ impl GitPanel {
             .on_click(move |_, _, cx| pick.update(cx, |panel, cx| panel.list_branches(true, cx)))
     }
 
-    /// The merge waiting: its conflicts or that it is ready, Abort, and Stage resolved while conflicts remain.
-    pub(super) fn merge_banner(&self, repo: &Repo, cx: &Context<Self>) -> Option<Alert> {
+    /// The merge waiting: its conflicts or that it is ready, then Abort, and Stage resolved while conflicts remain, on a row of their own.
+    pub(super) fn merge_banner(&self, repo: &Repo, cx: &Context<Self>) -> Option<Div> {
         let merging = repo.merging.as_ref()?;
         let title = text(cx, "et.git.merging", &[("branch", &merging.name)]);
         let count = repo.conflicted.len().to_string();
-        let body = match repo.conflicted.is_empty() {
-            true => text(cx, "et.git.merge_ready", &[]),
-            false => text(cx, "et.git.merge_conflicts", &[("count", &count)]),
+        let body = match repo.conflicted.len() {
+            0 => text(cx, "et.git.merge_ready", &[]),
+            1 => text(cx, "et.git.merge_conflict", &[]),
+            _ => text(cx, "et.git.merge_conflicts", &[("count", &count)]),
         };
         let ask = cx.entity();
         let abort = Button::new("git-merge-abort", text(cx, "et.git.abort", &[]))
@@ -184,21 +195,26 @@ impl GitPanel {
                     cx.notify();
                 })
             });
-        let alert = Alert::new("git-merging", Severity::Warning, title)
-            .body(body)
-            .action(abort);
-        if repo.conflicted.is_empty() {
-            return Some(alert);
-        }
         let (stage, conflicted) = (cx.entity(), repo.conflicted.clone());
-        let resolved = Button::new("git-merge-resolved", text(cx, "et.git.stage_resolved", &[]))
-            .variant(ButtonVariant::Ghost)
-            .size(ControlSize::Sm)
-            .on_click(move |_, _, cx| {
-                let changes = conflicted.clone();
-                stage.update(cx, |panel, cx| panel.resolve(changes, cx))
-            });
-        Some(alert.action(resolved))
+        let resolved = (!conflicted.is_empty()).then(|| {
+            Button::new("git-merge-resolved", text(cx, "et.git.stage_resolved", &[]))
+                .variant(ButtonVariant::Ghost)
+                .size(ControlSize::Sm)
+                .on_click(move |_, _, cx| {
+                    let changes = conflicted.clone();
+                    stage.update(cx, |panel, cx| panel.resolve(changes, cx))
+                })
+        });
+        let alert = Alert::new("git-merging", Severity::Warning, title).body(body);
+        let buttons = div()
+            .flex()
+            .flex_wrap()
+            .justify_end()
+            .gap_1()
+            .px_2()
+            .child(abort)
+            .children(resolved);
+        Some(div().flex().flex_col().gap_1().child(alert).child(buttons))
     }
 
     /// The questions before an abort, and before staging files that still hold markers.
