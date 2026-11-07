@@ -6,16 +6,22 @@ use std::{
 
 use ely_gpui_component::{
     forms::TextInput,
-    git::{ChangeAction, ChangeSection, Commit, DiffLayout, GraphRow, Stretch},
+    git::{Branch, ChangeAction, ChangeSection, Commit, DiffLayout, GraphRow, Stretch},
     i18n::{I18n, text},
 };
 use gpui::{AppContext, Context, Entity, EventEmitter, SharedString, Subscription, Task, Window};
 
-use self::view::{is_folder, loss, shown};
+use self::view::{loss, shown};
 use super::{Change, Repo};
 use crate::settings::SettingsStore;
 
+mod branches;
+mod commits;
 mod grouped;
+mod history;
+mod merge;
+mod opened;
+mod sync;
 mod tree;
 mod view;
 
@@ -31,7 +37,7 @@ enum State {
     Reading,
     Outside,
     Failed(SharedString),
-    Read(Repo, Rc<Vec<Commit>>, Rc<Vec<GraphRow>>),
+    Read(Box<Repo>, Rc<Vec<Commit>>, Rc<Vec<GraphRow>>),
 }
 
 /// A discard asked and not yet confirmed: what goes, its name and what it costs.
@@ -47,6 +53,8 @@ struct Discarding {
 struct Diff {
     change: Change,
     section: ChangeSection,
+    /// The commit it comes from, as the title names it; none for the work tree.
+    commit: Option<SharedString>,
     lines: Result<Rc<Vec<Stretch>>, &'static str>,
 }
 
@@ -86,6 +94,32 @@ pub struct GitPanel {
     opening: Task<()>,
     /// The last action asked; each waits for the one before it.
     acting: Task<()>,
+    /// The network call running, apart from `acting`; one at a time.
+    syncing: Task<()>,
+    /// The network call running: where, and the key its failure takes.
+    busy: Option<(PathBuf, &'static str)>,
+    /// A branch without upstream asked to go to origin.
+    publishing: Option<(PathBuf, String)>,
+    /// The branch picker's list while it is open.
+    branches: Option<(Rc<Vec<Branch>>, bool)>,
+    listing: Task<()>,
+    /// A switch asked over uncommitted changes, not yet confirmed.
+    switching: Option<branches::Pick>,
+    /// The message amend put in the fields, and its read.
+    prefilled: Option<(String, String)>,
+    prefilling: Task<()>,
+    /// Undoing the last commit asked, not yet confirmed.
+    undoing: bool,
+    /// A merge's abort asked, and conflicted files asked to stage over their markers.
+    aborting: bool,
+    resolving: Option<(Vec<Change>, usize)>,
+    checking: Task<()>,
+    /// The commits asked of the log, and whether more are being read.
+    count: usize,
+    more: bool,
+    /// The commit picked in the list, its files once read.
+    picked: Option<commits::Picked>,
+    picking: Task<()>,
     _language: Subscription,
     _settings: Subscription,
 }
@@ -120,6 +154,22 @@ impl GitPanel {
             reading: Task::ready(()),
             opening: Task::ready(()),
             acting: Task::ready(()),
+            syncing: Task::ready(()),
+            busy: None,
+            publishing: None,
+            branches: None,
+            listing: Task::ready(()),
+            switching: None,
+            prefilled: None,
+            prefilling: Task::ready(()),
+            undoing: false,
+            aborting: false,
+            resolving: None,
+            checking: Task::ready(()),
+            count: RECENT,
+            more: false,
+            picked: None,
+            picking: Task::ready(()),
             _language: cx.observe_global::<I18n>(Self::speak),
             _settings: cx.observe_global::<SettingsStore>(|panel, cx| {
                 let tree = SettingsStore::get(cx).git_tree;
@@ -164,14 +214,39 @@ impl GitPanel {
             let inside =
                 matches!(&self.state, State::Read(repo, ..) if folder.starts_with(&repo.top));
             if !inside {
-                self.state = State::Reading;
+                (self.state, self.count) = (State::Reading, RECENT);
+                self.amend = false;
+                self.unfill(cx);
+                (self.prefilling, self.checking) = (Task::ready(()), Task::ready(()));
             }
+            (self.picked, self.picking) = (None, Task::ready(()));
             self.folder = folder.to_path_buf();
             (self.error, self.diff, self.discarding) = (None, None, None);
+            (self.publishing, self.branches, self.switching) = (None, None, None);
+            (self.undoing, self.aborting, self.resolving) = (false, false, None);
+            self.listing = Task::ready(());
             self.opening = Task::ready(());
             cx.notify();
         }
         self.read(cx);
+    }
+
+    /// Whether the repository shown is the one at `top`.
+    fn shows_top(&self, top: &Path) -> bool {
+        // A cd inside the work tree keeps it shown while the new folder reads.
+        matches!(&self.state, State::Read(repo, ..) if repo.top == top)
+    }
+
+    /// Ends the network call `what` at `top`, if it is the one running.
+    fn unbusy(&mut self, top: &Path, what: &str) {
+        if (self.busy.as_ref()).is_some_and(|(at, op)| at == top && *op == what) {
+            self.busy = None;
+        }
+    }
+
+    /// Whether a network call runs on the repository shown.
+    fn busy_here(&self) -> bool {
+        (self.busy.as_ref()).is_some_and(|(top, _)| self.shows_top(top))
     }
 
     /// The repository shown, once it was read in the shown folder.
@@ -189,14 +264,18 @@ impl GitPanel {
 
     /// Reads the repository and its recent commits, off the main thread.
     fn read(&mut self, cx: &mut Context<Self>) {
-        let folder = self.folder.clone();
+        let (folder, count) = (self.folder.clone(), self.count);
         let read = cx.background_spawn(async move {
-            let Some(repo) = super::repo(&folder)? else {
+            let Some(mut repo) = super::repo(&folder)? else {
                 return Ok(None);
             };
+            (repo.parent, repo.merging) = super::head_state(&repo.top)?;
+            if repo.commit.is_some() {
+                repo.pushed = super::pushed(&repo.top)?;
+            }
             // Git refuses a log before the first commit.
             let commits = match repo.commit {
-                Some(_) => super::log(&repo.top, RECENT)?,
+                Some(_) => super::log(&repo.top, count)?,
                 None => Vec::new(),
             };
             let graph = super::graph(&commits);
@@ -209,8 +288,11 @@ impl GitPanel {
     }
 
     fn store(&mut self, read: anyhow::Result<Option<Read>>, cx: &mut Context<Self>) {
+        let more = std::mem::take(&mut self.more);
         let state = match read {
-            Ok(Some((repo, commits, graph))) => State::Read(repo, Rc::new(commits), Rc::new(graph)),
+            Ok(Some((repo, commits, graph))) => {
+                State::Read(Box::new(repo), Rc::new(commits), Rc::new(graph))
+            }
             Ok(None) => State::Outside,
             Err(error) => {
                 let folder = self.folder.display();
@@ -220,7 +302,9 @@ impl GitPanel {
         };
         self.read = self.folder.clone();
         if state == self.state {
-            return;
+            return if more {
+                cx.notify()
+            };
         }
         match &state {
             State::Read(repo, commits, _) => log::debug!(
@@ -237,6 +321,7 @@ impl GitPanel {
             State::Reading | State::Failed(_) => {}
         }
         self.state = state;
+        self.merge_prefill(cx);
         cx.notify();
     }
 
@@ -253,13 +338,26 @@ impl GitPanel {
         let before = std::mem::replace(&mut self.acting, Task::ready(()));
         self.acting = cx.spawn(async move |panel, cx| {
             before.await;
-            let done = cx.background_spawn(async move { work(&top) }).await;
+            let ran = top.clone();
+            let done = cx.background_spawn(async move { work(&ran) }).await;
+            // A result for a repository no longer shown changes nothing shown.
             let acted = |panel: &mut Self, cx: &mut Context<Self>| {
+                panel.unbusy(&top, what);
+                let shown = panel.shows_top(&top);
                 match done {
-                    Ok(()) => then(panel, cx),
+                    Ok(()) if shown => then(panel, cx),
+                    Ok(()) => log::info!(
+                        "git panel: {what} done in {}, no longer shown",
+                        top.display()
+                    ),
                     Err(error) => {
-                        log::error!("git panel: {what}: {error:#}");
-                        panel.error = Some((what, format!("{error:#}").into()));
+                        let said = format!("{error:#}");
+                        let what = (error.downcast_ref::<super::Refused>())
+                            .map_or_else(|| super::failure(what, &said), |no| no.key());
+                        log::error!("git panel: {what} in {}: {said}", top.display());
+                        if shown {
+                            panel.error = Some((what, said.into()));
+                        }
                     }
                 }
                 panel.read(cx);
@@ -291,6 +389,9 @@ impl GitPanel {
         };
         log::debug!("git panel: {action:?} {row} in {section:?}");
         match action {
+            ChangeAction::Stage if section == ChangeSection::Conflicted => {
+                self.resolve(vec![change], cx)
+            }
             ChangeAction::Stage => {
                 let work = move |top: &Path| super::stage(top, &[change]);
                 self.act("et.git.stage_failed", top, work, |_, _| {}, cx)
@@ -342,94 +443,5 @@ impl GitPanel {
         } = discarding;
         let work = move |top: &Path| super::discard_all(top, &changes, section);
         self.act("et.git.discard_failed", top, work, |_, _| {}, cx);
-    }
-
-    /// Commits what is staged with the typed message; on success the fields that still hold it empty.
-    fn commit(&mut self, cx: &mut Context<Self>) {
-        let Some(repo) = self.current() else {
-            return self.waits("Commit");
-        };
-        let top = repo.top.clone();
-        let subject = self.subject.read(cx).text().to_string();
-        let body = self.body.read(cx).text().to_string();
-        let message = match body.trim() {
-            "" => subject.trim().to_string(),
-            body => format!("{}\n\n{body}", subject.trim()),
-        };
-        let amend = self.amend;
-        let work = move |top: &Path| super::commit(top, &message, amend);
-        let committed = top.clone();
-        // A draft typed, or a box ticked, while it ran stays, as does all while a folder reads or in another repository.
-        let then = move |panel: &mut Self, cx: &mut Context<Self>| {
-            if panel.current().is_none_or(|repo| repo.top != committed) {
-                return;
-            }
-            for (input, text) in [(&panel.subject, subject), (&panel.body, body)] {
-                if input.read(cx).text() == text {
-                    input.update(cx, |input, cx| input.set_text("", cx));
-                }
-            }
-            if panel.amend == amend {
-                panel.amend = false;
-            }
-        };
-        self.act("et.git.commit_failed", top, work, then, cx);
-    }
-
-    /// Opens `change`'s diff as `section` holds it, once git gives it.
-    fn open(
-        &mut self,
-        top: PathBuf,
-        change: Change,
-        section: ChangeSection,
-        cx: &mut Context<Self>,
-    ) {
-        self.error = None;
-        // Git keeps an untracked folder whole, so it has no lines.
-        if section == ChangeSection::Untracked && is_folder(&change.path) {
-            self.opening = Task::ready(());
-            let lines = Err("et.git.untracked_folder");
-            return self.shows(
-                Diff {
-                    change,
-                    section,
-                    lines,
-                },
-                cx,
-            );
-        }
-        let asked = change.clone();
-        let read = cx.background_spawn(async move { super::diff(&top, &asked, section) });
-        self.opening = cx.spawn(async move |panel, cx| {
-            let read = read.await;
-            let opened = |panel: &mut Self, cx: &mut Context<Self>| {
-                let lines = match read {
-                    Ok(Some(lines)) if lines.is_empty() => Err("et.git.no_line"),
-                    Ok(Some(lines)) => Ok(Rc::new(lines)),
-                    Ok(None) => Err("et.git.binary"),
-                    Err(error) => {
-                        log::error!("git panel: the diff failed: {error:#}");
-                        panel.error = Some(("et.git.diff_failed", format!("{error:#}").into()));
-                        return cx.notify();
-                    }
-                };
-                panel.shows(
-                    Diff {
-                        change,
-                        section,
-                        lines,
-                    },
-                    cx,
-                )
-            };
-            panel.update(cx, opened).ok();
-        });
-    }
-
-    fn shows(&mut self, diff: Diff, cx: &mut Context<Self>) {
-        let (path, section) = (diff.change.path.display(), diff.section);
-        log::info!("git panel: shows the diff of {path} in {section:?}");
-        self.diff = Some(diff);
-        cx.notify();
     }
 }

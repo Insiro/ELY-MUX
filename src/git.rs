@@ -5,20 +5,34 @@ use std::{
     process::{Command, Output, Stdio},
 };
 
-use anyhow::{Context as _, anyhow, bail, ensure};
+use anyhow::{Context as _, bail, ensure};
 use ely_gpui_component::{git::Commit, lists::GitStatus};
 
+mod branch;
+mod commits;
 mod diff;
 mod discard;
 mod graph;
+mod history;
+mod merge;
 pub mod panel;
+mod remote;
+mod status;
 mod worktree;
 #[cfg(any(windows, test))]
 pub(crate) mod wsl;
 
+pub use branch::{Refused, branches, create, switch, track_remote};
+pub use commits::{commit_diff, commit_files};
 pub use diff::diff;
 pub use discard::{discard, discard_all};
 pub use graph::graph;
+pub use history::{last_message, pushed, split_message, undo};
+pub use merge::{Merging, abort_merge, conclude, head_state, merge, merging, with_markers};
+pub use remote::{failure, fetch, has_origin, publish, pull, push};
+#[cfg(test)]
+use status::{Head, Record, kind};
+use status::{mark, parse};
 pub use worktree::{Loss, Worktree, remove_worktree, worktree_loss, worktrees};
 
 /// Git's arguments on one line, for messages.
@@ -36,8 +50,20 @@ pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// Runs git in `folder`: English messages, literal paths, no lock the user's own git could meet; `input` feeds stdin.
 fn git<A: AsRef<OsStr>>(folder: &Path, args: &[A], input: &[u8]) -> anyhow::Result<Output> {
+    git_with(folder, args, input, &[])
+}
+
+/// `git` with `env` added.
+fn git_with<A: AsRef<OsStr>>(
+    folder: &Path,
+    args: &[A],
+    input: &[u8],
+    env: &[(&str, String)],
+) -> anyhow::Result<Output> {
     let named = || format!("git: `git {}` in {}", line(args), folder.display());
-    let mut command = command(folder);
+    let keys: Vec<&str> = env.iter().map(|(key, _)| *key).collect();
+    let mut command = command(folder, &keys);
+    command.envs(env.iter().map(|(key, value)| (key, value)));
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut command, CREATE_NO_WINDOW);
     let mut child = command
@@ -67,12 +93,17 @@ fn git<A: AsRef<OsStr>>(folder: &Path, args: &[A], input: &[u8]) -> anyhow::Resu
     Ok(output)
 }
 
-/// git in `folder`: inside its WSL distribution where it lies in one, since Windows' git refuses that share as another's.
-fn command(folder: &Path) -> Command {
+/// git in `folder`: inside its WSL distribution where it lies in one, since Windows' git refuses that share as another's; `keys`, set for it, cross there too.
+fn command(folder: &Path, keys: &[&str]) -> Command {
     #[cfg(windows)]
     if let Some((share, inside)) = wsl::split(folder) {
+        let crossing = ["LC_ALL", "GIT_TERMINAL_PROMPT"]
+            .iter()
+            .chain(keys)
+            .copied();
+        let crossing = crossing.collect::<Vec<_>>().join(":");
         let shared =
-            std::env::var("WSLENV").map_or("LC_ALL".into(), |list| format!("{list}:LC_ALL"));
+            std::env::var("WSLENV").map_or(crossing.clone(), |list| format!("{list}:{crossing}"));
         let mut command = Command::new("wsl.exe");
         command
             .args(["-d", wsl::distro(share), "--exec", "git", "-C", &inside])
@@ -80,6 +111,8 @@ fn command(folder: &Path) -> Command {
             .env("WSL_UTF8", "1");
         return command;
     }
+    #[cfg(not(windows))]
+    let _ = keys;
     let mut command = Command::new("git");
     command.arg("-C").arg(folder);
     command
@@ -126,98 +159,6 @@ fn path_of(bytes: &[u8]) -> anyhow::Result<PathBuf> {
         format!("git: path {shown:?} is not UTF-8")
     })?;
     Ok(PathBuf::from(path))
-}
-
-/// A record of `git status --porcelain=v2 -z` in git's bytes: index and work tree codes, its path from the top, a rename's or copy's old path.
-#[derive(Debug, PartialEq)]
-struct Record {
-    x: u8,
-    y: u8,
-    path: Vec<u8>,
-    from: Option<Vec<u8>>,
-}
-
-/// HEAD as status reads it: its branch, none when detached; its commit, none before the first.
-#[derive(Debug, Default, PartialEq)]
-struct Head {
-    branch: Option<String>,
-    commit: Option<String>,
-}
-
-/// Porcelain v2 records, each ended by NUL: headers name HEAD; a rename's or copy's old path follows it.
-fn parse(out: &[u8]) -> anyhow::Result<(Head, Vec<Record>)> {
-    let mut fields = out
-        .split(|&byte| byte == 0)
-        .filter(|field| !field.is_empty());
-    let (mut head, mut records) = (Head::default(), Vec::new());
-    while let Some(field) = fields.next() {
-        let malformed = || {
-            let shown = String::from_utf8_lossy(field);
-            anyhow!("git: status record {shown:?} is malformed")
-        };
-        let mut words = field.splitn(2, |&byte| byte == b' ');
-        let (Some(kind), Some(rest)) = (words.next(), words.next()) else {
-            return Err(malformed());
-        };
-        // Fields before the path, which may hold spaces.
-        let count = match kind {
-            b"#" => {
-                match String::from_utf8_lossy(rest).split_once(' ') {
-                    Some(("branch.oid", oid)) => {
-                        head.commit = (oid != "(initial)").then(|| oid.into())
-                    }
-                    Some(("branch.head", name)) => {
-                        head.branch = (name != "(detached)").then(|| name.into())
-                    }
-                    _ => {}
-                }
-                continue;
-            }
-            b"?" => 0,
-            b"1" => 7,
-            b"2" => 8,
-            b"u" => 9,
-            _ => return Err(malformed()),
-        };
-        let parts: Vec<&[u8]> = rest.splitn(count + 1, |&byte| byte == b' ').collect();
-        let (codes, path) = match (kind, parts.as_slice()) {
-            (b"?", [path]) => (b"??".as_slice(), *path),
-            (_, [codes, .., path]) if parts.len() == count + 1 => (*codes, *path),
-            _ => return Err(malformed()),
-        };
-        let (&[x, y], false) = (codes, path.is_empty()) else {
-            return Err(malformed());
-        };
-        let from = match kind {
-            b"2" => Some(fields.next().ok_or_else(malformed)?.to_vec()),
-            _ => None,
-        };
-        let path = path.to_vec();
-        records.push(Record { x, y, path, from });
-    }
-    Ok((head, records))
-}
-
-/// One mark for an index and a work tree code, `.` for none; a copy is a new file.
-fn kind(x: u8, y: u8) -> Option<GitStatus> {
-    Some(match (x, y) {
-        (b'?', b'?') => GitStatus::Untracked,
-        (b'U', _) | (_, b'U') | (b'A', b'A') | (b'D', b'D') => GitStatus::Conflicted,
-        (b'D', _) | (_, b'D') => GitStatus::Deleted,
-        (b'R', _) | (_, b'R') => GitStatus::Renamed,
-        (b'A' | b'C', _) | (_, b'A' | b'C') => GitStatus::Added,
-        (b'M' | b'T', _) | (_, b'M' | b'T') => GitStatus::Modified,
-        _ => return None,
-    })
-}
-
-/// A record's mark from `x` and `y`; codes git never writes are an error.
-fn mark(record: &Record, x: u8, y: u8) -> anyhow::Result<GitStatus> {
-    let (codes, path) = (
-        format!("{}{}", x as char, y as char),
-        String::from_utf8_lossy(&record.path),
-    );
-    kind(x, y).with_context(|| format!("git: {path} has codes {codes}"))
 }
 
 /// Each change at or under `folder`, by its full path; none outside a work tree.
@@ -285,7 +226,7 @@ pub struct Change {
 }
 
 /// A work tree as the Git panel shows it.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Default, PartialEq)]
 pub struct Repo {
     /// The work tree's top folder.
     pub top: PathBuf,
@@ -293,6 +234,15 @@ pub struct Repo {
     pub branch: Option<String>,
     /// HEAD's commit; none before the first.
     pub commit: Option<String>,
+    /// The branch's upstream, as `origin/main`, and the commits ahead of and behind it.
+    pub upstream: Option<String>,
+    pub ahead: usize,
+    pub behind: usize,
+    /// HEAD has a parent, and a remote branch holds it; the panel reads both.
+    pub parent: bool,
+    pub pushed: bool,
+    /// A merge waiting on conflicts or its commit; the panel reads it.
+    pub merging: Option<Merging>,
     pub conflicted: Vec<Change>,
     pub staged: Vec<Change>,
     pub unstaged: Vec<Change>,
@@ -326,10 +276,10 @@ pub fn repo(folder: &Path) -> anyhow::Result<Option<Repo>> {
         top,
         branch: head.branch,
         commit: head.commit,
-        conflicted: Vec::new(),
-        staged: Vec::new(),
-        unstaged: Vec::new(),
-        untracked: Vec::new(),
+        upstream: head.upstream,
+        ahead: head.ahead,
+        behind: head.behind,
+        ..Repo::default()
     };
     for record in records {
         let path = path_of(&record.path)?;

@@ -3,14 +3,14 @@ use std::path::Path;
 use ely_gpui_component::{
     buttons::{ButtonVariant, IconButton},
     feedback::Alert,
-    git::{ChangeSection, Changed, ChangesList, CommitInput, CommitList, DiffViewer},
+    git::{ChangeSection, Changed, ChangesList, CommitInput, DiffViewer},
     i18n::text,
     layout::ScrollArea,
     lists::GitStatus,
     overlays::{ConfirmDialog, Dialog},
-    primitives::{Icon, IconName, Severity},
+    primitives::{IconName, Severity},
     theme::{ActiveTheme, ControlSize, TextSize},
-    typography::{Caption, Ellipsis},
+    typography::Caption,
 };
 use gpui::{
     App, Context, Div, FontWeight, IntoElement, ParentElement, Render, SharedString, Styled,
@@ -101,7 +101,7 @@ pub(super) fn loss(change: &Change, section: ChangeSection) -> &'static str {
 }
 
 /// HEAD's name: its branch, or its commit's short id while detached.
-fn head(repo: &Repo) -> (IconName, String) {
+pub(super) fn head(repo: &Repo) -> (IconName, String) {
     match (&repo.branch, &repo.commit) {
         (Some(branch), _) => (IconName::GitBranch, branch.clone()),
         (None, Some(commit)) => (
@@ -124,7 +124,7 @@ pub(super) fn compared(section: ChangeSection) -> &'static str {
 }
 
 /// A small heading, as the changes list draws its own.
-fn heading(words: SharedString, cx: &App) -> Div {
+pub(super) fn heading(words: SharedString, cx: &App) -> Div {
     let theme = cx.theme();
     div()
         .px_2()
@@ -137,7 +137,7 @@ fn heading(words: SharedString, cx: &App) -> Div {
 
 impl GitPanel {
     /// The header's switch between a flat list and a folder tree.
-    fn tree_button(&self, cx: &Context<Self>) -> IconButton {
+    pub(super) fn tree_button(&self, cx: &Context<Self>) -> IconButton {
         let (icon, words) = match self.tree {
             true => (IconName::List, "et.git.as_list"),
             false => (IconName::Folder, "et.git.as_tree"),
@@ -155,7 +155,7 @@ impl GitPanel {
         let diff = self.diff.as_ref()?;
         let path = shown(&diff.change.path);
         let (close, pick) = (cx.entity(), cx.entity());
-        let title = text(cx, compared(diff.section), &[]);
+        let title = (diff.commit.clone()).unwrap_or_else(|| text(cx, compared(diff.section), &[]));
         let dialog = Dialog::new("git-diff", title, move |_, cx| {
             close.update(cx, |panel, cx| {
                 log::debug!("git panel: the diff closes");
@@ -229,18 +229,8 @@ impl Render for GitPanel {
             }
             State::Read(repo, commits, graph) => (repo, commits.clone(), graph.clone()),
         };
-        let theme = cx.theme();
-        let (icon, name) = head(repo);
-        let branch = div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .px_2()
-            .text_size(theme.text_size(TextSize::Sm))
-            .font_weight(FontWeight::MEDIUM)
-            .child(Icon::new(icon).color(theme.colors.fg_muted))
-            .child(div().flex_1().min_w_0().child(Ellipsis::new(name.clone())))
-            .child(self.tree_button(cx));
+        let (_, name) = head(repo);
+        let branch = self.branch_row(repo, cx);
         let error = self.error.as_ref().map(|(what, said)| {
             let dismiss = cx.entity();
             Alert::new("git-error", Severity::Danger, text(cx, what, &[]))
@@ -253,7 +243,9 @@ impl Render for GitPanel {
                 })
         });
         let (act, all, flip, commit) = (cx.entity(), cx.entity(), cx.entity(), cx.entity());
-        let selected = (self.diff.as_ref()).map(|diff| (diff.section, shown(&diff.change.path)));
+        let selected = (self.diff.as_ref())
+            .filter(|diff| diff.commit.is_none())
+            .map(|diff| (diff.section, shown(&diff.change.path)));
         let changes = match self.tree {
             true => self.grouped(repo, cx).into_any_element(),
             false => ChangesList::new("git-changes", rows(&repo.staged), rows(&repo.unstaged))
@@ -271,22 +263,9 @@ impl Render for GitPanel {
         let staged = repo.staged.len();
         let message = CommitInput::new("git-commit", &self.subject, &self.body, name, staged)
             .amend(self.amend)
-            .on_amend(move |on, _, cx| {
-                flip.update(cx, |panel, cx| {
-                    log::debug!("git panel: amend {on}");
-                    panel.amend = on;
-                    cx.notify();
-                })
-            })
+            .on_amend(move |on, _, cx| flip.update(cx, |panel, cx| panel.set_amend(on, cx)))
             .on_commit(move |_, cx| commit.update(cx, |panel, cx| panel.commit(cx)));
-        let recent = (!commits.is_empty()).then(|| {
-            // Ely's list scrolls itself and needs a definite height: one row each.
-            let rows = commits.len() as f32;
-            let list = CommitList::new("git-commits", commits).graph(graph);
-            div()
-                .h(cx.theme().control_height(ControlSize::Lg) * rows)
-                .child(list)
-        });
+        let recent = self.commit_list(commits, graph, cx);
         let body = ScrollArea::new("git-body")
             .vertical()
             .flex_1()
@@ -299,19 +278,23 @@ impl Render for GitPanel {
                 let counts = [("listed", listed.as_str()), ("total", total.as_str())];
                 Caption::new(text(cx, "et.git.listed", &counts)).px_2()
             }))
+            .children(self.merge_banner(repo, cx))
             .child(changes)
+            .children(self.amend_warning(repo, cx))
             .child(message)
-            .children(
-                recent
-                    .is_some()
-                    .then(|| heading(text(cx, "et.git.commits", &[]), cx)),
-            )
+            .children(recent.is_some().then(|| self.commits_heading(repo, cx)))
             .children(recent);
         root.child(branch)
             .children(error)
             .child(body)
+            .children(self.commit_dialog(cx))
             .children(self.diff_dialog(cx))
             .children(self.discard_dialog(cx))
+            .children(self.publish_dialog(cx))
+            .children(self.picker(cx))
+            .children(self.switch_dialog(cx))
+            .children(self.undo_dialog(cx))
+            .children(self.merge_dialogs(cx))
     }
 }
 
@@ -384,12 +367,9 @@ mod tests {
         };
         let mut repo = Repo {
             top: PathBuf::from("/r"),
-            branch: None,
-            commit: None,
-            conflicted: Vec::new(),
             staged: changes(2),
             unstaged: changes(LISTED),
-            untracked: Vec::new(),
+            ..Repo::default()
         };
         assert_eq!(cut(&repo), None);
         repo.unstaged = changes(LISTED + 100);
@@ -403,10 +383,7 @@ mod tests {
             top: PathBuf::from("/r"),
             branch: branch.map(Into::into),
             commit: Some("1a2b3c4d5e6f".into()),
-            conflicted: Vec::new(),
-            staged: Vec::new(),
-            unstaged: Vec::new(),
-            untracked: Vec::new(),
+            ..Repo::default()
         };
         assert_eq!(
             head(&repo(Some("main"))),
