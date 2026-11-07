@@ -303,6 +303,8 @@ impl Render for GitPanel {
             .children(self.diff_dialog(cx))
             .children(self.discard_dialog(cx))
             .children(self.publish_dialog(cx))
+            .children(self.picker(cx))
+            .children(self.switch_dialog(cx))
     }
 }
 

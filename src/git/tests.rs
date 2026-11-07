@@ -482,6 +482,7 @@ fn a_folder_discards_in_one_call_a_kind_and_names_a_partial_failure() {
     assert!(!root.join("d/intended.txt").exists(), "rm still ran");
 }
 
+mod branches;
 mod diffs;
 mod remote;
 mod worktrees;

@@ -22,4 +22,18 @@ pub const MESSAGES: &[(&str, &str)] = &[
         "{branch} has no upstream. `git push -u origin {branch}` pushes it and makes origin/{branch} its upstream.",
     ),
     ("et.git.publish", "Push"),
+    ("et.git.no_upstream", "Pull: the branch has no upstream"),
+    ("et.git.branches_failed", "Branches did not read"),
+    ("et.git.switch_failed", "Switch failed"),
+    (
+        "et.git.branch_in_worktree",
+        "The branch is checked out in another worktree",
+    ),
+    ("et.git.bad_branch", "Not a valid branch name"),
+    ("et.git.switch_title", "Switch to {branch}?"),
+    (
+        "et.git.switch_body",
+        "There are uncommitted changes. Git carries them to {branch} where it can, and refuses the switch where they would be overwritten.",
+    ),
+    ("et.git.switch", "Switch"),
 ];

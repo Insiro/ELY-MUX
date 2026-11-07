@@ -22,4 +22,15 @@ pub const MESSAGES: &[(&str, &str)] = &[
         "{branch} 没有上游。`git push -u origin {branch}` 会推送它，并将 origin/{branch} 设为其上游。",
     ),
     ("et.git.publish", "推送"),
+    ("et.git.no_upstream", "拉取：该分支没有上游"),
+    ("et.git.branches_failed", "读取分支失败"),
+    ("et.git.switch_failed", "切换失败"),
+    ("et.git.branch_in_worktree", "该分支已在另一个工作树中检出"),
+    ("et.git.bad_branch", "不是有效的分支名"),
+    ("et.git.switch_title", "切换到 {branch}？"),
+    (
+        "et.git.switch_body",
+        "有未提交的改动。Git 会尽量把它们带到 {branch}，若会被覆盖则拒绝切换。",
+    ),
+    ("et.git.switch", "切换"),
 ];

@@ -139,9 +139,16 @@ impl GitPanel {
                 .tooltip(text(cx, words, &[]))
                 .on_click(move |_, _, cx| panel.update(cx, |panel, cx| panel.remote(asked, cx)))
         };
+        let (pick, tracked) = (cx.entity(), repo.upstream.is_some());
+        let pull = if tracked {
+            "et.git.pull"
+        } else {
+            "et.git.no_upstream"
+        };
         let indicator = BranchIndicator::new("git-branch", name)
             .dirty(dirty)
-            .sync(repo.ahead, repo.behind);
+            .sync(repo.ahead, repo.behind)
+            .on_click(move |_, cx| pick.update(cx, |panel, cx| panel.list_branches(cx)));
         div()
             .flex()
             .items_center()
@@ -157,12 +164,7 @@ impl GitPanel {
                 "et.git.fetch",
                 false,
             ))
-            .child(button(
-                Remote::Pull,
-                IconName::ArrowDown,
-                "et.git.pull",
-                detached,
-            ))
+            .child(button(Remote::Pull, IconName::ArrowDown, pull, !tracked))
             .child(button(
                 Remote::Push,
                 IconName::ArrowUp,

@@ -6,7 +6,7 @@ use std::{
 
 use ely_gpui_component::{
     forms::TextInput,
-    git::{ChangeAction, ChangeSection, Commit, DiffLayout, GraphRow, Stretch},
+    git::{Branch, ChangeAction, ChangeSection, Commit, DiffLayout, GraphRow, Stretch},
     i18n::{I18n, text},
 };
 use gpui::{AppContext, Context, Entity, EventEmitter, SharedString, Subscription, Task, Window};
@@ -15,6 +15,7 @@ use self::view::{is_folder, loss, shown};
 use super::{Change, Repo};
 use crate::settings::SettingsStore;
 
+mod branches;
 mod grouped;
 mod sync;
 mod tree;
@@ -92,6 +93,11 @@ pub struct GitPanel {
     busy: bool,
     /// A branch without upstream asked to go to origin.
     publishing: Option<String>,
+    /// The branch picker's list while it is open.
+    branches: Option<Rc<Vec<Branch>>>,
+    listing: Task<()>,
+    /// A switch asked over uncommitted changes, not yet confirmed.
+    switching: Option<branches::Pick>,
     _language: Subscription,
     _settings: Subscription,
 }
@@ -129,6 +135,9 @@ impl GitPanel {
             syncing: Task::ready(()),
             busy: false,
             publishing: None,
+            branches: None,
+            listing: Task::ready(()),
+            switching: None,
             _language: cx.observe_global::<I18n>(Self::speak),
             _settings: cx.observe_global::<SettingsStore>(|panel, cx| {
                 let tree = SettingsStore::get(cx).git_tree;
@@ -177,7 +186,8 @@ impl GitPanel {
             }
             self.folder = folder.to_path_buf();
             (self.error, self.diff, self.discarding) = (None, None, None);
-            self.publishing = None;
+            (self.publishing, self.branches, self.switching) = (None, None, None);
+            self.listing = Task::ready(());
             self.opening = Task::ready(());
             cx.notify();
         }
@@ -268,6 +278,8 @@ impl GitPanel {
                 match done {
                     Ok(()) => then(panel, cx),
                     Err(error) => {
+                        let what =
+                            (error.downcast_ref::<super::Refused>()).map_or(what, |no| no.key());
                         log::error!("git panel: {what}: {error:#}");
                         panel.error = Some((what, format!("{error:#}").into()));
                     }

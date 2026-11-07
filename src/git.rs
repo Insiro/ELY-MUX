@@ -8,6 +8,7 @@ use std::{
 use anyhow::{Context as _, bail, ensure};
 use ely_gpui_component::{git::Commit, lists::GitStatus};
 
+mod branch;
 mod diff;
 mod discard;
 mod graph;
@@ -18,6 +19,7 @@ mod worktree;
 #[cfg(any(windows, test))]
 pub(crate) mod wsl;
 
+pub use branch::{Refused, branches, create, switch, track_remote};
 pub use diff::diff;
 pub use discard::{discard, discard_all};
 pub use graph::graph;
