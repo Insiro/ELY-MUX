@@ -17,6 +17,7 @@ use crate::settings::SettingsStore;
 
 mod branches;
 mod grouped;
+mod history;
 mod sync;
 mod tree;
 mod view;
@@ -33,7 +34,7 @@ enum State {
     Reading,
     Outside,
     Failed(SharedString),
-    Read(Repo, Rc<Vec<Commit>>, Rc<Vec<GraphRow>>),
+    Read(Box<Repo>, Rc<Vec<Commit>>, Rc<Vec<GraphRow>>),
 }
 
 /// A discard asked and not yet confirmed: what goes, its name and what it costs.
@@ -98,6 +99,11 @@ pub struct GitPanel {
     listing: Task<()>,
     /// A switch asked over uncommitted changes, not yet confirmed.
     switching: Option<branches::Pick>,
+    /// The message amend put in the fields, and its read.
+    prefilled: Option<(String, String)>,
+    prefilling: Task<()>,
+    /// Undoing the last commit asked, not yet confirmed.
+    undoing: bool,
     _language: Subscription,
     _settings: Subscription,
 }
@@ -138,6 +144,9 @@ impl GitPanel {
             branches: None,
             listing: Task::ready(()),
             switching: None,
+            prefilled: None,
+            prefilling: Task::ready(()),
+            undoing: false,
             _language: cx.observe_global::<I18n>(Self::speak),
             _settings: cx.observe_global::<SettingsStore>(|panel, cx| {
                 let tree = SettingsStore::get(cx).git_tree;
@@ -187,6 +196,7 @@ impl GitPanel {
             self.folder = folder.to_path_buf();
             (self.error, self.diff, self.discarding) = (None, None, None);
             (self.publishing, self.branches, self.switching) = (None, None, None);
+            self.undoing = false;
             self.listing = Task::ready(());
             self.opening = Task::ready(());
             cx.notify();
@@ -211,9 +221,13 @@ impl GitPanel {
     fn read(&mut self, cx: &mut Context<Self>) {
         let folder = self.folder.clone();
         let read = cx.background_spawn(async move {
-            let Some(repo) = super::repo(&folder)? else {
+            let Some(mut repo) = super::repo(&folder)? else {
                 return Ok(None);
             };
+            if repo.commit.is_some() {
+                repo.parent = super::has_parent(&repo.top)?;
+                repo.pushed = super::pushed(&repo.top)?;
+            }
             // Git refuses a log before the first commit.
             let commits = match repo.commit {
                 Some(_) => super::log(&repo.top, RECENT)?,
@@ -230,7 +244,9 @@ impl GitPanel {
 
     fn store(&mut self, read: anyhow::Result<Option<Read>>, cx: &mut Context<Self>) {
         let state = match read {
-            Ok(Some((repo, commits, graph))) => State::Read(repo, Rc::new(commits), Rc::new(graph)),
+            Ok(Some((repo, commits, graph))) => {
+                State::Read(Box::new(repo), Rc::new(commits), Rc::new(graph))
+            }
             Ok(None) => State::Outside,
             Err(error) => {
                 let folder = self.folder.display();
@@ -394,6 +410,7 @@ impl GitPanel {
             if panel.amend == amend {
                 panel.amend = false;
             }
+            panel.prefilled = None;
         };
         self.act("et.git.commit_failed", top, work, then, cx);
     }

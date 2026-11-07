@@ -36,4 +36,19 @@ pub const MESSAGES: &[(&str, &str)] = &[
         "There are uncommitted changes. Git carries them to {branch} where it can, and refuses the switch where they would be overwritten.",
     ),
     ("et.git.switch", "Switch"),
+    (
+        "et.git.amend_pushed",
+        "A remote branch holds this commit. Amending rewrites it, and the branch will need a force push.",
+    ),
+    ("et.git.undo", "Undo last commit"),
+    ("et.git.undo_title", "Undo the last commit?"),
+    (
+        "et.git.undo_body",
+        "The commit goes; its changes stay staged and its message returns to the commit box.",
+    ),
+    (
+        "et.git.undo_pushed",
+        "A remote branch holds this commit already. The commit goes here; its changes stay staged, and the branch will need a force push.",
+    ),
+    ("et.git.undo_failed", "Undo failed"),
 ];

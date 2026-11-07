@@ -33,4 +33,19 @@ pub const MESSAGES: &[(&str, &str)] = &[
         "有未提交的改动。Git 会尽量把它们带到 {branch}，若会被覆盖则拒绝切换。",
     ),
     ("et.git.switch", "切换"),
+    (
+        "et.git.amend_pushed",
+        "远程分支已包含此提交。修改会改写它，分支需要强制推送。",
+    ),
+    ("et.git.undo", "撤销上次提交"),
+    ("et.git.undo_title", "撤销上次提交？"),
+    (
+        "et.git.undo_body",
+        "该提交会被移除；其改动保持暂存，提交信息回到提交框。",
+    ),
+    (
+        "et.git.undo_pushed",
+        "远程分支已包含此提交。此处会移除该提交；其改动保持暂存，分支需要强制推送。",
+    ),
+    ("et.git.undo_failed", "撤销失败"),
 ];

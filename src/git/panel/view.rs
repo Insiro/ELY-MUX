@@ -124,7 +124,7 @@ pub(super) fn compared(section: ChangeSection) -> &'static str {
 }
 
 /// A small heading, as the changes list draws its own.
-fn heading(words: SharedString, cx: &App) -> Div {
+pub(super) fn heading(words: SharedString, cx: &App) -> Div {
     let theme = cx.theme();
     div()
         .px_2()
@@ -261,13 +261,7 @@ impl Render for GitPanel {
         let staged = repo.staged.len();
         let message = CommitInput::new("git-commit", &self.subject, &self.body, name, staged)
             .amend(self.amend)
-            .on_amend(move |on, _, cx| {
-                flip.update(cx, |panel, cx| {
-                    log::debug!("git panel: amend {on}");
-                    panel.amend = on;
-                    cx.notify();
-                })
-            })
+            .on_amend(move |on, _, cx| flip.update(cx, |panel, cx| panel.set_amend(on, cx)))
             .on_commit(move |_, cx| commit.update(cx, |panel, cx| panel.commit(cx)));
         let recent = (!commits.is_empty()).then(|| {
             // Ely's list scrolls itself and needs a definite height: one row each.
@@ -290,12 +284,9 @@ impl Render for GitPanel {
                 Caption::new(text(cx, "et.git.listed", &counts)).px_2()
             }))
             .child(changes)
+            .children(self.amend_warning(repo, cx))
             .child(message)
-            .children(
-                recent
-                    .is_some()
-                    .then(|| heading(text(cx, "et.git.commits", &[]), cx)),
-            )
+            .children(recent.is_some().then(|| self.commits_heading(repo, cx)))
             .children(recent);
         root.child(branch)
             .children(error)
@@ -305,6 +296,7 @@ impl Render for GitPanel {
             .children(self.publish_dialog(cx))
             .children(self.picker(cx))
             .children(self.switch_dialog(cx))
+            .children(self.undo_dialog(cx))
     }
 }
 

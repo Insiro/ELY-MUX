@@ -12,6 +12,7 @@ mod branch;
 mod diff;
 mod discard;
 mod graph;
+mod history;
 pub mod panel;
 mod remote;
 mod status;
@@ -23,6 +24,7 @@ pub use branch::{Refused, branches, create, switch, track_remote};
 pub use diff::diff;
 pub use discard::{discard, discard_all};
 pub use graph::graph;
+pub use history::{has_parent, last_message, pushed, split_message, undo};
 pub use remote::{failure, fetch, has_origin, publish, pull, push};
 #[cfg(test)]
 use status::{Head, Record, kind};
@@ -224,6 +226,9 @@ pub struct Repo {
     pub upstream: Option<String>,
     pub ahead: usize,
     pub behind: usize,
+    /// HEAD has a parent, and a remote branch holds it; the panel reads both.
+    pub parent: bool,
+    pub pushed: bool,
     pub conflicted: Vec<Change>,
     pub staged: Vec<Change>,
     pub unstaged: Vec<Change>,
