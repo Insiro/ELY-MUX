@@ -68,7 +68,7 @@ impl Workspace {
             TerminalEvent::Exited(status) => {
                 let pid = session.terminal.read(cx).pid();
                 log::info!("app: tab {}'s program {pid} ended, {status}", tab.0);
-                self.close(tab, window, cx);
+                self.ended(tab, window, cx);
                 return;
             }
         }
