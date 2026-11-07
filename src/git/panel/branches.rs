@@ -29,8 +29,8 @@ impl Pick {
 }
 
 impl GitPanel {
-    /// Reads the branches off the main thread, then opens the picker.
-    pub(super) fn list_branches(&mut self, cx: &mut Context<Self>) {
+    /// Reads the branches off the main thread, then opens the picker: to switch, or to merge one.
+    pub(super) fn list_branches(&mut self, merge: bool, cx: &mut Context<Self>) {
         let Some(repo) = self.current() else {
             return self.waits("Branches");
         };
@@ -43,7 +43,7 @@ impl GitPanel {
                 match read {
                     Ok(branches) => {
                         log::debug!("git panel: {} branches listed", branches.len());
-                        panel.branches = Some(Rc::new(branches));
+                        panel.branches = Some((Rc::new(branches), merge));
                     }
                     Err(error) => {
                         log::error!("git panel: branches did not read: {error:#}");
@@ -99,13 +99,14 @@ impl GitPanel {
 
     /// The picker over the window while its branches are read.
     pub(super) fn picker(&self, cx: &Context<Self>) -> Option<BranchSelector> {
-        let branches = self.branches.clone()?;
+        let (branches, merge) = self.branches.clone()?;
         let (close, picker, create) = (cx.entity(), cx.entity(), cx.entity());
         let remote: Vec<SharedString> = (branches.iter())
             .filter(|branch| branch.remote)
             .map(|branch| branch.name.clone())
             .collect();
-        let shown: Vec<Branch> = branches.iter().cloned().collect();
+        let shown = (branches.iter()).filter(|branch| !(merge && branch.current));
+        let shown: Vec<Branch> = shown.cloned().collect();
         let selector = BranchSelector::new("git-branches", shown, move |_, cx| {
             close.update(cx, |panel, cx| {
                 panel.branches = None;
@@ -115,6 +116,10 @@ impl GitPanel {
         Some(
             selector
                 .on_pick(move |name, _, cx| {
+                    if merge {
+                        let name = name.to_string();
+                        return picker.update(cx, |panel, cx| panel.merge(name, cx));
+                    }
                     let pick = match remote.contains(name) {
                         true => Pick::Remote(name.to_string()),
                         false => Pick::Local(name.to_string()),
@@ -122,6 +127,9 @@ impl GitPanel {
                     picker.update(cx, |panel, cx| panel.picked(pick, cx))
                 })
                 .on_create(move |name, _, cx| {
+                    if merge {
+                        return log::info!("git panel: {name} is no branch to merge");
+                    }
                     let pick = Pick::Create(name.to_string());
                     create.update(cx, |panel, cx| panel.picked(pick, cx))
                 }),

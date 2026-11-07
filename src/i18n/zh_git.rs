@@ -48,4 +48,27 @@ pub const MESSAGES: &[(&str, &str)] = &[
         "远程分支已包含此提交。此处会移除该提交；其改动保持暂存，分支需要强制推送。",
     ),
     ("et.git.undo_failed", "撤销失败"),
+    ("et.git.merge", "合并分支"),
+    ("et.git.merge_failed", "合并失败"),
+    ("et.git.merge_dirty", "合并前请提交或储藏你的改动"),
+    ("et.git.merging", "正在合并 {branch}"),
+    ("et.git.merge_ready", "所有冲突均已解决。提交以完成合并。"),
+    (
+        "et.git.merge_conflicts",
+        "还剩 {count} 个冲突文件。解决后逐个暂存。",
+    ),
+    ("et.git.abort", "中止合并"),
+    ("et.git.abort_title", "中止合并？"),
+    (
+        "et.git.abort_body",
+        "合并会停止，工作树恢复到合并之前，包括已做的解决。",
+    ),
+    ("et.git.abort_failed", "中止失败"),
+    ("et.git.stage_resolved", "暂存已解决"),
+    ("et.git.markers_title", "{count} 个文件仍有冲突标记"),
+    (
+        "et.git.markers_body",
+        "仍有以 <<<<<<< 或 >>>>>>> 开头的行。暂存会按现状将其标记为已解决。",
+    ),
+    ("et.git.stage_anyway", "仍然暂存"),
 ];

@@ -13,6 +13,7 @@ mod diff;
 mod discard;
 mod graph;
 mod history;
+mod merge;
 pub mod panel;
 mod remote;
 mod status;
@@ -25,6 +26,7 @@ pub use diff::diff;
 pub use discard::{discard, discard_all};
 pub use graph::graph;
 pub use history::{has_parent, last_message, pushed, split_message, undo};
+pub use merge::{Merging, abort_merge, conclude, merge, merging, with_markers};
 pub use remote::{failure, fetch, has_origin, publish, pull, push};
 #[cfg(test)]
 use status::{Head, Record, kind};
@@ -229,6 +231,8 @@ pub struct Repo {
     /// HEAD has a parent, and a remote branch holds it; the panel reads both.
     pub parent: bool,
     pub pushed: bool,
+    /// A merge waiting on conflicts or its commit; the panel reads it.
+    pub merging: Option<Merging>,
     pub conflicted: Vec<Change>,
     pub staged: Vec<Change>,
     pub unstaged: Vec<Change>,

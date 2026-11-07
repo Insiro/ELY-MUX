@@ -20,7 +20,7 @@ use crate::git::{self, Repo};
 
 impl GitPanel {
     /// Puts `subject` and `body` in the fields while both are empty; gives whether it did.
-    fn fill(&mut self, subject: &str, body: &str, cx: &mut Context<Self>) -> bool {
+    pub(super) fn fill(&mut self, subject: &str, body: &str, cx: &mut Context<Self>) -> bool {
         let empty = |panel: &Self, cx: &Context<Self>| {
             panel.subject.read(cx).text().is_empty() && panel.body.read(cx).text().is_empty()
         };
@@ -120,6 +120,7 @@ impl GitPanel {
             Ok(())
         };
         let then = move |panel: &mut Self, cx: &mut Context<Self>| {
+            (panel.amend, panel.prefilled) = (false, None);
             let undone = kept.lock().expect("the undone message's lock").take();
             if let Some(message) = undone {
                 let (subject, body) = git::split_message(&message);

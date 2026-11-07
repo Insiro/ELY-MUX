@@ -50,7 +50,7 @@ fn actions(section: ChangeSection) -> Vec<(ChangeAction, IconName, &'static str)
             "git.changes.unstage",
         ));
     }
-    if changed {
+    if changed || section == ChangeSection::Conflicted {
         out.push((ChangeAction::Stage, IconName::Plus, "git.changes.stage"));
     }
     out
@@ -92,6 +92,9 @@ impl GitPanel {
         let files = changes.len();
         log::debug!("git panel: {action:?} {shown}/ in {section:?}, {files} files");
         match action {
+            ChangeAction::Stage if section == ChangeSection::Conflicted => {
+                self.resolve(changes, cx)
+            }
             ChangeAction::Stage => {
                 let work = move |top: &Path| crate::git::stage(top, &changes);
                 self.act("et.git.stage_failed", top, work, |_, _| {}, cx)

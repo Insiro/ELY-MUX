@@ -283,6 +283,7 @@ impl Render for GitPanel {
                 let counts = [("listed", listed.as_str()), ("total", total.as_str())];
                 Caption::new(text(cx, "et.git.listed", &counts)).px_2()
             }))
+            .children(self.merge_banner(repo, cx))
             .child(changes)
             .children(self.amend_warning(repo, cx))
             .child(message)
@@ -297,6 +298,7 @@ impl Render for GitPanel {
             .children(self.picker(cx))
             .children(self.switch_dialog(cx))
             .children(self.undo_dialog(cx))
+            .children(self.merge_dialogs(cx))
     }
 }
 

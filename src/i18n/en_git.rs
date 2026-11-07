@@ -51,4 +51,36 @@ pub const MESSAGES: &[(&str, &str)] = &[
         "A remote branch holds this commit already. The commit goes here; its changes stay staged, and the branch will need a force push.",
     ),
     ("et.git.undo_failed", "Undo failed"),
+    ("et.git.merge", "Merge a branch"),
+    ("et.git.merge_failed", "Merge failed"),
+    (
+        "et.git.merge_dirty",
+        "Commit or stash your changes before merging",
+    ),
+    ("et.git.merging", "Merging {branch}"),
+    (
+        "et.git.merge_ready",
+        "All conflicts are resolved. Commit to finish the merge.",
+    ),
+    (
+        "et.git.merge_conflicts",
+        "{count} conflicted files left. Stage each one once resolved.",
+    ),
+    ("et.git.abort", "Abort merge"),
+    ("et.git.abort_title", "Abort the merge?"),
+    (
+        "et.git.abort_body",
+        "The merge stops and the tree goes back to how it was before it, resolutions included.",
+    ),
+    ("et.git.abort_failed", "Abort failed"),
+    ("et.git.stage_resolved", "Stage resolved"),
+    (
+        "et.git.markers_title",
+        "{count} files still hold conflict markers",
+    ),
+    (
+        "et.git.markers_body",
+        "Lines starting with <<<<<<< or >>>>>>> remain. Staging marks them resolved as they are.",
+    ),
+    ("et.git.stage_anyway", "Stage anyway"),
 ];

@@ -148,7 +148,7 @@ impl GitPanel {
         let indicator = BranchIndicator::new("git-branch", name)
             .dirty(dirty)
             .sync(repo.ahead, repo.behind)
-            .on_click(move |_, cx| pick.update(cx, |panel, cx| panel.list_branches(cx)));
+            .on_click(move |_, cx| pick.update(cx, |panel, cx| panel.list_branches(false, cx)));
         div()
             .flex()
             .items_center()
@@ -171,6 +171,7 @@ impl GitPanel {
                 "et.git.push",
                 detached,
             ))
+            .child(self.merge_button(repo, cx))
             .child(self.tree_button(cx))
     }
 
