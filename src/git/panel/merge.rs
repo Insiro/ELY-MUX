@@ -21,6 +21,16 @@ impl GitPanel {
         let Some(repo) = self.current() else {
             return self.waits("Commit");
         };
+        // A commit behind a pull would land on what the pull brought.
+        if self.busy_here() {
+            let said = format!(
+                "git: no commit in {} while a network call runs",
+                repo.top.display()
+            );
+            log::info!("git panel: {said}");
+            self.error = Some(("et.git.busy", said.into()));
+            return cx.notify();
+        }
         let top = repo.top.clone();
         let subject = self.subject.read(cx).text().to_string();
         let body = self.body.read(cx).text().to_string();
@@ -94,16 +104,7 @@ impl GitPanel {
         };
         log::info!("git panel: aborting the merge confirmed");
         // The merge's message leaves the fields unless edited.
-        let then = |panel: &mut Self, cx: &mut Context<Self>| {
-            if let Some((subject, body)) = panel.prefilled.take() {
-                let fields = [(panel.subject.clone(), subject), (panel.body.clone(), body)];
-                for (input, held) in fields {
-                    if input.read(cx).text() == held {
-                        input.update(cx, |input, cx| input.set_text("", cx));
-                    }
-                }
-            }
-        };
+        let then = |panel: &mut Self, cx: &mut Context<Self>| panel.unfill(cx);
         self.act(
             "et.git.abort_failed",
             repo.top.clone(),

@@ -63,4 +63,6 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("et.git.load_more", "加载更多"),
     ("et.git.reading", "正在读取…"),
     ("et.git.no_files", "没有改动的文件。"),
+    ("et.git.pull_amend", "拉取：请先取消勾选修改"),
+    ("et.git.busy", "请等待网络操作完成"),
 ];

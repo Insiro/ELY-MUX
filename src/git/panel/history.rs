@@ -33,6 +33,18 @@ impl GitPanel {
         true
     }
 
+    /// Forgets the message put in the fields, emptying them while they still hold just it.
+    pub(super) fn unfill(&mut self, cx: &mut Context<Self>) {
+        if let Some((subject, body)) = self.prefilled.take()
+            && self.subject.read(cx).text() == subject
+            && self.body.read(cx).text() == body
+        {
+            for input in [self.subject.clone(), self.body.clone()] {
+                input.update(cx, |input, cx| input.set_text("", cx));
+            }
+        }
+    }
+
     /// Amend on reads HEAD's message into empty fields; off clears what it put there, untouched.
     pub(super) fn set_amend(&mut self, on: bool, cx: &mut Context<Self>) {
         let Some(repo) = self.current() else {
@@ -52,15 +64,7 @@ impl GitPanel {
         cx.notify();
         if !on {
             self.prefilling = Task::ready(());
-            if let Some((subject, body)) = self.prefilled.take()
-                && self.subject.read(cx).text() == subject
-                && self.body.read(cx).text() == body
-            {
-                for input in [self.subject.clone(), self.body.clone()] {
-                    input.update(cx, |input, cx| input.set_text("", cx));
-                }
-            }
-            return;
+            return self.unfill(cx);
         }
         let read = cx.background_spawn(async move { git::last_message(&top) });
         self.prefilling = cx.spawn(async move |panel, cx| {

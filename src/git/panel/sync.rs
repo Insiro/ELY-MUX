@@ -40,7 +40,7 @@ impl GitPanel {
             let ran = top.clone();
             let done = cx.background_spawn(async move { work(&ran) }).await;
             let reached = |panel: &mut Self, cx: &mut Context<Self>| {
-                panel.busy = None;
+                panel.unbusy(&top, failed);
                 if let Err(error) = done {
                     let said = format!("{error:#}");
                     log::error!("git panel: {failed} in {}: {said}", top.display());
@@ -62,10 +62,13 @@ impl GitPanel {
         let Some(repo) = self.current() else {
             return self.waits(&format!("{asked:?}"));
         };
-        if self.busy_here() {
-            return log::info!(
-                "git panel: {asked:?} waits for the last network call; nothing done"
-            );
+        // One network call at a time, whichever repository it reaches.
+        if let Some((busy, _)) = &self.busy {
+            let busy = busy.display();
+            return log::info!("git panel: {asked:?} waits for the call in {busy}; nothing done");
+        }
+        if matches!(asked, Remote::Pull) && self.amend {
+            return log::info!("git panel: Pull refused while amend is ticked");
         }
         let (top, upstream, branch) =
             (repo.top.clone(), repo.upstream.clone(), repo.branch.clone());
@@ -93,7 +96,7 @@ impl GitPanel {
         self.syncing = cx.spawn(async move |panel, cx| {
             let found = found.await;
             let asked = |panel: &mut Self, cx: &mut Context<Self>| {
-                panel.busy = None;
+                panel.unbusy(&top, "et.git.push_failed");
                 if !panel.shows_top(&top) {
                     return log::info!(
                         "git panel: {} is no longer shown; no push asked",
@@ -151,15 +154,15 @@ impl GitPanel {
             IconButton::new(("git-remote", asked as usize), icon)
                 .variant(ButtonVariant::Ghost)
                 .size(ControlSize::Sm)
-                .disabled(self.busy_here() || off)
+                .disabled(self.busy.is_some() || off)
                 .tooltip(text(cx, words, &[]))
                 .on_click(move |_, _, cx| panel.update(cx, |panel, cx| panel.remote(asked, cx)))
         };
         let (pick, tracked) = (cx.entity(), repo.upstream.is_some());
-        let pull = if tracked {
-            "et.git.pull"
-        } else {
-            "et.git.no_upstream"
+        let pull = match (tracked, self.amend) {
+            (false, _) => "et.git.no_upstream",
+            (true, true) => "et.git.pull_amend",
+            (true, false) => "et.git.pull",
         };
         let indicator = BranchIndicator::new("git-branch", name)
             .dirty(dirty)
@@ -184,7 +187,12 @@ impl GitPanel {
             .gap_1()
             .px_2()
             .child(fetch)
-            .child(button(Remote::Pull, IconName::ArrowDown, pull, !tracked))
+            .child(button(
+                Remote::Pull,
+                IconName::ArrowDown,
+                pull,
+                !tracked || self.amend,
+            ))
             .child(push)
             .child(self.merge_button(repo, cx))
             .child(self.tree_button(cx));

@@ -49,7 +49,7 @@ fn a_switch_and_a_new_branch_check_out() {
     assert_eq!(read(&root).branch.as_deref(), Some("topic/one"));
     let taken = create(&root, "feat").unwrap_err();
     assert!(format!("{taken:#}").contains("exists"));
-    for bad in ["bad..name", "-x", "a b", "end/"] {
+    for bad in ["bad..name", "-x", "a b", "end/", "HEAD"] {
         let refused = create(&root, bad).unwrap_err();
         let refused = refused
             .downcast_ref::<Refused>()

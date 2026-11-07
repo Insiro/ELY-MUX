@@ -90,4 +90,6 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("et.git.load_more", "Load more"),
     ("et.git.reading", "Reading…"),
     ("et.git.no_files", "No file changed."),
+    ("et.git.pull_amend", "Pull: untick amend first"),
+    ("et.git.busy", "Wait for the network call to finish"),
 ];

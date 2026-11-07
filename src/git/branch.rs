@@ -158,7 +158,7 @@ pub fn create(top: &Path, name: &str) -> anyhow::Result<()> {
     let full = format!("refs/heads/{name}");
     let checked = git(top, &["check-ref-format", &full], &[])?;
     match checked.status.code() {
-        Some(0) if !name.starts_with('-') => {}
+        Some(0) if !name.starts_with('-') && name != "HEAD" => {}
         Some(0 | 1) => {
             log::warn!("git: {name:?} refused as a branch name");
             return Err(Refused::Invalid(name.into()).into());

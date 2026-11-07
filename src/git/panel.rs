@@ -215,7 +215,8 @@ impl GitPanel {
                 matches!(&self.state, State::Read(repo, ..) if folder.starts_with(&repo.top));
             if !inside {
                 (self.state, self.count) = (State::Reading, RECENT);
-                (self.amend, self.prefilled) = (false, None);
+                self.amend = false;
+                self.unfill(cx);
                 (self.prefilling, self.checking) = (Task::ready(()), Task::ready(()));
             }
             (self.picked, self.picking) = (None, Task::ready(()));
@@ -232,7 +233,15 @@ impl GitPanel {
 
     /// Whether the repository shown is the one at `top`.
     fn shows_top(&self, top: &Path) -> bool {
-        self.current().is_some_and(|repo| repo.top == top)
+        // A cd inside the work tree keeps it shown while the new folder reads.
+        matches!(&self.state, State::Read(repo, ..) if repo.top == top)
+    }
+
+    /// Ends the network call `what` at `top`, if it is the one running.
+    fn unbusy(&mut self, top: &Path, what: &str) {
+        if (self.busy.as_ref()).is_some_and(|(at, op)| at == top && *op == what) {
+            self.busy = None;
+        }
     }
 
     /// Whether a network call runs on the repository shown.
@@ -333,9 +342,7 @@ impl GitPanel {
             let done = cx.background_spawn(async move { work(&ran) }).await;
             // A result for a repository no longer shown changes nothing shown.
             let acted = |panel: &mut Self, cx: &mut Context<Self>| {
-                if (panel.busy.as_ref()).is_some_and(|busy| busy.0 == top && busy.1 == what) {
-                    panel.busy = None;
-                }
+                panel.unbusy(&top, what);
                 let shown = panel.shows_top(&top);
                 match done {
                     Ok(()) if shown => then(panel, cx),
