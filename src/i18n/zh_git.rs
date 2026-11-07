@@ -71,4 +71,7 @@ pub const MESSAGES: &[(&str, &str)] = &[
         "仍有以 <<<<<<< 或 >>>>>>> 开头的行。暂存会按现状将其标记为已解决。",
     ),
     ("et.git.stage_anyway", "仍然暂存"),
+    ("et.git.load_more", "加载更多"),
+    ("et.git.reading", "正在读取…"),
+    ("et.git.no_files", "没有改动的文件。"),
 ];

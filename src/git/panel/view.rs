@@ -3,7 +3,7 @@ use std::path::Path;
 use ely_gpui_component::{
     buttons::{ButtonVariant, IconButton},
     feedback::Alert,
-    git::{ChangeSection, Changed, ChangesList, CommitInput, CommitList, DiffViewer},
+    git::{ChangeSection, Changed, ChangesList, CommitInput, DiffViewer},
     i18n::text,
     layout::ScrollArea,
     lists::GitStatus,
@@ -155,7 +155,7 @@ impl GitPanel {
         let diff = self.diff.as_ref()?;
         let path = shown(&diff.change.path);
         let (close, pick) = (cx.entity(), cx.entity());
-        let title = text(cx, compared(diff.section), &[]);
+        let title = (diff.commit.clone()).unwrap_or_else(|| text(cx, compared(diff.section), &[]));
         let dialog = Dialog::new("git-diff", title, move |_, cx| {
             close.update(cx, |panel, cx| {
                 log::debug!("git panel: the diff closes");
@@ -243,7 +243,9 @@ impl Render for GitPanel {
                 })
         });
         let (act, all, flip, commit) = (cx.entity(), cx.entity(), cx.entity(), cx.entity());
-        let selected = (self.diff.as_ref()).map(|diff| (diff.section, shown(&diff.change.path)));
+        let selected = (self.diff.as_ref())
+            .filter(|diff| diff.commit.is_none())
+            .map(|diff| (diff.section, shown(&diff.change.path)));
         let changes = match self.tree {
             true => self.grouped(repo, cx).into_any_element(),
             false => ChangesList::new("git-changes", rows(&repo.staged), rows(&repo.unstaged))
@@ -263,14 +265,7 @@ impl Render for GitPanel {
             .amend(self.amend)
             .on_amend(move |on, _, cx| flip.update(cx, |panel, cx| panel.set_amend(on, cx)))
             .on_commit(move |_, cx| commit.update(cx, |panel, cx| panel.commit(cx)));
-        let recent = (!commits.is_empty()).then(|| {
-            // Ely's list scrolls itself and needs a definite height: one row each.
-            let rows = commits.len() as f32;
-            let list = CommitList::new("git-commits", commits).graph(graph);
-            div()
-                .h(cx.theme().control_height(ControlSize::Lg) * rows)
-                .child(list)
-        });
+        let recent = self.commit_list(commits, graph, cx);
         let body = ScrollArea::new("git-body")
             .vertical()
             .flex_1()
@@ -292,6 +287,7 @@ impl Render for GitPanel {
         root.child(branch)
             .children(error)
             .child(body)
+            .children(self.commit_dialog(cx))
             .children(self.diff_dialog(cx))
             .children(self.discard_dialog(cx))
             .children(self.publish_dialog(cx))

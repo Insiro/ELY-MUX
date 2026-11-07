@@ -9,6 +9,7 @@ use anyhow::{Context as _, bail, ensure};
 use ely_gpui_component::{git::Commit, lists::GitStatus};
 
 mod branch;
+mod commits;
 mod diff;
 mod discard;
 mod graph;
@@ -22,11 +23,12 @@ mod worktree;
 pub(crate) mod wsl;
 
 pub use branch::{Refused, branches, create, switch, track_remote};
+pub use commits::{commit_diff, commit_files};
 pub use diff::diff;
 pub use discard::{discard, discard_all};
 pub use graph::graph;
-pub use history::{has_parent, last_message, pushed, split_message, undo};
-pub use merge::{Merging, abort_merge, conclude, merge, merging, with_markers};
+pub use history::{last_message, pushed, split_message, undo};
+pub use merge::{Merging, abort_merge, conclude, head_state, merge, merging, with_markers};
 pub use remote::{failure, fetch, has_origin, publish, pull, push};
 #[cfg(test)]
 use status::{Head, Record, kind};

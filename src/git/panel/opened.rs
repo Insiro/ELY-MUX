@@ -26,6 +26,7 @@ impl GitPanel {
                 Diff {
                     change,
                     section,
+                    commit: None,
                     lines,
                 },
                 cx,
@@ -50,6 +51,7 @@ impl GitPanel {
                     Diff {
                         change,
                         section,
+                        commit: None,
                         lines,
                     },
                     cx,
@@ -59,7 +61,7 @@ impl GitPanel {
         });
     }
 
-    fn shows(&mut self, diff: Diff, cx: &mut Context<Self>) {
+    pub(super) fn shows(&mut self, diff: Diff, cx: &mut Context<Self>) {
         let (path, section) = (diff.change.path.display(), diff.section);
         log::info!("git panel: shows the diff of {path} in {section:?}");
         self.diff = Some(diff);

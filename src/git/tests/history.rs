@@ -10,9 +10,9 @@ fn commit(root: &Path, file: &str, message: &str) {
 fn an_undo_keeps_the_changes_staged_and_gives_the_message() {
     let root = repository("hist-undo");
     commit(&root, "a.txt", "one");
-    assert!(!has_parent(&root).unwrap(), "a root commit has no parent");
+    assert!(!head_state(&root).unwrap().0, "a root commit has no parent");
     commit(&root, "b.txt", "two\n\nwhy it changed");
-    assert!(has_parent(&root).unwrap());
+    assert!(head_state(&root).unwrap().0);
     assert_eq!(last_message(&root).unwrap(), "two\n\nwhy it changed");
     let undone = undo(&root).unwrap();
     assert_eq!(

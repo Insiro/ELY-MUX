@@ -483,6 +483,7 @@ fn a_folder_discards_in_one_call_a_kind_and_names_a_partial_failure() {
 }
 
 mod branches;
+mod commits;
 mod diffs;
 mod history;
 mod merge;

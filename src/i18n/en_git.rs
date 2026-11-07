@@ -83,4 +83,7 @@ pub const MESSAGES: &[(&str, &str)] = &[
         "Lines starting with <<<<<<< or >>>>>>> remain. Staging marks them resolved as they are.",
     ),
     ("et.git.stage_anyway", "Stage anyway"),
+    ("et.git.load_more", "Load more"),
+    ("et.git.reading", "Reading…"),
+    ("et.git.no_files", "No file changed."),
 ];

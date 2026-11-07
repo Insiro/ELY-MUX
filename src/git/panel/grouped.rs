@@ -232,7 +232,9 @@ impl GitPanel {
                 let change = &changes[at];
                 let path = shown(&change.path);
                 let picked = (self.diff.as_ref()).is_some_and(|diff| {
-                    diff.section == section && shown(&diff.change.path) == path
+                    diff.commit.is_none()
+                        && diff.section == section
+                        && shown(&diff.change.path) == path
                 });
                 let (open, row) = (cx.entity(), path.clone());
                 base(format!("file-{section:?}-{path}"))

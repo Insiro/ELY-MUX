@@ -16,6 +16,7 @@ use super::{Change, Repo};
 use crate::settings::SettingsStore;
 
 mod branches;
+mod commits;
 mod grouped;
 mod history;
 mod merge;
@@ -52,6 +53,8 @@ struct Discarding {
 struct Diff {
     change: Change,
     section: ChangeSection,
+    /// The commit it comes from, as the title names it; none for the work tree.
+    commit: Option<SharedString>,
     lines: Result<Rc<Vec<Stretch>>, &'static str>,
 }
 
@@ -110,6 +113,12 @@ pub struct GitPanel {
     aborting: bool,
     resolving: Option<(Vec<Change>, usize)>,
     checking: Task<()>,
+    /// The commits asked of the log, and whether more are being read.
+    count: usize,
+    more: bool,
+    /// The commit picked in the list, its files once read.
+    picked: Option<commits::Picked>,
+    picking: Task<()>,
     _language: Subscription,
     _settings: Subscription,
 }
@@ -156,6 +165,10 @@ impl GitPanel {
             aborting: false,
             resolving: None,
             checking: Task::ready(()),
+            count: RECENT,
+            more: false,
+            picked: None,
+            picking: Task::ready(()),
             _language: cx.observe_global::<I18n>(Self::speak),
             _settings: cx.observe_global::<SettingsStore>(|panel, cx| {
                 let tree = SettingsStore::get(cx).git_tree;
@@ -200,8 +213,9 @@ impl GitPanel {
             let inside =
                 matches!(&self.state, State::Read(repo, ..) if folder.starts_with(&repo.top));
             if !inside {
-                self.state = State::Reading;
+                (self.state, self.count) = (State::Reading, RECENT);
             }
+            (self.picked, self.picking) = (None, Task::ready(()));
             self.folder = folder.to_path_buf();
             (self.error, self.diff, self.discarding) = (None, None, None);
             (self.publishing, self.branches, self.switching) = (None, None, None);
@@ -228,19 +242,18 @@ impl GitPanel {
 
     /// Reads the repository and its recent commits, off the main thread.
     fn read(&mut self, cx: &mut Context<Self>) {
-        let folder = self.folder.clone();
+        let (folder, count) = (self.folder.clone(), self.count);
         let read = cx.background_spawn(async move {
             let Some(mut repo) = super::repo(&folder)? else {
                 return Ok(None);
             };
+            (repo.parent, repo.merging) = super::head_state(&repo.top)?;
             if repo.commit.is_some() {
-                repo.parent = super::has_parent(&repo.top)?;
                 repo.pushed = super::pushed(&repo.top)?;
             }
-            repo.merging = super::merging(&repo.top)?;
             // Git refuses a log before the first commit.
             let commits = match repo.commit {
-                Some(_) => super::log(&repo.top, RECENT)?,
+                Some(_) => super::log(&repo.top, count)?,
                 None => Vec::new(),
             };
             let graph = super::graph(&commits);
@@ -253,6 +266,7 @@ impl GitPanel {
     }
 
     fn store(&mut self, read: anyhow::Result<Option<Read>>, cx: &mut Context<Self>) {
+        let more = std::mem::take(&mut self.more);
         let state = match read {
             Ok(Some((repo, commits, graph))) => {
                 State::Read(Box::new(repo), Rc::new(commits), Rc::new(graph))
@@ -266,7 +280,9 @@ impl GitPanel {
         };
         self.read = self.folder.clone();
         if state == self.state {
-            return;
+            return if more {
+                cx.notify()
+            };
         }
         match &state {
             State::Read(repo, commits, _) => log::debug!(

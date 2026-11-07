@@ -6,23 +6,29 @@ use anyhow::{Context as _, bail};
 
 use super::{git, path_of, run, said};
 
-/// The merge state files' paths, worktree-safe: MERGE_HEAD's and MERGE_MSG's.
-fn state_files(top: &Path) -> anyhow::Result<(PathBuf, PathBuf)> {
+/// One `rev-parse` for MERGE_HEAD's and MERGE_MSG's paths, worktree-safe, and whether HEAD has a parent.
+fn state_files(top: &Path) -> anyhow::Result<(PathBuf, PathBuf, bool)> {
+    // `--revs-only` drops a parent that does not exist, a root's or an unborn HEAD's.
     let args = [
         "rev-parse",
         "--git-path",
         "MERGE_HEAD",
         "--git-path",
         "MERGE_MSG",
+        "--revs-only",
+        "HEAD^",
     ];
     let out = run(top, &args, &[])?;
-    let mut lines = out.split(|&byte| byte == b'\n');
+    let mut lines = out
+        .split(|&byte| byte == b'\n')
+        .filter(|line| !line.is_empty());
     let mut next = || -> anyhow::Result<PathBuf> {
-        let line = lines.next().filter(|line| !line.is_empty());
+        let line = lines.next();
         let line = line.context("git: rev-parse --git-path printed too little")?;
         Ok(top.join(path_of(line)?))
     };
-    Ok((next()?, next()?))
+    let (head, message) = (next()?, next()?);
+    Ok((head, message, lines.next().is_some()))
 }
 
 /// What `MERGE_MSG`'s first line names, as git writes `Merge branch 'feat'`.
@@ -42,10 +48,15 @@ pub struct Merging {
 
 /// The merge in progress at `top`; none while no merge waits.
 pub fn merging(top: &Path) -> anyhow::Result<Option<Merging>> {
-    let (head, message) = state_files(top)?;
+    Ok(head_state(top)?.1)
+}
+
+/// Whether HEAD has a parent, so an undo leaves a commit, and the merge in progress.
+pub fn head_state(top: &Path) -> anyhow::Result<(bool, Option<Merging>)> {
+    let (head, message, parent) = state_files(top)?;
     let head = match std::fs::read_to_string(&head) {
         Ok(head) => head,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok((parent, None)),
         Err(error) => bail!("git: {} did not read: {error}", head.display()),
     };
     let message = match std::fs::read_to_string(&message) {
@@ -55,7 +66,7 @@ pub fn merging(top: &Path) -> anyhow::Result<Option<Merging>> {
     };
     let name = named(&message).unwrap_or_else(|| head.trim().chars().take(7).collect());
     let subject = message.lines().next().unwrap_or_default().to_string();
-    Ok(Some(Merging { name, subject }))
+    Ok((parent, Some(Merging { name, subject })))
 }
 
 /// Merges `branch` into HEAD; gives whether it stopped on conflicts, which is no failure.

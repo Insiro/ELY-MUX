@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use super::{git, run};
+use super::run;
 
 /// HEAD's whole message.
 pub fn last_message(top: &Path) -> anyhow::Result<String> {
@@ -14,12 +14,6 @@ pub fn last_message(top: &Path) -> anyhow::Result<String> {
 pub fn split_message(message: &str) -> (String, String) {
     let (subject, body) = message.split_once('\n').unwrap_or((message, ""));
     (subject.trim().to_string(), body.trim().to_string())
-}
-
-/// Whether HEAD has a parent, so an undo leaves a commit.
-pub fn has_parent(top: &Path) -> anyhow::Result<bool> {
-    let output = git(top, &["rev-parse", "--verify", "-q", "HEAD^"], &[])?;
-    Ok(output.status.success())
 }
 
 /// Whether any remote branch, as last fetched, holds HEAD.
