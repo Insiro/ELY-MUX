@@ -194,7 +194,7 @@ impl Workspace {
                 folder::failed(error, window, cx);
             }
         });
-        Self::hook_files(&files, window, cx);
+        Self::hook_files(&files, &git, window, cx);
         Self {
             focus: cx.focus_handle(),
             tabs: Vec::new(),

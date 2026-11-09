@@ -378,6 +378,7 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ),
     ("et.git.as_tree", "View as tree"),
     ("et.git.as_list", "View as list"),
+    ("et.git.open_file", "Open file"),
     (
         "et.clipboard.title",
         "A program wants to read the clipboard",
