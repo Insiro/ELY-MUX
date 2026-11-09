@@ -266,8 +266,10 @@ impl Render for GitPanel {
             .on_amend(move |on, _, cx| flip.update(cx, |panel, cx| panel.set_amend(on, cx)))
             .on_commit(move |_, cx| commit.update(cx, |panel, cx| panel.commit(cx)));
         let recent = self.commit_list(commits, graph, cx);
+        // The changes and the commits share the height in halves, each scrolling on its own.
         let changes = ScrollArea::new("git-changes-scroll")
             .vertical()
+            .flex_1()
             .min_h_0()
             .child(
                 div()
@@ -282,33 +284,20 @@ impl Render for GitPanel {
                     .children(self.merge_banner(repo, cx))
                     .child(changes),
             );
-        let history = div()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .children(self.amend_warning(repo, cx))
-            .child(message)
-            .children(recent.is_some().then(|| self.commits_heading(repo, cx)))
-            .children(recent.map(|recent| {
-                ScrollArea::new("git-commits-scroll")
-                    .vertical()
-                    .flex_auto()
-                    .min_h_0()
-                    .child(recent)
-            }));
-        // Max-content rows share the height evenly; a short one keeps only its own.
-        let body = div()
-            .flex_1()
-            .min_h_0()
-            .grid()
-            .grid_rows_max_content(2)
-            .gap_2()
-            .child(changes)
-            .child(history);
+        let history = recent.map(|recent| {
+            ScrollArea::new("git-commits-scroll")
+                .vertical()
+                .flex_1()
+                .min_h_0()
+                .child(recent)
+        });
         root.child(branch)
             .children(error)
-            .child(body)
+            .child(changes)
+            .children(self.amend_warning(repo, cx))
+            .child(message)
+            .children(history.is_some().then(|| self.commits_heading(repo, cx)))
+            .children(history)
             .children(self.commit_dialog(cx))
             .children(self.diff_dialog(cx))
             .children(self.discard_dialog(cx))
