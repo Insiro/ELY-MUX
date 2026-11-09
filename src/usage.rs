@@ -163,9 +163,9 @@ impl Drop for Watch {
     }
 }
 
-/// The usage folder in the app's config folder.
+/// The usage folder in the installed app's config folder, which every variant shares, as the statusLine wrapper writes there.
 pub fn folder() -> anyhow::Result<std::path::PathBuf> {
-    Ok(crate::identity::config_dir()?.join("usage"))
+    Ok(crate::identity::main_config_dir()?.join("usage"))
 }
 
 /// Starts the app's usage, resting until watched.

@@ -110,9 +110,10 @@ pub fn parse(line: &str) -> Option<Started> {
     })
 }
 
-/// The hook's folder, the spool, the starts heard for tabs not yet seen, and the settings row's word.
+/// The hook's folder, which every variant shares, this variant's spool, the starts heard for tabs not yet seen, and the settings row's word.
 pub struct Hooks {
     pub dir: PathBuf,
+    spooled: PathBuf,
     spool: Arc<Mutex<Spool>>,
     heard: HashMap<String, Vec<(Started, Instant)>>,
     /// An install or removal runs.
@@ -126,14 +127,19 @@ impl Global for Hooks {}
 impl Hooks {
     /// Writes the hook into the data folder and keeps its path.
     pub fn init(cx: &mut App) -> anyhow::Result<()> {
-        let dir = crate::identity::data_dir()?.join("agent-hooks");
+        let dir = crate::identity::main_data_dir()?.join("agent-hooks");
         write_script(&dir)?;
-        let spool = Spool::at_end(dir.join("spool.ndjson"));
+        let own = crate::identity::data_dir()?.join("agent-hooks");
+        fs::create_dir_all(&own)
+            .with_context(|| format!("agents: cannot create {}", own.display()))?;
+        let spooled = own.join("spool.ndjson");
+        let spool = Spool::at_end(spooled.clone());
         let on = crate::settings::SettingsStore::get(cx).agent_hooks;
         let former = crate::identity::former::data_dir()?.join("agent-hooks/ely-hook.sh");
         check(former, dir.join("ely-hook.sh"), on);
         cx.set_global(Self {
             dir,
+            spooled,
             spool: Arc::new(Mutex::new(spool)),
             heard: HashMap::new(),
             busy: false,
@@ -187,10 +193,9 @@ pub fn pane(launch: &mut Launch, cx: &App) -> String {
     // The spool waits only while the settings track agents.
     let on = crate::settings::SettingsStore::get(cx).agent_hooks;
     if let Some(hooks) = cx.try_global::<Hooks>().filter(|_| on) {
-        let spool = hooks.dir.join("spool.ndjson");
         launch
             .env
-            .push((SPOOL.into(), spool.to_string_lossy().into_owned()));
+            .push((SPOOL.into(), hooks.spooled.to_string_lossy().into_owned()));
     }
     pane
 }

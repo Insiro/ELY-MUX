@@ -7,7 +7,7 @@ use gpui::{App, InteractiveElement, KeyBinding, Menu, MenuItem, OsAction, action
 use crate::{
     settings::window::OpenSettings,
     term::{input::Find, zoom},
-    workspace::{CloseSession, NewClaude, NewSession, TITLE, TogglePanel, ToggleSessions},
+    workspace::{CloseSession, NewClaude, NewSession, TogglePanel, ToggleSessions},
 };
 
 actions!(
@@ -25,7 +25,7 @@ pub fn menus(cx: &App) -> Vec<Menu> {
     };
     vec![
         menu(
-            TITLE.into(),
+            crate::identity::name().into(),
             vec![
                 MenuItem::action(word("et.menu.settings"), OpenSettings),
                 MenuItem::separator(),

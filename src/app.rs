@@ -15,7 +15,7 @@ use crate::{
     settings::{self, Place, SettingsStore},
     term::{ICONS, MONO, input, shell::ShellIntegration},
     themes, updates,
-    workspace::{self, Boot, TITLE, Workspace},
+    workspace::{self, Boot, Workspace},
 };
 
 pub mod args;
@@ -48,8 +48,14 @@ pub fn start(cx: &mut App) -> anyhow::Result<()> {
             "app: {family} is not among the registered fonts"
         );
     }
+    let variant = crate::identity::variant();
+    log::info!(
+        "app: runs as {variant:?}, its settings in {}",
+        crate::identity::config_dir()?.display()
+    );
     crate::identity::former::run()?;
     crate::identity::migrate::run();
+    crate::identity::dev::run(variant)?;
     SettingsStore::init(cx)?;
     i18n::init(cx);
     crate::interface::init(cx);
@@ -63,7 +69,7 @@ pub fn start(cx: &mut App) -> anyhow::Result<()> {
     menus::init(cx);
     #[cfg(unix)]
     signals::listen(cx)?;
-    cx.set_app_identity(APP_ID, TITLE);
+    cx.set_app_identity(APP_ID, crate::identity::NAME);
     // A press on a notification goes to the window whose session posted it, or to a newer release's page.
     cx.on_system_notification_response(|response, cx| {
         let tag = response.tag;
@@ -147,7 +153,7 @@ pub fn open(boot: Boot, cx: &mut App) -> anyhow::Result<WindowHandle<Workspace>>
         // No smaller than the settings keep.
         window_min_size: Some(size(least, least)),
         titlebar: Some(TitlebarOptions {
-            title: Some(TITLE.into()),
+            title: Some(crate::identity::name().into()),
             appears_transparent: true,
             traffic_light_position: Some(cx.theme().traffic_light_origin()),
         }),

@@ -8,10 +8,7 @@ use super::{
     status::{self, Record, State, Status},
     view::{TerminalEvent, TerminalView},
 };
-use crate::{
-    sessions::{line, plain},
-    workspace::TITLE,
-};
+use crate::sessions::{line, plain};
 
 /// One notification a session every 3 seconds at most.
 const GAP: Duration = Duration::from_secs(3);
@@ -195,7 +192,7 @@ impl TerminalView {
         };
         // Its title names the session, so no program speaks as another.
         let title = plain(if self.title.is_empty() {
-            TITLE
+            crate::identity::name()
         } else {
             &self.title
         });
