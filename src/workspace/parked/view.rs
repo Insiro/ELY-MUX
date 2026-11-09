@@ -36,6 +36,14 @@ pub(super) fn ago(saved: u64, cx: &App) -> String {
 
 type Close = Rc<dyn Fn(&mut Window, &mut App)>;
 
+/// What a saved tab's button does to the workspace.
+type Act = fn(&mut Workspace, Parked, &mut Window, &mut Context<Workspace>);
+
+fn ask(this: &mut Workspace, asking: Asking, cx: &mut Context<Workspace>) {
+    this.asking = Some(asking);
+    cx.notify();
+}
+
 impl Workspace {
     /// The button that lists the selected home's saved tabs, while it has any.
     pub(in crate::workspace) fn saved_button(&self, cx: &Context<Self>) -> Option<AnyElement> {
@@ -177,7 +185,7 @@ fn row(
         true => IconName::Bot,
         false => IconName::Terminal,
     };
-    let action = |name: &'static str, icon: IconName, key: &str, ask: fn(Parked) -> Asking| {
+    let action = |name: &'static str, icon: IconName, key: &str, act: Act| {
         let (workspace, close, parked) = (workspace.clone(), close.clone(), parked.clone());
         IconButton::new((name, ix), icon)
             .variant(ButtonVariant::Ghost)
@@ -186,36 +194,26 @@ fn row(
             .on_click(move |_, window, cx| {
                 cx.stop_propagation();
                 close(window, cx);
-                workspace.update(cx, |this, cx| {
-                    this.asking = Some(ask(parked.clone()));
-                    cx.notify();
-                })
+                workspace.update(cx, |this, cx| act(this, parked.clone(), window, cx))
             })
     };
-    let rename = {
-        let (workspace, close, parked) = (workspace.clone(), close.clone(), parked.clone());
-        IconButton::new(("saved-rename", ix), IconName::Pencil)
-            .variant(ButtonVariant::Ghost)
-            .size(ControlSize::Sm)
-            .tooltip(text(cx, "et.tab.rename", &[]))
-            .on_click(move |_, window, cx| {
-                cx.stop_propagation();
-                close(window, cx);
-                let parked = parked.clone();
-                workspace.update(cx, |this, cx| this.ask_rename_parked(parked, window, cx))
-            })
-    };
+    let rename = action(
+        "saved-rename",
+        IconName::Pencil,
+        "et.tab.rename",
+        Workspace::ask_rename_parked,
+    );
     let screen = action(
         "saved-screen",
         IconName::FileText,
         "et.parked.show_screen",
-        Asking::ParkedScreen,
+        |this, parked, _, cx| ask(this, Asking::ParkedScreen(parked), cx),
     );
     let delete = action(
         "saved-delete",
         IconName::Trash2,
         "et.parked.delete",
-        Asking::DeleteParked,
+        |this, parked, _, cx| ask(this, Asking::DeleteParked(parked), cx),
     );
     let buttons = div()
         .flex()

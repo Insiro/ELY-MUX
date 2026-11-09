@@ -80,6 +80,11 @@ pub(super) fn label(name: &str, title: &str, shell: &str, args: &[String]) -> St
     }
 }
 
+/// Whether `kept` is the saved tab `asked` names, by its home and when it was saved, whatever a rename changed since.
+pub(super) fn same(kept: &Parked, asked: &Parked) -> bool {
+    kept.saved == asked.saved && kept.home == asked.home
+}
+
 /// `home`'s saved tabs, newest first.
 pub(super) fn of_home<'a>(parked: &'a [Parked], home: &Home) -> Vec<&'a Parked> {
     let mut listed: Vec<&Parked> = parked.iter().rev().filter(|p| p.home == *home).collect();
@@ -186,7 +191,7 @@ impl Workspace {
 
     /// Opens `parked` again as a tab of its home, and drops it from the saved; a failure keeps it.
     pub(super) fn unpark(&mut self, parked: &Parked, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(at) = self.parked.iter().position(|kept| kept == parked) else {
+        let Some(at) = self.parked.iter().position(|kept| same(kept, parked)) else {
             log::debug!("app: the saved tab to resume is gone");
             return;
         };
@@ -248,7 +253,7 @@ impl Workspace {
 
     /// Names saved tab `parked` `name`; an empty name keeps the one it had.
     pub(super) fn name_parked(&mut self, parked: &Parked, name: &str, cx: &mut Context<Self>) {
-        let Some(kept) = self.parked.iter_mut().find(|kept| *kept == parked) else {
+        let Some(kept) = self.parked.iter_mut().find(|kept| same(kept, parked)) else {
             log::debug!("app: the saved tab renamed is gone");
             return;
         };
@@ -267,7 +272,7 @@ impl Workspace {
     /// Drops `parked` from the saved.
     pub(super) fn forget_parked(&mut self, parked: &Parked, cx: &mut Context<Self>) {
         let before = self.parked.len();
-        self.parked.retain(|kept| kept != parked);
+        self.parked.retain(|kept| !same(kept, parked));
         if self.parked.len() != before {
             log::info!("app: saved tab {:?} deleted", parked.name);
             self.dirty(cx);

@@ -158,6 +158,30 @@ fn a_saved_tab_is_called_by_its_name_title_then_command() {
 }
 
 #[test]
+fn a_saved_tab_is_known_by_its_home_and_time() {
+    let tab = parked(None);
+    let renamed = Parked {
+        name: "other".into(),
+        ..parked(None)
+    };
+    assert!(same(&renamed, &tab));
+    assert!(!same(
+        &Parked {
+            saved: 1,
+            ..parked(None)
+        },
+        &tab
+    ));
+    assert!(!same(
+        &Parked {
+            home: Home::Others,
+            ..parked(None)
+        },
+        &tab
+    ));
+}
+
+#[test]
 fn a_rename_keeps_a_name_and_refuses_an_empty_one() {
     let mut tab = Parked {
         renamed: false,

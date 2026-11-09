@@ -88,6 +88,28 @@ impl Workspace {
         }
     }
 
+    /// `row`'s trailing marks: how many tabs it holds saved for later, then its most pressing tab's mark.
+    fn marks(&self, row: &Row, now: Instant, cx: &Context<Self>) -> Option<AnyElement> {
+        let count = self.parked.iter().filter(|p| row.covers(&p.home)).count();
+        let muted = cx.theme().colors.fg_muted;
+        let saved = (count > 0).then(|| {
+            div()
+                .flex()
+                .items_center()
+                .gap_0p5()
+                .text_xs()
+                .text_color(muted)
+                .child(Icon::new(IconName::Archive).size(IconSize::Xs).color(muted))
+                .child(count.to_string())
+        });
+        let mark = self.mark(row, now, cx);
+        if saved.is_none() && mark.is_none() {
+            return None;
+        }
+        let marks = div().flex().items_center().gap_1().children(saved);
+        Some(marks.children(mark).into_any_element())
+    }
+
     /// The homes' rows, each with the mark of its most pressing tab.
     pub(super) fn homes(&self, now: Instant, cx: &Context<Self>) -> impl IntoElement {
         let workspace = cx.entity();
@@ -110,7 +132,7 @@ impl Workspace {
                 .on_click(move |_, window, cx| {
                     workspace.update(cx, |this, cx| this.select_home(Home::Others, window, cx))
                 });
-            if let Some(mark) = self.mark(&Row::Others, now, cx) {
+            if let Some(mark) = self.marks(&Row::Others, now, cx) {
                 row = row.trailing(mark);
             }
             row
@@ -200,7 +222,7 @@ impl Workspace {
         if let Some(description) = description {
             item = item.description(description);
         }
-        if let Some(mark) = self.mark(&row, now, cx) {
+        if let Some(mark) = self.marks(&row, now, cx) {
             item = item.trailing(mark);
         }
         let menu = menu::project(&workspace, project, cx);
@@ -229,7 +251,7 @@ impl Workspace {
             } else {
                 sessions::shown(&tree.path, home_dir)
             });
-            if let Some(mark) = self.mark(&Row::Tree(home.clone()), now, cx) {
+            if let Some(mark) = self.marks(&Row::Tree(home.clone()), now, cx) {
                 item = item.trailing(mark);
             }
             // git lists the main worktree first; only a linked one it lists may go.
