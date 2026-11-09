@@ -57,6 +57,7 @@ pub fn start(cx: &mut App) -> anyhow::Result<()> {
     crate::usage::init(cx)?;
     ShellIntegration::init(cx)?;
     crate::agents::Hooks::init(cx)?;
+    crate::ide::init(cx);
     input::bind_keys(cx);
     workspace::bind_keys(cx);
     settings::window::bind_keys(cx);

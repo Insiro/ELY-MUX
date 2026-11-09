@@ -34,3 +34,11 @@ pub fn logged(line: &str) -> bool {
         .iter()
         .any(|kept| kept == line)
 }
+
+pub fn any(test: impl Fn(&str) -> bool) -> bool {
+    LINES
+        .lock()
+        .expect("the log lines")
+        .iter()
+        .any(|kept| test(kept))
+}

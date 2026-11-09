@@ -192,4 +192,17 @@ pub const MESSAGES: &[(&str, &str)] = &[
         "et.agents.hint",
         "Adds a SessionStart hook to Claude's settings.json (CLAUDE_CONFIG_DIR, else ~/.claude) and Codex's hooks.json (CODEX_HOME, else ~/.codex; either variable read from the login shell when the app lacks it), each backed up once, and asks Codex to trust it, so each tab knows its session and resumes it after a restart. Tabs opened while it is off stay untracked until opened again. Off takes the hook out.",
     ),
+    ("et.ide.title", "Act as Claude Code's IDE"),
+    (
+        "et.ide.hint",
+        "Runs a server on 127.0.0.1 that Claude Code connects to as its IDE, with a lock file in Claude's ide folder (CLAUDE_CONFIG_DIR, else ~/.claude). Tabs opened while it is on connect on their own; elsewhere /ide picks ELY Mux. Claude's files open as document tabs and its edits show as diffs to accept or reject. Off stops the server and removes the lock.",
+    ),
+    ("et.ide.listening", "Listening on port {port}."),
+    (
+        "et.ide.diff_title",
+        "Claude Code proposes changes to {path}",
+    ),
+    ("et.ide.diff_more", "{count} more waiting"),
+    ("et.ide.accept", "Accept"),
+    ("et.ide.reject", "Reject"),
 ];

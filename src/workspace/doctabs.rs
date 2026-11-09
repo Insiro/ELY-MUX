@@ -67,6 +67,33 @@ impl Workspace {
         self.dirty(cx);
     }
 
+    /// Opens `path` as a tab for Claude Code, in `home` when one holds it, else in the selected one.
+    pub fn open_for_ide(
+        &mut self,
+        home: Option<Home>,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(home) = home.filter(|home| *home != self.selected) {
+            self.select_home(home, window, cx);
+        }
+        self.open_doc(path, window, cx);
+    }
+
+    /// Each document tab's path, and whether it is the one shown.
+    pub fn doc_paths(&self, cx: &App) -> Vec<(PathBuf, bool)> {
+        let shown = self.current_id();
+        (self.tabs.iter())
+            .filter_map(|tab| {
+                Some((
+                    tab.doc()?.read(cx).path().to_path_buf(),
+                    Some(tab.id) == shown,
+                ))
+            })
+            .collect()
+    }
+
     /// A document tab of `path` in `home`, last in the list, out of view.
     pub(super) fn add_doc(
         &mut self,

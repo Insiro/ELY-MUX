@@ -180,4 +180,14 @@ pub const MESSAGES: &[(&str, &str)] = &[
         "et.agents.hint",
         "在 Claude 的 settings.json（CLAUDE_CONFIG_DIR，否则 ~/.claude）和 Codex 的 hooks.json（CODEX_HOME，否则 ~/.codex；应用缺少这两个变量时从登录 shell 读取）中加入 SessionStart 钩子，各备份一次，并请 Codex 信任它，让每个标签页知道自己的会话并在重启后恢复。关闭期间打开的标签页在重新打开前不会被跟踪。关闭时移除钩子。",
     ),
+    ("et.ide.title", "作为 Claude Code 的 IDE"),
+    (
+        "et.ide.hint",
+        "在 127.0.0.1 上运行一个服务器，供 Claude Code 作为 IDE 连接，并在 Claude 的 ide 文件夹（CLAUDE_CONFIG_DIR，否则 ~/.claude）中写入锁文件。开启期间打开的标签页会自动连接；其他地方可用 /ide 选择 ELY Mux。Claude 打开的文件显示为文档标签页，它的修改显示为可接受或拒绝的差异。关闭时停止服务器并删除锁文件。",
+    ),
+    ("et.ide.listening", "正在监听端口 {port}。"),
+    ("et.ide.diff_title", "Claude Code 提议修改 {path}"),
+    ("et.ide.diff_more", "还有 {count} 个等待中"),
+    ("et.ide.accept", "接受"),
+    ("et.ide.reject", "拒绝"),
 ];
