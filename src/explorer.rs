@@ -1,4 +1,4 @@
-//! Open in ELYTerminal Insiro on Explorer's folder menus, for this user.
+//! Open in ELY Mux on Explorer's folder menus, for this user.
 
 use std::{ffi::OsString, os::windows::ffi::OsStrExt, path::Path};
 
@@ -16,6 +16,12 @@ pub const CLASSES: &str = r"Software\Classes";
 
 /// A folder's menu and its background's, under the classes.
 const ENTRIES: [&str; 2] = [
+    r"Directory\shell\ELYMux",
+    r"Directory\Background\shell\ELYMux",
+];
+
+/// The entries the fork wrote before it was named ELY Mux, cleaned so no dead menu stays.
+const FORMER: [&str; 2] = [
     r"Directory\shell\ELYTerminalInsiro",
     r"Directory\Background\shell\ELYTerminalInsiro",
 ];
@@ -46,7 +52,10 @@ pub fn read(classes: &str, exe: &Path) -> anyhow::Result<Entry> {
         .map(|entry| text(&format!(r"{classes}\{entry}\command")))
         .collect::<anyhow::Result<Vec<_>>>()?;
     Ok(match found.as_slice() {
-        [None, None] => Entry::Absent,
+        [None, None] => match former(classes)? {
+            Some(other) => Entry::Other(other.to_string_lossy().into()),
+            None => Entry::Absent,
+        },
         [Some(a), Some(b)] if *a == ours && *b == ours => Entry::Ours,
         _ => {
             // Show what differs, else the one entry there.
@@ -58,8 +67,19 @@ pub fn read(classes: &str, exe: &Path) -> anyhow::Result<Entry> {
     })
 }
 
-/// Puts `exe` on both menus under `classes`, named `label`.
+/// A command the former entries still hold.
+fn former(classes: &str) -> anyhow::Result<Option<OsString>> {
+    for entry in FORMER {
+        if let Some(found) = text(&format!(r"{classes}\{entry}\command"))? {
+            return Ok(Some(found));
+        }
+    }
+    Ok(None)
+}
+
+/// Puts `exe` on both menus under `classes`, named `label`, the former entries taken off.
 pub fn add(classes: &str, exe: &Path, label: &str) -> anyhow::Result<()> {
+    delete(classes, &FORMER)?;
     let mut icon = exe.as_os_str().to_owned();
     icon.push(",0");
     for entry in ENTRIES {
@@ -72,9 +92,17 @@ pub fn add(classes: &str, exe: &Path, label: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Takes both entries off the menus under `classes`.
+/// Takes both entries, and the former ones, off the menus under `classes`.
 pub fn remove(classes: &str) -> anyhow::Result<()> {
-    for entry in ENTRIES {
+    delete(classes, &ENTRIES)?;
+    delete(classes, &FORMER)?;
+    log::info!("explorer: the menu no longer opens ELY Mux");
+    Ok(())
+}
+
+/// Deletes each of `entries` under `classes`; one missing is fine.
+fn delete(classes: &str, entries: &[&str]) -> anyhow::Result<()> {
+    for entry in entries {
         let key = wide(format!(r"{classes}\{entry}").as_ref());
         // SAFETY: `key` outlives the call.
         let status = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, key.as_ptr()) };
@@ -82,7 +110,6 @@ pub fn remove(classes: &str) -> anyhow::Result<()> {
             bail!("explorer: cannot delete {classes}\\{entry}: error {status}");
         }
     }
-    log::info!("explorer: the menu no longer opens ELYTerminal Insiro");
     Ok(())
 }
 

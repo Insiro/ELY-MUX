@@ -241,3 +241,27 @@ fn the_script_without_an_original_prints_nothing() {
         (String::new(), Some(0), Some("{\"rate_limits\":{}}".into()))
     );
 }
+
+#[test]
+fn a_wrapper_under_the_former_name_moves_and_another_stays() {
+    let (root, former) = setup("install-moved", Some(SETTINGS));
+    former.apply(&former.plan().unwrap(), 100).unwrap();
+    // The whole folder moves, as the start's rename moves it.
+    let install = Install {
+        settings: former.settings.clone(),
+        usage: root.join("new usage"),
+    };
+    fs::rename(&former.usage, &install.usage).unwrap();
+    assert!(install.moved(&former, 200).unwrap());
+    let line = &on_disk(&install)["statusLine"];
+    assert_eq!(line["command"], json!(install.command().unwrap()));
+    assert_eq!(line["padding"], json!(1));
+    assert_eq!(install.status(), Status::On);
+    assert!(!install.moved(&former, 300).unwrap(), "once moved, nothing");
+    let other = Install {
+        settings: former.settings.clone(),
+        usage: root.join("other usage"),
+    };
+    assert!(!install.moved(&other, 400).unwrap(), "only the former path");
+    assert_eq!(install.status(), Status::On);
+}

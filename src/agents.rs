@@ -130,7 +130,8 @@ impl Hooks {
         write_script(&dir)?;
         let spool = Spool::at_end(dir.join("spool.ndjson"));
         if crate::settings::SettingsStore::get(cx).agent_hooks {
-            check(dir.join("ely-hook.sh"));
+            let former = crate::identity::former::data_dir()?.join("agent-hooks/ely-hook.sh");
+            check(former, dir.join("ely-hook.sh"));
         }
         cx.set_global(Self {
             dir,
@@ -195,11 +196,17 @@ pub fn pane(launch: &mut Launch, cx: &App) -> String {
     pane
 }
 
-/// Checks off the main thread that each agent still holds the hook, Codex trusting it; what is wrong is logged.
-fn check(script: PathBuf) {
+/// Off the main thread, moves a hook left at `former`'s path to `script`, then checks that each agent holds it, Codex trusting it; what is wrong is logged.
+fn check(former: PathBuf, script: PathBuf) {
     std::thread::spawn(move || {
         let places = install::Places::found();
         let mut call = codex::server(places.codex_home.clone());
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |time| time.as_secs());
+        if let Err(error) = install::moved(&places, &former, &script, now, &mut call) {
+            log::warn!("{error:#}");
+        }
         let wrong = install::verify(&places, &script, &mut call);
         if wrong.is_empty() {
             log::info!("agents: every agent holds the hook");

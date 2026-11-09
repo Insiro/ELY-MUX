@@ -1,5 +1,5 @@
 #!/bin/sh
-# ELYTerminal Insiro's SessionStart hook: one spool line naming the tab's session; always exits 0.
+# ELY Mux's SessionStart hook: one spool line naming the tab's session; always exits 0.
 [ -n "${ELY_PANE-}" ] && [ -n "${ELY_AGENT_SPOOL-}" ] || exit 0
 case ${1-} in claude | codex) ;; *) exit 0 ;; esac
 case $ELY_PANE in '' | *[!0-9a-f-]*) exit 0 ;; esac

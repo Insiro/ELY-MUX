@@ -48,6 +48,7 @@ pub fn start(cx: &mut App) -> anyhow::Result<()> {
             "app: {family} is not among the registered fonts"
         );
     }
+    crate::identity::former::run()?;
     crate::identity::migrate::run();
     SettingsStore::init(cx)?;
     i18n::init(cx);
