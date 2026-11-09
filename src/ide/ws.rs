@@ -96,8 +96,22 @@ pub fn answer(request: &str, token: &str) -> Result<String, (u16, &'static str)>
     sha.update(key.as_bytes());
     sha.update(GUID.as_bytes());
     let accept = base64.encode(sha.digest().bytes());
+    // Claude Code's `ws` client asks for `mcp` and fails the connection unless it is echoed.
+    let asked: Vec<&str> = (headers.iter())
+        .filter(|(name, _)| name == "sec-websocket-protocol")
+        .flat_map(|(_, value)| value.split(','))
+        .map(str::trim)
+        .collect();
+    let protocol = if asked.contains(&"mcp") {
+        "Sec-WebSocket-Protocol: mcp\r\n"
+    } else {
+        if !asked.is_empty() {
+            log::warn!("ide: a client asked for subprotocols {asked:?} but not mcp");
+        }
+        ""
+    };
     Ok(format!(
-        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"
+        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n{protocol}\r\n"
     ))
 }
 

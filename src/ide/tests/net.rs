@@ -69,6 +69,22 @@ fn the_handshake_takes_the_exact_token_and_a_real_key_alone() {
 }
 
 /// A masked client frame with its first byte's bits as given.
+#[test]
+fn the_handshake_echoes_the_mcp_subprotocol_when_asked_and_never_otherwise() {
+    let with = |extra: &str| {
+        handshake(&upgrade(&format!("{HEADER}: secret\r\n{extra}")), "secret").expect("accepted")
+    };
+    let echo = "Sec-WebSocket-Protocol: mcp\r\n";
+    assert!(with("Sec-WebSocket-Protocol: mcp\r\n").contains(echo));
+    assert!(with("Sec-WebSocket-Protocol: other, mcp\r\n").contains(echo));
+    assert!(
+        with("Sec-WebSocket-Protocol: other\r\nSec-WebSocket-Protocol: mcp\r\n").contains(echo)
+    );
+    assert!(!with("").contains("Sec-WebSocket-Protocol"));
+    assert!(!with("Sec-WebSocket-Protocol: other\r\n").contains("Sec-WebSocket-Protocol"));
+    assert!(!with("Sec-WebSocket-Protocol: MCP\r\n").contains("Sec-WebSocket-Protocol"));
+}
+
 fn raw(first: u8, payload: &[u8]) -> Vec<u8> {
     let mut out = frame(first & 0x0f, payload);
     out[0] = first;
