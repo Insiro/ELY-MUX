@@ -37,6 +37,24 @@ fn a_file_without_git_tree_lists_changes_flat() {
 }
 
 #[test]
+fn the_git_split_starts_even_and_stays_in_range() {
+    let settings: Settings = serde_json::from_str("{}").expect("every field has a default");
+    assert_eq!(settings.git_split, 0.5, "a file from before splits it even");
+    let settings: Settings =
+        serde_json::from_str(r#"{"git_split": 0.3}"#).expect("git_split is a setting");
+    assert_eq!(settings.git_split, 0.3);
+    settings.validate().expect("0.3 is inside the range");
+    for share in [0.1, 0.9, f32::NAN] {
+        let settings = Settings {
+            git_split: share,
+            ..Settings::default()
+        };
+        let error = settings.validate().expect_err("out of range");
+        assert!(error.to_string().starts_with("git_split is "), "{error}");
+    }
+}
+
+#[test]
 fn a_usage_panel_from_before_reads_as_git_and_writes_git() {
     let settings: Settings =
         serde_json::from_str(r#"{"panel": "usage"}"#).expect("usage reads as a tab");
