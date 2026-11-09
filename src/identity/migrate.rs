@@ -146,7 +146,7 @@ fn copy(old: &Path, new: &Path) -> anyhow::Result<Vec<String>> {
 }
 
 /// Copies folder `from` to `to`, each file and folder with its permissions; links pass by.
-pub(super) fn tree(from: &Path, to: &Path) -> anyhow::Result<()> {
+fn tree(from: &Path, to: &Path) -> anyhow::Result<()> {
     fs::create_dir(to).with_context(|| format!("cannot create {}", to.display()))?;
     for entry in fs::read_dir(from).with_context(|| format!("cannot read {}", from.display()))? {
         let entry = entry.with_context(|| format!("cannot read {}", from.display()))?;

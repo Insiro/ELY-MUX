@@ -236,7 +236,15 @@ fn each_fork_key_is_a_settings_field() {
 mod former {
     use std::{fs, path::PathBuf};
 
-    use crate::identity::former::{Move, take};
+    use crate::identity::{
+        former::{Move, take},
+        migrate::MARKER,
+    };
+
+    /// No other copy runs.
+    fn none() -> anyhow::Result<Vec<u32>> {
+        Ok(Vec::new())
+    }
 
     /// A fresh folder holding the former folder, with settings and a workspace, and the new folder's path.
     fn folders(name: &str) -> (PathBuf, PathBuf) {
@@ -256,14 +264,14 @@ mod former {
     #[test]
     fn an_absent_new_folder_takes_the_old_whole() {
         let (old, new) = folders("rename");
-        assert_eq!(take(&old, &new).unwrap(), Move::Renamed);
+        assert_eq!(take(&old, &new, &none).unwrap(), Move::Renamed);
         assert!(!old.exists());
         assert_eq!(
             fs::read_to_string(new.join("workspace.json")).unwrap(),
             "{\"tabs\": 9}"
         );
         assert!(new.join("agent-hooks/ely-hook.sh").is_file());
-        assert_eq!(take(&old, &new).unwrap(), Move::Present);
+        assert_eq!(take(&old, &new, &none).unwrap(), Move::Present);
     }
 
     #[test]
@@ -271,7 +279,7 @@ mod former {
         let (old, new) = folders("present");
         fs::create_dir_all(&new).unwrap();
         fs::write(new.join("settings.json"), "{}").unwrap();
-        assert_eq!(take(&old, &new).unwrap(), Move::Present);
+        assert_eq!(take(&old, &new, &none).unwrap(), Move::Present);
         assert_eq!(fs::read_to_string(new.join("settings.json")).unwrap(), "{}");
         assert!(!new.join("workspace.json").exists());
         assert!(old.join("workspace.json").is_file());
@@ -281,7 +289,7 @@ mod former {
     fn no_old_folder_does_nothing() {
         let (old, new) = folders("nothing");
         fs::remove_dir_all(&old).unwrap();
-        assert_eq!(take(&old, &new).unwrap(), Move::Nothing);
+        assert_eq!(take(&old, &new, &none).unwrap(), Move::Nothing);
         assert!(!new.exists());
     }
 
@@ -290,7 +298,7 @@ mod former {
         let (old, new) = folders("copy");
         fs::create_dir_all(&new).unwrap();
         fs::write(new.join("workspace.json"), "{\"tabs\": 1}").unwrap();
-        assert_eq!(take(&old, &new).unwrap(), Move::Copied);
+        assert_eq!(take(&old, &new, &none).unwrap(), Move::Copied);
         assert_eq!(
             fs::read_to_string(new.join("settings.json")).unwrap(),
             "{\"font_size\": 14}"
@@ -312,7 +320,7 @@ mod former {
         fs::create_dir_all(&new).unwrap();
         let locked = old.join("workspace.json");
         fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
-        assert!(take(&old, &new).is_err());
+        assert!(take(&old, &new, &none).is_err());
         fs::set_permissions(&locked, fs::Permissions::from_mode(0o644)).unwrap();
         assert!(!new.join("settings.json").exists());
         let left: Vec<_> = fs::read_dir(&new)
@@ -329,7 +337,7 @@ mod former {
             "{\"tabs\": 9}"
         );
         assert_eq!(
-            take(&old, &new).unwrap(),
+            take(&old, &new, &none).unwrap(),
             Move::Copied,
             "the next start tries again"
         );
@@ -339,8 +347,99 @@ mod former {
     fn a_new_path_that_is_a_file_fails_and_the_old_stays() {
         let (old, new) = folders("file");
         fs::write(&new, "x").unwrap();
-        assert!(take(&old, &new).is_err());
+        assert!(take(&old, &new, &none).is_err());
         assert!(old.join("settings.json").is_file());
         assert_eq!(fs::read_to_string(&new).unwrap(), "x");
+    }
+
+    #[test]
+    fn another_running_copy_stops_the_move() {
+        let (old, new) = folders("running");
+        let error = take(&old, &new, &|| Ok(vec![42])).unwrap_err();
+        assert!(format!("{error:#}").contains("quit ELYTerminal Insiro first"));
+        assert!(old.join("workspace.json").is_file());
+        assert!(!new.exists());
+    }
+
+    #[test]
+    fn the_marker_follows_the_settings_and_alone_marks_nothing() {
+        let (old, new) = folders("marker");
+        fs::write(old.join(MARKER), "copied\n").unwrap();
+        fs::create_dir_all(&new).unwrap();
+        fs::write(new.join(MARKER), "left\n").unwrap();
+        assert_eq!(
+            take(&old, &new, &none).unwrap(),
+            Move::Copied,
+            "a marker alone is no move"
+        );
+        assert!(new.join("settings.json").is_file());
+        assert_eq!(fs::read_to_string(new.join(MARKER)).unwrap(), "left\n");
+        let (old, new) = folders("marker-copied");
+        fs::write(old.join(MARKER), "copied\n").unwrap();
+        fs::create_dir_all(&new).unwrap();
+        fs::write(new.join("workspace.json"), "{}").unwrap();
+        assert_eq!(take(&old, &new, &none).unwrap(), Move::Copied);
+        assert_eq!(fs::read_to_string(new.join(MARKER)).unwrap(), "copied\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_copy_leaves_no_marker() {
+        use std::os::unix::fs::PermissionsExt;
+        let (old, new) = folders("no-marker");
+        fs::write(old.join(MARKER), "copied\n").unwrap();
+        fs::create_dir_all(&new).unwrap();
+        let settings = old.join("settings.json");
+        fs::set_permissions(&settings, fs::Permissions::from_mode(0o000)).unwrap();
+        assert!(take(&old, &new, &none).is_err());
+        fs::set_permissions(&settings, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(!new.join(MARKER).exists());
+        assert!(!new.join("settings.json").exists());
+    }
+
+    #[test]
+    fn temps_a_cut_copy_left_are_cleared() {
+        let (old, new) = folders("stale");
+        fs::create_dir_all(new.join("usage.moving-1")).unwrap();
+        fs::write(new.join("workspace.json.moving-1"), "x").unwrap();
+        assert_eq!(take(&old, &new, &none).unwrap(), Move::Copied);
+        let names: Vec<_> = fs::read_dir(&new)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert!(
+            names
+                .iter()
+                .all(|name| !name.to_string_lossy().contains(".moving-")),
+            "{names:?}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn links_are_followed_and_a_dangling_one_fails() {
+        let (old, new) = folders("links");
+        let elsewhere = old.parent().unwrap().join("elsewhere");
+        fs::create_dir_all(elsewhere.join("inner")).unwrap();
+        fs::write(elsewhere.join("inner/file"), "deep").unwrap();
+        std::os::unix::fs::symlink(&elsewhere, old.join("usage")).unwrap();
+        fs::create_dir_all(&new).unwrap();
+        assert_eq!(take(&old, &new, &none).unwrap(), Move::Copied);
+        let copied = new.join("usage");
+        assert!(
+            !fs::symlink_metadata(&copied)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(
+            fs::read_to_string(copied.join("inner/file")).unwrap(),
+            "deep"
+        );
+        let (old, new) = folders("dangling");
+        std::os::unix::fs::symlink(old.join("nowhere"), old.join("usage")).unwrap();
+        fs::create_dir_all(&new).unwrap();
+        assert!(take(&old, &new, &none).is_err());
+        assert!(!new.join("settings.json").exists());
     }
 }

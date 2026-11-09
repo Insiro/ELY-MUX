@@ -129,10 +129,9 @@ impl Hooks {
         let dir = crate::identity::data_dir()?.join("agent-hooks");
         write_script(&dir)?;
         let spool = Spool::at_end(dir.join("spool.ndjson"));
-        if crate::settings::SettingsStore::get(cx).agent_hooks {
-            let former = crate::identity::former::data_dir()?.join("agent-hooks/ely-hook.sh");
-            check(former, dir.join("ely-hook.sh"));
-        }
+        let on = crate::settings::SettingsStore::get(cx).agent_hooks;
+        let former = crate::identity::former::data_dir()?.join("agent-hooks/ely-hook.sh");
+        check(former, dir.join("ely-hook.sh"), on);
         cx.set_global(Self {
             dir,
             spool: Arc::new(Mutex::new(spool)),
@@ -196,8 +195,8 @@ pub fn pane(launch: &mut Launch, cx: &App) -> String {
     pane
 }
 
-/// Off the main thread, moves a hook left at `former`'s path to `script`, then checks that each agent holds it, Codex trusting it; what is wrong is logged.
-fn check(former: PathBuf, script: PathBuf) {
+/// Off the main thread, moves a hook left at `former`'s path to `script`, then, while `on`, checks that each agent holds it, Codex trusting it; what is wrong is logged.
+fn check(former: PathBuf, script: PathBuf, on: bool) {
     std::thread::spawn(move || {
         let places = install::Places::found();
         let mut call = codex::server(places.codex_home.clone());
@@ -206,6 +205,9 @@ fn check(former: PathBuf, script: PathBuf) {
             .map_or(0, |time| time.as_secs());
         if let Err(error) = install::moved(&places, &former, &script, now, &mut call) {
             log::warn!("{error:#}");
+        }
+        if !on {
+            return;
         }
         let wrong = install::verify(&places, &script, &mut call);
         if wrong.is_empty() {
