@@ -185,6 +185,8 @@ pub struct Settings {
     pub codex_live_usage: bool,
     /// Claude's and Codex's SessionStart hook, which names the session each tab runs.
     pub agent_hooks: bool,
+    /// A WebSocket server Claude Code connects to as its IDE.
+    pub ide_server: bool,
     /// A plain tab's screen is kept in `workspace.json` and shown again, dimmed, as it wakes.
     pub restore_screen: bool,
     /// The projects column ends with a line of usage.
@@ -267,6 +269,7 @@ impl Default for Settings {
             claude_api_usage: true,
             codex_live_usage: true,
             agent_hooks: false,
+            ide_server: false,
             restore_screen: true,
             usage_summary: true,
             show_sessions: true,
