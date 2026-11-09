@@ -57,7 +57,7 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("et.usage.summary", "Summary in the projects column"),
     (
         "et.usage.summary_hint",
-        "5-hour and weekly use at the column's bottom",
+        "5-hour and weekly use at the column's bottom, pressed for details; off hides usage from the window, the switches here stay",
     ),
     ("et.usage.summary_empty", "Usage"),
     ("et.usage.claude_title", "Claude"),

@@ -71,6 +71,9 @@ pub fn element(view: Entity<UsageView>, cx: &App) -> impl IntoElement {
                 .child(line)
                 .on_click(move |_, window, cx| toggle(window, cx))
         },
-        move |_, _, _| div().w(rems(20.)).child(view),
+        move |close, _, cx| {
+            view.update(cx, |view, _| view.close = Some(close));
+            div().w(rems(20.)).child(view)
+        },
     )
 }

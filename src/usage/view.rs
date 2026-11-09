@@ -1,5 +1,7 @@
 //! The Usage popup: each source's windows as meters, their resets and how old the reading is.
 
+use std::rc::Rc;
+
 use ely_gpui_component::{
     buttons::Button,
     data_display::Meter,
@@ -23,8 +25,12 @@ use super::{
 };
 use crate::settings::SettingsStore;
 
+/// Closes the popup that holds the view, as a press that leaves it does.
+pub type Close = Rc<dyn Fn(&mut Window, &mut App)>;
+
 /// The popup's body; it draws again only when usage changes.
 pub struct UsageView {
+    pub close: Option<Close>,
     _usage: Subscription,
 }
 
@@ -32,6 +38,7 @@ impl UsageView {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let usage = Usage::entity(cx);
         Self {
+            close: None,
             _usage: cx.observe(&usage, |_, _, cx| cx.notify()),
         }
     }
@@ -56,7 +63,15 @@ impl Render for UsageView {
             (None, _) => {
                 let open = Button::new("usage-open-settings", word("et.usage.open_settings"))
                     .size(ControlSize::Sm)
-                    .on_click(|_, _, cx| crate::settings::window::usage::open_usage(cx));
+                    .on_click({
+                        let close = self.close.clone();
+                        move |_, window, cx| {
+                            if let Some(close) = &close {
+                                close(window, cx);
+                            }
+                            crate::settings::window::usage::open_usage(cx);
+                        }
+                    });
                 claude = claude
                     .child(Caption::new(word("et.usage.claude_off")))
                     .child(div().child(open));

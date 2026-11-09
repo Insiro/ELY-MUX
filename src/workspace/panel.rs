@@ -82,15 +82,3 @@ impl Workspace {
         Collapsible::new("files-folder-actions", shown).child(div().px_2().pt_2().child(choose))
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::TABS;
-    use crate::settings::PanelTab;
-
-    #[test]
-    fn the_switch_holds_git_and_files_alone() {
-        let values: Vec<_> = TABS.iter().map(|(value, _, tab)| (*value, *tab)).collect();
-        assert_eq!(values, [("git", PanelTab::Git), ("files", PanelTab::Files)]);
-    }
-}

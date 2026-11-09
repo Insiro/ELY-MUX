@@ -55,7 +55,10 @@ pub const MESSAGES: &[(&str, &str)] = &[
         "显示时每 10 分钟运行 codex app-server，失败则查询 ChatGPT",
     ),
     ("et.usage.summary", "项目栏中的摘要"),
-    ("et.usage.summary_hint", "在栏底显示 5 小时与每周用量"),
+    (
+        "et.usage.summary_hint",
+        "在栏底显示 5 小时与每周用量，点击查看详情；关闭后窗口不再显示用量，此处的开关仍在",
+    ),
     ("et.usage.summary_empty", "用量"),
     ("et.usage.claude_title", "Claude"),
     ("et.usage.codex_title", "Codex"),
