@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use ely_gpui_component::{
-    buttons::{ButtonVariant, IconButton},
+    buttons::{Button, ButtonVariant, IconButton},
     feedback::Alert,
     git::{ChangeSection, Changed, ChangesList, CommitInput, DiffViewer},
     i18n::text,
@@ -154,7 +154,8 @@ impl GitPanel {
     fn diff_dialog(&self, cx: &Context<Self>) -> Option<Dialog> {
         let diff = self.diff.as_ref()?;
         let path = shown(&diff.change.path);
-        let (close, pick) = (cx.entity(), cx.entity());
+        let (close, pick, open) = (cx.entity(), cx.entity(), cx.entity());
+        let label = text(cx, "et.git.open_file", &[]);
         let title = (diff.commit.clone()).unwrap_or_else(|| text(cx, compared(diff.section), &[]));
         let dialog = Dialog::new("git-diff", title, move |_, cx| {
             close.update(cx, |panel, cx| {
@@ -164,6 +165,14 @@ impl GitPanel {
             })
         })
         .fullscreen();
+        let dialog = match diff.open.is_some() {
+            true => dialog.action(move |_| {
+                Button::new("git-diff-open", label)
+                    .icon(IconName::FileText)
+                    .on_click(move |_, _, cx| open.update(cx, |panel, cx| panel.open_file(cx)))
+            }),
+            false => dialog,
+        };
         Some(match &diff.lines {
             Ok(lines) => dialog.child(
                 DiffViewer::from_stretches("git-diff-lines", path, lines.clone())

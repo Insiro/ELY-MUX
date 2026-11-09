@@ -133,6 +133,7 @@ impl GitPanel {
                     section,
                     commit,
                     lines,
+                    open: None,
                 };
                 panel.shows(diff, cx)
             };

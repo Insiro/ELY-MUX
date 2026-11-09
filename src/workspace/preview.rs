@@ -18,6 +18,7 @@ use super::{Workspace, tabs::body::doc_title};
 use crate::{
     docs::{Document, Place},
     files::{Files, OpenTab, Preview, Toggled},
+    git::panel::{GitPanel, OpenFile},
     settings::{PanelTab, SettingsStore},
 };
 
@@ -26,7 +27,16 @@ pub(super) const SHARE: f32 = 0.45;
 
 impl Workspace {
     /// Files' choices: a file previews, or opens as a tab.
-    pub(super) fn hook_files(files: &Entity<Files>, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn hook_files(
+        files: &Entity<Files>,
+        git: &Entity<GitPanel>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.subscribe_in(git, window, |this, _, OpenFile(path), window, cx| {
+            this.open_doc(path.clone(), window, cx)
+        })
+        .detach();
         cx.subscribe_in(files, window, |this, _, Preview(path), window, cx| {
             this.preview(path.clone(), window, cx)
         })

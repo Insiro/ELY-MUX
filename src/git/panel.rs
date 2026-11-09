@@ -56,10 +56,15 @@ struct Diff {
     /// The commit it comes from, as the title names it; none for the work tree.
     commit: Option<SharedString>,
     lines: Result<Rc<Vec<Stretch>>, &'static str>,
+    /// The file's work tree version, while it is a file there.
+    open: Option<PathBuf>,
 }
 
 /// The panel changed the repository, so other views read it again.
 pub struct Acted;
+
+/// A diff's file asked to open as a document tab: its work tree path.
+pub struct OpenFile(pub PathBuf);
 
 /// The changes `section` lists.
 fn listed(repo: &Repo, section: ChangeSection) -> &[Change] {
@@ -125,6 +130,7 @@ pub struct GitPanel {
 }
 
 impl EventEmitter<Acted> for GitPanel {}
+impl EventEmitter<OpenFile> for GitPanel {}
 
 impl GitPanel {
     pub fn new(folder: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
