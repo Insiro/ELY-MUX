@@ -70,31 +70,41 @@ impl Workspace {
     /// Opens `path` as a tab for Claude Code, in `home` when one holds it, else in the selected one.
     pub fn open_for_ide(
         &mut self,
-        home: Option<Home>,
-        path: PathBuf,
+        (home, path, front): (Option<Home>, PathBuf, bool),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Asked not to come forward, it joins its home's strip unseen, once.
+        if !front {
+            let home = home.unwrap_or_else(|| self.selected.clone());
+            let open = (self.tabs.iter()).any(|tab| {
+                tab.home == home && tab.doc().is_some_and(|doc| doc.read(cx).path() == path)
+            });
+            if !open && path.to_str().is_some() {
+                self.add_doc(path, home, window, cx);
+                self.dirty(cx);
+                cx.notify();
+            }
+            return;
+        }
         if let Some(home) = home.filter(|home| *home != self.selected) {
             self.select_home(home, window, cx);
         }
         self.open_doc(path, window, cx);
     }
 
-    /// A diff of Claude Code's as a tab of `home`, else of the selected home, after the tab it shows; that home shows it.
+    /// A diff of Claude Code's as a tab of `home`, else of the selected home, after the tab it shows, unseen: the terminal Claude asks in stays.
     pub fn open_ide_diff(
         &mut self,
         home: Option<Home>,
         view: Entity<crate::ide::diff::DiffTab>,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> TabId {
         let home = home.unwrap_or_else(|| self.selected.clone());
         let back = self.shown.get(&home).copied();
-        view.update(cx, |view, _| view.back = back);
         let id = TabId(self.next_tab);
         self.next_tab += 1;
-        log::info!("app: tab {} shows a diff in {home:?}", id.0);
+        log::info!("app: tab {} holds a diff in {home:?}", id.0);
         let at = back
             .and_then(|back| self.index(back))
             .map_or(self.tabs.len(), |at| at + 1);
@@ -106,12 +116,7 @@ impl Workspace {
                 body: Body::Diff(view),
             },
         );
-        if home == self.selected {
-            self.show(id, window, cx);
-        } else {
-            self.shown.insert(home, id);
-            cx.notify();
-        }
+        cx.notify();
         id
     }
 

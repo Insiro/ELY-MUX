@@ -61,6 +61,7 @@ impl Workspace {
                 },
                 Body::Doc(doc) if doc.read(cx).missing() => IconName::CircleX,
                 Body::Doc(doc) => doc.read(cx).kind().icon(),
+                Body::Diff(diff) if !diff.read(cx).seen => IconName::Bell,
                 Body::Diff(_) => IconName::GitPullRequest,
             };
             Some(row::Shown {

@@ -132,6 +132,8 @@ pub struct DiffTab {
     focus: FocusHandle,
     /// The tab shown before it, shown again once it closes.
     pub back: Option<TabId>,
+    /// The user opened it; till then its strip mark asks for attention.
+    pub seen: bool,
 }
 
 impl DiffTab {
@@ -143,6 +145,7 @@ impl DiffTab {
             layout: DiffLayout::Unified,
             focus: cx.focus_handle(),
             back: None,
+            seen: false,
         }
     }
 

@@ -31,7 +31,7 @@ pub(super) fn act(heard: server::Heard, cx: &mut App) {
                 return reply(&peer, none());
             };
             let opened = window.update(cx, |workspace, window, cx| {
-                workspace.open_for_ide(home, path.clone(), window, cx)
+                workspace.open_for_ide((home, path.clone(), front), window, cx)
             });
             let shown = path.display().to_string();
             let answer = match (opened, front) {
@@ -57,9 +57,9 @@ pub(super) fn act(heard: server::Heard, cx: &mut App) {
             let (serial, replaced) =
                 cx.update_global::<Ide, _>(|ide, _| ide.diffs.add(peer, rpc, &proposal));
             diff::settle(replaced, false, cx);
-            let opened = window.update(cx, |workspace, window, cx| {
+            let opened = window.update(cx, |workspace, _, cx| {
                 let view = cx.new(|cx| diff::DiffTab::new(serial, proposal, cx));
-                let id = workspace.open_ide_diff(home, view, window, cx);
+                let id = workspace.open_ide_diff(home, view, cx);
                 (cx.entity().downgrade(), id)
             });
             let taken = cx.update_global::<Ide, _>(|ide, _| match opened {

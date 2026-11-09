@@ -102,7 +102,10 @@ impl Workspace {
         self.enter(&home, window, cx);
         let tab = &mut self.tabs[index];
         self.selected = home.clone();
-        self.shown.insert(home.clone(), id);
+        let before = self
+            .shown
+            .insert(home.clone(), id)
+            .filter(|before| *before != id);
         match &mut tab.body {
             Body::Term(session) => {
                 session.bell = false;
@@ -123,8 +126,15 @@ impl Workspace {
                 }
             }
             // A diff takes no keys, so Escape or typing never answers it.
-            Body::Diff(_) if turned => self.follow_home(&home, cx),
-            Body::Diff(_) => {}
+            Body::Diff(diff) => {
+                diff.update(cx, |diff, _| {
+                    diff.seen = true;
+                    diff.back = before.or(diff.back);
+                });
+                if turned {
+                    self.follow_home(&home, cx);
+                }
+            }
         }
         log::debug!("app: tab {} shown", id.0);
         self.dirty(cx);

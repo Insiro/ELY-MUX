@@ -59,6 +59,14 @@ impl Tab {
         }
     }
 
+    /// The tab `workspace.json` keeps shown in its place: a diff's, which is never saved, is the tab before it.
+    pub fn kept_shown(&self, cx: &App) -> Option<crate::projects::TabId> {
+        match &self.body {
+            Body::Diff(diff) => diff.read(cx).back,
+            _ => Some(self.id),
+        }
+    }
+
     /// What the strip and the window call it.
     pub fn title(&self, cx: &App) -> String {
         match &self.body {

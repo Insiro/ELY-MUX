@@ -257,7 +257,10 @@ impl Workspace {
             .tabs
             .iter()
             .filter_map(|tab| {
-                let shown = self.shown.get(&tab.home) == Some(&tab.id);
+                let shown = (self.shown.get(&tab.home))
+                    .and_then(|id| self.index(*id))
+                    .and_then(|at| self.tabs[at].kept_shown(cx));
+                let shown = shown == Some(tab.id);
                 Some((tab.home.clone(), saved(&tab.body, cx)?, shown))
             })
             .collect();

@@ -233,11 +233,13 @@ pub fn uri_of(path: &str, windows: bool) -> String {
         false => path.to_owned(),
     };
     let drive = windows && path.as_bytes().get(1) == Some(&b':');
-    let mut out = String::from(if path.starts_with('/') {
-        "file://"
-    } else {
-        "file:///"
-    });
+    // A share's server is the URI's host: `\\srv\share` reads `file://srv/share`.
+    let (path, start) = match path.strip_prefix("//") {
+        Some(share) if windows => (share.to_owned(), "file://"),
+        _ if path.starts_with('/') => (path, "file://"),
+        _ => (path, "file:///"),
+    };
+    let mut out = String::from(start);
     for (at, byte) in path.bytes().enumerate() {
         match byte {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => {

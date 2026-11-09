@@ -100,12 +100,12 @@ pub fn init(cx: &mut App) {
         let now = SettingsStore::get(cx).ide_server;
         if now != on {
             on = now;
-            if on { start(cx) } else { stop(cx) }
+            if on { start(cx) } else { stop(false, cx) }
         }
     })
     .detach();
     cx.on_app_quit(|cx| {
-        stop(cx);
+        stop(true, cx);
         async {}
     })
     .detach();
@@ -166,7 +166,8 @@ fn start(cx: &mut App) {
     .detach();
 }
 
-fn stop(cx: &mut App) {
+/// Stops the server; off the main thread unless the app quits, when the lock must go before it ends.
+fn stop(quit: bool, cx: &mut App) {
     if cx.try_global::<Ide>().is_none() {
         return;
     }
@@ -175,7 +176,11 @@ fn stop(cx: &mut App) {
         (ide.running.take(), ide.diffs.take(|_| true))
     });
     diff::settle(waiting, false, cx);
-    drop(running);
+    if let Some((opened, _, _)) = running.filter(|_| !quit) {
+        cx.background_executor()
+            .spawn(async move { drop(opened) })
+            .detach();
+    }
     cx.refresh_windows();
 }
 

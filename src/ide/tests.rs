@@ -295,6 +295,10 @@ fn uris_and_languages_read_as_vs_code_reads_them() {
     assert_eq!(tools::uri_of("/a b/ü", false), "file:///a%20b/%C3%BC");
     assert_eq!(tools::uri_of("C:\\x\\y z", true), "file:///C:/x/y%20z");
     assert_eq!(tools::uri_of("/a:b", false), "file:///a%3Ab");
+    assert_eq!(
+        tools::uri_of("\\\\srv\\share\\x", true),
+        "file://srv/share/x"
+    );
     for (path, id) in [
         ("a.rs", "rust"),
         ("a.TS", "typescript"),

@@ -250,12 +250,16 @@ fn admit(id: u64, stream: TcpStream, shared: &Arc<Shared>) {
             heard: Arc::default(),
         });
     }
-    let shared = shared.clone();
+    let serving = shared.clone();
     let spawned = std::thread::Builder::new()
         .name(format!("ide-peer-{id}"))
-        .spawn(move || serve(id, stream, &shared));
+        .spawn(move || serve(id, stream, &serving));
     if let Err(error) = spawned {
         log::error!("ide: connection {id}'s thread did not start: {error}");
+        let mut shaking = locked(&shared.shaking);
+        if let Some(at) = shaking.iter().position(|held| held.id == id) {
+            let _ = shaking.remove(at).stream.shutdown(Shutdown::Both);
+        }
     }
 }
 
@@ -312,6 +316,12 @@ fn serve(id: u64, mut stream: TcpStream, shared: &Shared) {
         let mut peers = locked(&shared.peers);
         if shared.stop.load(Ordering::SeqCst) {
             peer.close(1001);
+            return;
+        }
+        // Two handshakes may pass the cap's first check together.
+        if peers.len() >= shared.limits.peers {
+            log::warn!("ide: client {id} refused: {} connect already", peers.len());
+            peer.close(1013);
             return;
         }
         peers.push(Held {
