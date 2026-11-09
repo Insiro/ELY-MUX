@@ -4,7 +4,7 @@ use ely_gpui_component::{
     buttons::{Button, ButtonVariant, IconButton},
     feedback::EmptyState,
     i18n::text,
-    menus::OverflowMenu,
+    menus::{Menu, OverflowMenu},
     primitives::IconName,
     theme::ControlSize,
 };
@@ -49,6 +49,21 @@ fn tab_of(key: &SharedString) -> Option<TabId> {
 }
 
 impl Workspace {
+    /// What ⋯ and a right press offer for tab `id`, by its body.
+    fn tab_menu(&self, id: TabId, cx: &Context<Self>) -> Option<Menu> {
+        let tab = &self.tabs[self.index(id)?];
+        let workspace = cx.entity();
+        Some(match &tab.body {
+            Body::Term(session) => {
+                let claude = session.claude.clone();
+                let full = SettingsStore::get(cx).session_menu;
+                menu::tab(&workspace, id, (full, claude), cx)
+            }
+            Body::Doc(doc) => doctabs::menu(&workspace, id, doc.read(cx), cx),
+            Body::Diff(diff) => crate::ide::diff::menu(diff.read(cx).serial, cx),
+        })
+    }
+
     pub(super) fn tab_strip(&self, cx: &Context<Self>) -> impl IntoElement {
         let settings = SettingsStore::get(cx);
         let workspace = cx.entity();
@@ -68,6 +83,7 @@ impl Workspace {
                 id,
                 title: tab.title(cx).into(),
                 icon,
+                menu: self.tab_menu(id, cx),
             })
         });
         let strip = self.tab_row(
@@ -82,18 +98,10 @@ impl Workspace {
             .size(ControlSize::Sm)
             .tooltip(text(cx, "et.session.new", &[]))
             .on_click(move |_, window, cx| new.update(cx, |this, cx| this.new_session(window, cx)));
-        let more = self.current().map(|tab| {
-            let id = tab.id;
-            let menu = match &tab.body {
-                Body::Term(session) => {
-                    let claude = session.claude.clone();
-                    menu::tab(&workspace, id, (settings.session_menu, claude), cx)
-                }
-                Body::Doc(doc) => doctabs::menu(&workspace, id, doc.read(cx), cx),
-                Body::Diff(diff) => crate::ide::diff::menu(diff.read(cx).serial, cx),
-            };
-            OverflowMenu::new("tab-menu", menu).tooltip(text(cx, "et.tab.more", &[]))
-        });
+        let more = self
+            .current_id()
+            .and_then(|id| self.tab_menu(id, cx))
+            .map(|menu| OverflowMenu::new("tab-menu", menu).tooltip(text(cx, "et.tab.more", &[])));
         div()
             .flex()
             .flex_none()

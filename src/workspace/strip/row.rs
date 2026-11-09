@@ -10,6 +10,7 @@ use ely_gpui_component::{
     buttons::{ButtonVariant, IconButton},
     forms::Choice,
     i18n::text,
+    menus::{ContextMenu, Menu},
     navigation::TabOverflowMenu,
     primitives::{DragGhost, Icon, IconName},
     theme::{ActiveTheme, ControlSize, IconSize, TextSize},
@@ -34,6 +35,7 @@ pub(super) struct Shown {
     pub id: TabId,
     pub title: SharedString,
     pub icon: IconName,
+    pub menu: Option<Menu>,
 }
 
 /// The tab held, and the place it would take: before tab `target`, or last at the count.
@@ -146,7 +148,12 @@ impl Workspace {
             .into_iter()
             .enumerate()
             .map(|(ix, tab)| {
-                let Shown { id, title, icon } = tab;
+                let Shown {
+                    id,
+                    title,
+                    icon,
+                    menu,
+                } = tab;
                 let on = selected == Some(id);
                 let held = drags && self.tab_hold.held.is_some_and(|h| h.id == id);
                 let held = held && cx.has_active_drag();
@@ -180,7 +187,7 @@ impl Workspace {
                 let bounds = self.tab_hold.bounds.clone();
                 let workspace = cx.entity();
                 let ghost = title.clone();
-                div()
+                let tab = div()
                     .id(("strip-tab", id.0 as usize))
                     .role(Role::Tab)
                     .aria_selected(on)
@@ -217,6 +224,9 @@ impl Workspace {
                     .when(held, |el| el.opacity(0.5))
                     .cursor_pointer()
                     .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                    .on_mouse_down(MouseButton::Right, move |_, _, _| {
+                        log::debug!("app: a right press on tab {} opens its menu", id.0)
+                    })
                     .on_mouse_down(MouseButton::Middle, move |_, window, cx| {
                         middle.update(cx, |this, cx| this.ask_close(id, window, cx))
                     })
@@ -254,8 +264,14 @@ impl Workspace {
                     .when(place == Some(ix), |el| el.child(line().left_0()))
                     .when(place == Some(count) && ix + 1 == count, |el| {
                         el.child(line().right_0())
-                    })
-                    .into_any_element()
+                    });
+                match menu {
+                    Some(menu) => ContextMenu::new(("strip-menu", id.0 as usize), menu)
+                        .flex_none()
+                        .child(tab)
+                        .into_any_element(),
+                    None => tab.into_any_element(),
+                }
             })
             .collect();
         let followed = self.tab_hold.followed.clone();
