@@ -66,8 +66,13 @@ fn runs_once(shell: &str, mode: session::Mode, files: &[(&str, &str)], ahead: bo
         session::Mode::New => "claude --session-id",
         session::Mode::Resume => "claude --resume",
         session::Mode::Codex => "codex -c tui.resume_cwd=current resume",
+        session::Mode::CodexNew => "codex",
     };
-    let id = session::new_id();
+    // A fresh Codex names its own id.
+    let id = match mode {
+        session::Mode::CodexNew => String::new(),
+        _ => session::new_id(),
+    };
     let (mut run, bin, log) = start(shell, &session::env(&id, mode), files);
     if ahead {
         run.pty.write(b"echo AHE''AD\r".to_vec());
@@ -127,6 +132,7 @@ fn zsh_runs_claude_once() {
     runs_once(&zsh, session::Mode::New, &[], false);
     runs_once(&zsh, session::Mode::Resume, &[(".zshrc", "sleep 1")], true);
     runs_once(&zsh, session::Mode::Codex, &[], false);
+    runs_once(&zsh, session::Mode::CodexNew, &[], false);
     refuses(&zsh);
 }
 
@@ -137,6 +143,7 @@ fn bash_runs_claude_once() {
     let slow = [(".bashrc", "sleep 1"), (".bash_profile", "sleep 1")];
     runs_once(&bash, session::Mode::Resume, &slow, true);
     runs_once(&bash, session::Mode::Codex, &[], false);
+    runs_once(&bash, session::Mode::CodexNew, &[], false);
     refuses(&bash);
 }
 
@@ -147,6 +154,7 @@ fn fish_runs_claude_once() {
     let slow = [(".config/fish/config.fish", "sleep 1")];
     runs_once(&fish, session::Mode::Resume, &slow, true);
     runs_once(&fish, session::Mode::Codex, &[], false);
+    runs_once(&fish, session::Mode::CodexNew, &[], false);
     refuses(&fish);
 }
 
@@ -160,6 +168,7 @@ fn pwsh_runs_claude_once() {
     )];
     runs_once(&pwsh, session::Mode::Resume, &slow, true);
     runs_once(&pwsh, session::Mode::Codex, &[], false);
+    runs_once(&pwsh, session::Mode::CodexNew, &[], false);
     refuses(&pwsh);
 }
 

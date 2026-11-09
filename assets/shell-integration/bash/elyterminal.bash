@@ -75,8 +75,10 @@ _ely_claude() {
     new) _ely_c_word='claude --session-id' ;;
     resume) _ely_c_word='claude --resume' ;;
     codex) _ely_c_word='codex -c tui.resume_cwd=current resume' ;;
+    # A fresh Codex names its own id.
+    codex-new) _ely_c_word=codex _ely_c_re='^$' ;;
   esac
-  _ely_c_line="$_ely_c_word $_ely_c_id"
+  _ely_c_line="$_ely_c_word${_ely_c_id:+ $_ely_c_id}"
   [ -n "$_ely_cl_pre" ] && _ely_c_line=$_ely_cl_pre$'\n'$_ely_c_line
   _ely_cl_ask= _ely_cl_pre=
   # D with our name and no status tells the terminal Claude does not start.

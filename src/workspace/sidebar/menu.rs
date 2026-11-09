@@ -10,7 +10,7 @@ use ely_gpui_component::{
 use gpui::{App, ClipboardItem, Entity};
 
 use super::{super::projects::Project, Workspace};
-use crate::projects::Home;
+use crate::{agents::Agent, projects::Home};
 
 /// A new terminal in `home`, selected.
 fn new_terminal(workspace: &Entity<Workspace>, home: Home, cx: &App) -> MenuItem {
@@ -25,14 +25,18 @@ fn new_terminal(workspace: &Entity<Workspace>, home: Home, cx: &App) -> MenuItem
         })
 }
 
-/// A new Claude tab in `home`, selected.
-fn new_claude(workspace: &Entity<Workspace>, home: Home, cx: &App) -> MenuItem {
+/// A new tab of `agent` in `home`, selected.
+fn new_agent(workspace: &Entity<Workspace>, agent: Agent, home: Home, cx: &App) -> MenuItem {
     let workspace = workspace.clone();
-    MenuItem::new(text(cx, "et.claude.new", &[]))
+    let key = match agent {
+        Agent::Claude => "et.claude.new",
+        Agent::Codex => "et.codex.new",
+    };
+    MenuItem::new(text(cx, key, &[]))
         .icon(IconName::Bot)
         .on_click(move |window, cx| {
             workspace.update(cx, |this, cx| {
-                this.new_claude(Some(home.clone()), window, cx)
+                this.new_agent(agent, Some(home.clone()), window, cx)
             })
         })
 }
@@ -51,7 +55,8 @@ pub(super) fn project(workspace: &Entity<Workspace>, project: &Project, cx: &App
     let (refresh, rename, remove) = (workspace.clone(), workspace.clone(), workspace.clone());
     Menu::new()
         .item(new_terminal(workspace, project.home(), cx))
-        .item(new_claude(workspace, project.home(), cx))
+        .item(new_agent(workspace, Agent::Claude, project.home(), cx))
+        .item(new_agent(workspace, Agent::Codex, project.home(), cx))
         .item(
             MenuItem::new(text(cx, "et.projects.refresh", &[]))
                 .icon(IconName::RefreshCw)
@@ -94,7 +99,8 @@ pub(super) fn worktree(
     });
     let menu = Menu::new()
         .item(new_terminal(workspace, home.clone(), cx))
-        .item(new_claude(workspace, home, cx))
+        .item(new_agent(workspace, Agent::Claude, home.clone(), cx))
+        .item(new_agent(workspace, Agent::Codex, home, cx))
         .item(
             MenuItem::new(text(cx, "et.files.copy_path", &[]))
                 .icon(IconName::Copy)

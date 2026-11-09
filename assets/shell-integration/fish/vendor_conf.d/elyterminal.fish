@@ -16,6 +16,7 @@ if status is-interactive
         function _ely_claude --on-event fish_prompt
             functions -e _ely_claude
             set -l word
+            set -l re '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
             switch "$_ely_cl_ask"
                 case 'new:*'
                     set word 'claude --session-id'
@@ -23,14 +24,18 @@ if status is-interactive
                     set word 'claude --resume'
                 case 'codex:*'
                     set word 'codex -c tui.resume_cwd=current resume'
+                case 'codex-new:*'
+                    # A fresh Codex names its own id.
+                    set word codex
+                    set re '^$'
             end
             set -l id (string replace -r '^[^:]*:' '' -- "$_ely_cl_ask")
-            set -l line "$word $id"
+            set -l line (string trim -r -- "$word $id")
             test -n "$_ely_cl_pre"; and set line "$_ely_cl_pre"\n"$line"
             set -e _ely_cl_ask
             set -e _ely_cl_pre
             # A bare D before the prompt tells the terminal Claude does not start.
-            if test -z "$word"; or not string match -qr '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' -- $id
+            if test -z "$word"; or not string match -qr $re -- "$id"
                 echo 'ELYTerminal: ELY_CLAUDE names no Claude session, so claude does not start' >&2
                 printf '\e]133;D;aid=elyterminal\a'
                 return

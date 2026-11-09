@@ -67,6 +67,7 @@ actions!(
         TogglePanel,
         NewSession,
         NewClaude,
+        NewCodex,
         CloseSession,
         NextSession,
         PreviousSession,
@@ -444,7 +445,12 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(|this, _: &NewClaude, window, cx| {
                 if this.asking.is_none() {
-                    this.new_claude(None, window, cx);
+                    this.new_agent(crate::agents::Agent::Claude, None, window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &NewCodex, window, cx| {
+                if this.asking.is_none() {
+                    this.new_agent(crate::agents::Agent::Codex, None, window, cx);
                 }
             }))
             // Only a shown tab closes, so the menu item waits for one.
