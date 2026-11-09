@@ -132,8 +132,7 @@ impl Workspace {
             .flex()
             .flex_col()
             .children(projects)
-            .children(others)
-            .children(self.parked_rows(&Home::Others, cx));
+            .children(others);
         let list = if drags { self.track(list, cx) } else { list };
         let summary = SettingsStore::get(cx).usage_summary;
         let summary = summary
@@ -242,22 +241,15 @@ impl Workspace {
                     .then(|| (id, tree.branch.clone())),
                 _ => None,
             };
-            let saved = self.parked_rows(&home, cx);
             let menu = menu::worktree(&workspace, (home, tree.path), removable, cx);
-            let row = ContextMenu::new(gpui::ElementId::Name(format!("menu:{key}").into()), menu)
+            ContextMenu::new(gpui::ElementId::Name(format!("menu:{key}").into()), menu)
                 .pl_4()
-                .child(item);
-            div()
-                .flex()
-                .flex_col()
-                .child(row)
-                .child(div().pl_4().flex().flex_col().children(saved))
+                .child(item)
         });
         div()
             .flex()
             .flex_col()
             .child(head)
-            .children(self.parked_rows(&project.home(), cx))
             .child(Collapsible::new(("project-trees", id as usize), project.open).children(rows))
             .into_any_element()
     }

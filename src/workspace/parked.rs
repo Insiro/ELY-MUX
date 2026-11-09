@@ -2,8 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
-use ely_gpui_component::i18n::text;
-use gpui::{App, Context, Window};
+use ely_gpui_component::{forms::TextInput, i18n::text};
+use gpui::{App, AppContext, Context, Window};
 
 use super::{Asking, Workspace, projects::notice};
 use crate::{
@@ -60,6 +60,44 @@ fn keepable(path: &Path) -> Option<PathBuf> {
     (path.is_absolute() && path.to_str().is_some()).then(|| path.to_path_buf())
 }
 
+/// What a saved tab is called: the user's name, else its program's title, else its command, else the app's name.
+pub(super) fn label(name: &str, title: &str, shell: &str, args: &[String]) -> String {
+    if let Some(shown) = [name, title]
+        .into_iter()
+        .map(str::trim)
+        .find(|s| !s.is_empty())
+    {
+        return shown.to_string();
+    }
+    let program = Path::new(shell).file_name().and_then(|n| n.to_str());
+    let words: Vec<&str> = std::iter::once(program.unwrap_or(shell))
+        .chain(args.iter().map(String::as_str))
+        .filter(|word| !word.is_empty())
+        .collect();
+    match words.is_empty() {
+        true => crate::identity::name().to_string(),
+        false => words.join(" "),
+    }
+}
+
+/// `home`'s saved tabs, newest first.
+pub(super) fn of_home<'a>(parked: &'a [Parked], home: &Home) -> Vec<&'a Parked> {
+    let mut listed: Vec<&Parked> = parked.iter().rev().filter(|p| p.home == *home).collect();
+    listed.sort_by_key(|p| std::cmp::Reverse(p.saved));
+    listed
+}
+
+/// Names `parked` `name`, trimmed, as the user's own; an empty one changes nothing.
+pub(super) fn rename(parked: &mut Parked, name: &str) -> bool {
+    let name = name.trim();
+    if name.is_empty() {
+        return false;
+    }
+    parked.name = name.to_string();
+    parked.renamed = true;
+    true
+}
+
 /// What `session` of `home` keeps as it is saved for later at `saved`.
 pub(super) fn record(home: Home, session: &Session, screen: String, saved: u64) -> Parked {
     let folder = (session.agent_folder.as_deref().and_then(keepable))
@@ -67,7 +105,7 @@ pub(super) fn record(home: Home, session: &Session, screen: String, saved: u64) 
         .or_else(|| session.start.as_deref().and_then(keepable));
     Parked {
         home,
-        name: session.named().to_string(),
+        name: label(&session.name, &session.title, &session.shell, &session.args),
         renamed: !session.name.is_empty(),
         folder,
         shell: session.shell.clone(),
@@ -188,6 +226,41 @@ impl Workspace {
                 }
             }
             Err(error) => notice("et.parked.resume_failed", error, window, cx),
+        }
+    }
+
+    /// Asks what saved tab `parked` should be called.
+    pub(super) fn ask_rename_parked(
+        &mut self,
+        parked: Parked,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let field = cx.new(|cx| {
+            let mut input = TextInput::new(window, cx);
+            input.set_text(parked.name.clone(), cx);
+            input
+        });
+        log::debug!("app: saved tab {:?} asks for a name", parked.name);
+        self.asking = Some(Asking::RenameParked { parked, field });
+        cx.notify();
+    }
+
+    /// Names saved tab `parked` `name`; an empty name keeps the one it had.
+    pub(super) fn name_parked(&mut self, parked: &Parked, name: &str, cx: &mut Context<Self>) {
+        let Some(kept) = self.parked.iter_mut().find(|kept| *kept == parked) else {
+            log::debug!("app: the saved tab renamed is gone");
+            return;
+        };
+        if rename(kept, name) {
+            log::info!("app: saved tab {:?} is named {:?}", parked.name, kept.name);
+            self.dirty(cx);
+            cx.notify();
+        } else {
+            log::info!(
+                "app: saved tab {:?} keeps its name: the new one is empty",
+                parked.name
+            );
         }
     }
 

@@ -117,3 +117,54 @@ fn past_fifty_the_oldest_go() {
     assert!(kept.iter().all(|p| !oldest.contains(&p.saved)));
     assert_eq!(cap(&mut kept), 0);
 }
+
+#[test]
+fn a_home_lists_its_own_saved_tabs_newest_first() {
+    let at = |saved, name: &str, home: &Home| Parked {
+        saved,
+        name: name.into(),
+        home: home.clone(),
+        ..parked(None)
+    };
+    let (tree, other) = (parked(None).home, Home::Others);
+    let kept = vec![
+        at(10, "old", &tree),
+        at(30, "new", &tree),
+        at(20, "elsewhere", &other),
+        at(30, "tie, saved after", &tree),
+    ];
+    let names: Vec<&str> = of_home(&kept, &tree)
+        .iter()
+        .map(|p| p.name.as_str())
+        .collect();
+    assert_eq!(names, ["tie, saved after", "new", "old"]);
+    assert_eq!(of_home(&kept, &other).len(), 1);
+    assert!(of_home(&[], &tree).is_empty());
+}
+
+#[test]
+fn a_saved_tab_is_called_by_its_name_title_then_command() {
+    let args = vec!["--resume".to_string(), "x".to_string()];
+    assert_eq!(label(" mine ", "title", "/bin/zsh", &[]), "mine");
+    assert_eq!(
+        label("", "✳ 키오스크 정리", "/bin/zsh", &[]),
+        "✳ 키오스크 정리"
+    );
+    assert_eq!(
+        label("", " ", "/usr/local/bin/claude", &args),
+        "claude --resume x"
+    );
+    assert_eq!(label("", "", "", &[]), crate::identity::name());
+}
+
+#[test]
+fn a_rename_keeps_a_name_and_refuses_an_empty_one() {
+    let mut tab = Parked {
+        renamed: false,
+        ..parked(None)
+    };
+    assert!(!rename(&mut tab, "  "));
+    assert_eq!((tab.name.as_str(), tab.renamed), ("build", false));
+    assert!(rename(&mut tab, " deploy "));
+    assert_eq!((tab.name.as_str(), tab.renamed), ("deploy", true));
+}

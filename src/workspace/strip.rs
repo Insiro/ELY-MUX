@@ -103,6 +103,7 @@ impl Workspace {
             .child(div().flex_1().min_w_0().child(strip))
             .child(plus)
             .child(crate::profiles::button(&workspace, &self.found, cx))
+            .children(self.saved_button(cx))
             .children(more)
     }
 
