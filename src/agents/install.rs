@@ -58,6 +58,15 @@ impl Places {
     }
 }
 
+/// Claude's config folder as a tab's shell holds it: `CLAUDE_CONFIG_DIR`, asked of the login shell when this process lacks it, else `~/.claude`.
+pub fn claude_home() -> Option<PathBuf> {
+    let named = std::env::var_os("CLAUDE_CONFIG_DIR").filter(|value| !value.is_empty());
+    let named = named.or_else(|| shell_named().0);
+    named
+        .map(PathBuf::from)
+        .or_else(|| dirs::home_dir().map(|home| home.join(".claude")))
+}
+
 /// What the login shell names, asked once a run.
 type Named = (Option<std::ffi::OsString>, Option<std::ffi::OsString>);
 

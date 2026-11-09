@@ -67,6 +67,72 @@ impl Workspace {
         self.dirty(cx);
     }
 
+    /// Opens `path` as a tab for Claude Code, in `home` when one holds it, else in the selected one.
+    pub fn open_for_ide(
+        &mut self,
+        (home, path, front): (Option<Home>, PathBuf, bool),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Asked not to come forward, it joins its home's strip unseen, once.
+        if !front {
+            let home = home.unwrap_or_else(|| self.selected.clone());
+            let open = (self.tabs.iter()).any(|tab| {
+                tab.home == home && tab.doc().is_some_and(|doc| doc.read(cx).path() == path)
+            });
+            if !open && path.to_str().is_some() {
+                self.add_doc(path, home, window, cx);
+                self.dirty(cx);
+                cx.notify();
+            }
+            return;
+        }
+        if let Some(home) = home.filter(|home| *home != self.selected) {
+            self.select_home(home, window, cx);
+        }
+        self.open_doc(path, window, cx);
+    }
+
+    /// A diff of Claude Code's as a tab of `home`, else of the selected home, after the tab it shows, unseen: the terminal Claude asks in stays.
+    pub fn open_ide_diff(
+        &mut self,
+        home: Option<Home>,
+        view: Entity<crate::ide::diff::DiffTab>,
+        cx: &mut Context<Self>,
+    ) -> TabId {
+        let home = home.unwrap_or_else(|| self.selected.clone());
+        let back = self.shown.get(&home).copied();
+        let id = TabId(self.next_tab);
+        self.next_tab += 1;
+        log::info!("app: tab {} holds a diff in {home:?}", id.0);
+        let at = back
+            .and_then(|back| self.index(back))
+            .map_or(self.tabs.len(), |at| at + 1);
+        (self.tabs).insert(
+            at,
+            Tab {
+                id,
+                home: home.clone(),
+                body: Body::Diff(view),
+            },
+        );
+        cx.notify();
+        id
+    }
+
+    /// Each document tab's path, and whether it is the one shown.
+    pub fn doc_paths(&self, cx: &App) -> Vec<(PathBuf, bool)> {
+        let shown = self.current_id();
+        (self.tabs.iter())
+            .filter_map(|tab| {
+                Some((
+                    tab.doc()?.read(cx).path().to_path_buf(),
+                    Some(tab.id) == shown,
+                ))
+            })
+            .collect()
+    }
+
     /// A document tab of `path` in `home`, last in the list, out of view.
     pub(super) fn add_doc(
         &mut self,

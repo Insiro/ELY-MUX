@@ -200,9 +200,9 @@ pub(in crate::workspace) fn parts(
     (projects, dormant, selected)
 }
 
-/// A tab as `workspace.json` keeps it: a session where it started, not where it is; a document by its path.
-pub(in crate::workspace) fn saved(body: &Body, cx: &App) -> SavedTab {
-    match body {
+/// A tab as `workspace.json` keeps it: a session where it started, not where it is; a document by its path; a diff never.
+pub(in crate::workspace) fn saved(body: &Body, cx: &App) -> Option<SavedTab> {
+    Some(match body {
         Body::Term(session) => {
             let on = crate::settings::SettingsStore::get(cx).restore_screen;
             let view = session.terminal.read(cx);
@@ -229,7 +229,8 @@ pub(in crate::workspace) fn saved(body: &Body, cx: &App) -> SavedTab {
         Body::Doc(doc) => SavedTab::Doc {
             path: doc.read(cx).path().to_path_buf(),
         },
-    }
+        Body::Diff(_) => return None,
+    })
 }
 
 /// The screen a tab keeps and when: none while the setting is off or an agent runs in it, which resumes its own.

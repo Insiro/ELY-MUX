@@ -256,9 +256,12 @@ impl Workspace {
         let live = self
             .tabs
             .iter()
-            .map(|tab| {
-                let shown = self.shown.get(&tab.home) == Some(&tab.id);
-                (tab.home.clone(), saved(&tab.body, cx), shown)
+            .filter_map(|tab| {
+                let shown = (self.shown.get(&tab.home))
+                    .and_then(|id| self.index(*id))
+                    .and_then(|at| self.tabs[at].kept_shown(cx));
+                let shown = shown == Some(tab.id);
+                Some((tab.home.clone(), saved(&tab.body, cx)?, shown))
             })
             .collect();
         let ended = self

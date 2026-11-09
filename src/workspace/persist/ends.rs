@@ -74,12 +74,16 @@ impl Workspace {
         }
         let home = self.tabs[at].home.clone();
         let index = (self.tabs[..at].iter())
-            .filter(|tab| tab.home == home)
+            .filter(|tab| tab.home == home && (tab.term().is_some() || tab.doc().is_some()))
             .count();
+        // Only a terminal's program ends.
+        let Some(tab) = saved(&self.tabs[at].body, cx) else {
+            return;
+        };
         let end = Ended {
             at: Instant::now(),
             shown: self.shown.get(&home) == Some(&id),
-            tab: saved(&self.tabs[at].body, cx),
+            tab,
             home,
             index,
         };

@@ -190,6 +190,7 @@ impl Hooks {
 pub fn pane(launch: &mut Launch, cx: &App) -> String {
     let pane = claude::new_id();
     launch.env.push((PANE.into(), pane.clone()));
+    crate::ide::env(launch, cx);
     // The spool waits only while the settings track agents.
     let on = crate::settings::SettingsStore::get(cx).agent_hooks;
     if let Some(hooks) = cx.try_global::<Hooks>().filter(|_| on) {

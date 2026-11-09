@@ -182,6 +182,28 @@ impl Workspace {
         self.projects.iter().find(|project| project.id == id)
     }
 
+    /// Each project's folder and worktree with its home, for Claude Code's lock and its files.
+    pub fn ide_homes(&self) -> Vec<(PathBuf, Home)> {
+        let home = |project: &PathBuf, path: PathBuf| {
+            let tree = Home::Tree {
+                project: project.clone(),
+                path: path.clone(),
+            };
+            (path, tree)
+        };
+        (self.projects.iter())
+            .flat_map(|project| {
+                let trees = project
+                    .paths()
+                    .into_iter()
+                    .filter(|path| *path != project.folder);
+                std::iter::once(project.folder.clone())
+                    .chain(trees)
+                    .map(|path| home(&project.folder, path))
+            })
+            .collect()
+    }
+
     /// The home `folder` belongs to among the projects and their worktrees.
     pub(super) fn home_for(&self, folder: &Path) -> Home {
         let projects: Vec<(PathBuf, Vec<PathBuf>)> = self

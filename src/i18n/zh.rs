@@ -354,6 +354,7 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ),
     ("et.git.as_tree", "以树形显示"),
     ("et.git.as_list", "以列表显示"),
+    ("et.git.open_file", "打开文件"),
     ("et.clipboard.title", "有程序想读取剪贴板"),
     ("et.clipboard.named", "{name} 想读取：{types}"),
     ("et.clipboard.unnamed", "此会话中的程序想读取：{types}"),
