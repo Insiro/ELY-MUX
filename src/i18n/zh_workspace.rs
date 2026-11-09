@@ -55,8 +55,11 @@ pub const MESSAGES: &[(&str, &str)] = &[
         "显示时每 10 分钟运行 codex app-server，失败则查询 ChatGPT",
     ),
     ("et.usage.summary", "项目栏中的摘要"),
-    ("et.usage.summary_hint", "在栏底显示 5 小时与每周用量"),
-    ("et.panel.usage", "用量"),
+    (
+        "et.usage.summary_hint",
+        "在栏底显示 5 小时与每周用量，点击查看详情；关闭后窗口不再显示用量，此处的开关仍在",
+    ),
+    ("et.usage.summary_empty", "用量"),
     ("et.usage.claude_title", "Claude"),
     ("et.usage.codex_title", "Codex"),
     (
@@ -91,7 +94,7 @@ pub const MESSAGES: &[(&str, &str)] = &[
         "令牌：会话 {total}（缓存 {cached}）· 上一轮 {last}",
     ),
     ("et.usage.context", "上下文 {percent}%"),
-    ("et.usage.summary_tip", "智能体用量；点击显示用量标签页"),
+    ("et.usage.summary_tip", "智能体用量；点击查看详情"),
     ("et.usage.from_api", "来自 API"),
     ("et.usage.from_statusline", "来自 statusLine"),
     ("et.usage.from_appserver", "来自 codex app-server"),

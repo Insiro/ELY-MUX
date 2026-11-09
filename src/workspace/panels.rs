@@ -210,7 +210,7 @@ mod tests {
         let b_git = panel(PanelTab::Git, None);
         let back = swap(&mut kept, b.clone(), b_git, &a);
         assert_eq!(back, Some(panel(PanelTab::Files, Some("/p/README.md"))));
-        let back = swap(&mut kept, a, panel(PanelTab::Usage, None), &b);
+        let back = swap(&mut kept, a, panel(PanelTab::Files, None), &b);
         assert_eq!(back, Some(panel(PanelTab::Git, None)));
     }
 

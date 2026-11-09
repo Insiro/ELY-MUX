@@ -377,6 +377,19 @@ fn a_file_from_before_panels_loads_with_none() {
 }
 
 #[test]
+fn a_usage_tab_from_before_loads_as_git() {
+    let folder = folder("ws-usage-tab");
+    let path = folder.join("workspace.json");
+    let text = json(|_| {}).replace(r#""tab":"files""#, r#""tab":"usage""#);
+    assert!(text.contains(r#""tab":"usage""#), "{text}");
+    fs::write(&path, text).expect("writes");
+    let mut read = state(None);
+    read.panels[0].tab = Some(crate::settings::PanelTab::Git);
+    assert_eq!(load(&path).expect("loads"), Loaded::Ok(read));
+    fs::remove_dir_all(folder).expect("cleanup");
+}
+
+#[test]
 fn a_relative_panel_path_is_corrupt() {
     let mut bad = state(None);
     bad.panels[0].open = vec!["src".into()];

@@ -10,18 +10,24 @@ use gpui::{Context, Focusable, ParentElement, Styled, Window, div};
 use super::Workspace;
 use crate::settings::{PanelTab, SettingsStore};
 
+/// The right column's switch: each segment's value, its word's key and its tab.
+pub(super) const TABS: [(&str, &str, PanelTab); 2] = [
+    ("git", "et.panel.git", PanelTab::Git),
+    ("files", "et.panel.files", PanelTab::Files),
+];
+
 impl Workspace {
     pub(super) fn panel_tabs(&self, cx: &Context<Self>) -> SegmentedControl {
-        let chosen = match self.tab {
-            PanelTab::Git => "git",
-            PanelTab::Files => "files",
-            PanelTab::Usage => "usage",
-        };
+        let chosen = TABS
+            .iter()
+            .find(|(_, _, tab)| *tab == self.tab)
+            .map_or("git", |(value, _, _)| *value);
         let (workspace, shown) = (cx.entity(), cx.entity());
-        SegmentedControl::new("panel-tab", chosen)
-            .segment("git", text(cx, "et.panel.git", &[]), None)
-            .segment("files", text(cx, "et.panel.files", &[]), None)
-            .segment("usage", text(cx, "et.panel.usage", &[]), None)
+        TABS.iter()
+            .fold(
+                SegmentedControl::new("panel-tab", chosen),
+                |control, (value, key, _)| control.segment(*value, text(cx, key, &[]), None),
+            )
             .size(ControlSize::Sm)
             .on_change(move |value, window, cx| {
                 shown.update(cx, |this, cx| this.show_tab(value, window, cx))

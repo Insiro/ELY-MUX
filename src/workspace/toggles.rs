@@ -35,11 +35,11 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let panel = match value.as_ref() {
-            "git" => PanelTab::Git,
-            "files" => PanelTab::Files,
-            "usage" => PanelTab::Usage,
-            other => unreachable!("app: no {other} tab"),
+        let Some(&(_, _, panel)) = super::panel::TABS
+            .iter()
+            .find(|(name, _, _)| *name == value.as_ref())
+        else {
+            unreachable!("app: no {value} tab")
         };
         self.turn_tab(panel, window, cx);
         if SettingsStore::get(cx).panel == panel {
