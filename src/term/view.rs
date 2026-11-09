@@ -36,6 +36,7 @@ use super::{
     marks::Mark,
     mouse::MouseMode,
     paint,
+    paths::Paths,
     pointer::Pointer,
     pty::{Events, Pty, PtyEvent, config, fit},
     reports::Notices,
@@ -66,6 +67,8 @@ pub enum TerminalEvent {
     Dragged(SharedString),
     /// An OSC 133 mark, which a Claude tab's watch hears.
     Marked(crate::projects::claude::Heard),
+    /// A file its text names was pressed, and the line it points at.
+    Open(PathBuf, Option<u32>),
 }
 
 /// A program on a pseudo-terminal, drawn cell by cell in the theme and font the settings choose.
@@ -81,6 +84,7 @@ pub struct TerminalView {
     /// The cell the cursor heads for; a new one starts a glide.
     target: Option<(usize, usize)>,
     pub(super) pointer: Pointer,
+    pub(super) paths: Paths,
     /// The mouse mode, as the tap follows it.
     pub(super) mouse: MouseMode,
     /// Kitty graphics' textures.
@@ -174,6 +178,7 @@ impl TerminalView {
             glide: None,
             target: None,
             pointer: Pointer::default(),
+            paths: Paths::default(),
             mouse: MouseMode::default(),
             pictures: Pictures::default(),
             #[cfg(windows)]
@@ -358,17 +363,7 @@ impl Render for TerminalView {
             .pointer
             .hover
             .and_then(|_| self.pointer.hovered(window.mouse_position(), self.size))
-            .and_then(|(column, row)| {
-                super::links::hit_at(
-                    &term,
-                    alacritty_terminal::index::Point::new(
-                        alacritty_terminal::index::Line(
-                            row as i32 - term.grid().display_offset() as i32,
-                        ),
-                        alacritty_terminal::index::Column(column),
-                    ),
-                )
-            });
+            .and_then(|cell| self.paths.hover(&term, cell, cx));
         let shown = frame(&term, &ink, &lit, link.as_ref());
         let mut graphics = self.pty.graphics();
         // Only a drawn session ticks; a hidden one pauses.

@@ -11,7 +11,10 @@ use alacritty_terminal::{
 use ely_gpui_component::terminal::{Target, links};
 use gpui::SharedString;
 
-use super::prompts;
+use super::{
+    paths::{self, Named},
+    prompts,
+};
 
 /// Auto-detected URLs need a complete token within both budgets.
 const URL_CELLS: usize = 4096;
@@ -66,7 +69,20 @@ pub(super) fn hit_at<T>(term: &Term<T>, point: Point) -> Option<RangeInclusive<P
         }
         return Some(first..=last);
     }
-    let (_, bytes, mut cell) = url_at(term, point)?;
+    let (_, bytes, start) = url_at(term, point)?;
+    cells(term, start, bytes)
+}
+
+/// A path's name and line in the token at `point`, and its cells; whether it names a file is the caller's to learn.
+pub(super) fn path_at<T>(term: &Term<T>, point: Point) -> Option<(Named, RangeInclusive<Point>)> {
+    let (text, at, start) = text_at(term, character_at(term, point))?;
+    let (bytes, named) = paths::parse(&text, at)?;
+    Some((named, cells(term, start, bytes)?))
+}
+
+/// The cells that hold `bytes` of the token text starting at `cell`.
+fn cells<T>(term: &Term<T>, mut cell: Point, bytes: Range<usize>) -> Option<RangeInclusive<Point>> {
+    let grid = term.grid();
     let (mut byte, mut first) = (0, None);
     for _ in 0..URL_CELLS {
         let content = &grid[cell];
@@ -143,7 +159,8 @@ fn token<T>(term: &Term<T>, point: Point) -> Option<RangeInclusive<Point>> {
     Some(first..=last)
 }
 
-fn url_at<T>(term: &Term<T>, point: Point) -> Option<(SharedString, Range<usize>, Point)> {
+/// The text of the token at `point`, the byte `point` starts at, and the token's first cell.
+fn text_at<T>(term: &Term<T>, point: Point) -> Option<(String, usize, Point)> {
     let grid = term.grid();
     let token = token(term, point)?;
     let mut cell = *token.start();
@@ -167,10 +184,15 @@ fn url_at<T>(term: &Term<T>, point: Point) -> Option<(SharedString, Range<usize>
         }
         cell = cell.add(term, Boundary::Grid, 1);
     }
+    Some((text, at, *token.start()))
+}
+
+fn url_at<T>(term: &Term<T>, point: Point) -> Option<(SharedString, Range<usize>, Point)> {
+    let (text, at, start) = text_at(term, point)?;
     links(&text)
         .into_iter()
         .find_map(|(bytes, target)| match target {
-            Target::Url(url) if bytes.contains(&at) => Some((url, bytes, *token.start())),
+            Target::Url(url) if bytes.contains(&at) => Some((url, bytes, start)),
             _ => None,
         })
 }

@@ -145,11 +145,15 @@ impl TerminalView {
                 self.pty.pid
             );
         } else if event.button == MouseButton::Left && opens {
-            let link = link_at(&self.pty.term.lock(), point);
+            let term = self.pty.term.lock();
+            let link = link_at(&term, point);
+            let path = link.is_none().then(|| self.paths.pressed(&term, point));
+            drop(term);
             if let Some(link) = link {
-                log::info!("terminal {}: opens {link}", self.pty.pid);
-                cx.open_url(&link);
-                return;
+                return self.open_link(link, cx);
+            }
+            if let Some(named) = path.flatten() {
+                return self.open_path(named, cx);
             }
         }
         if tracking != Tracking::Off {

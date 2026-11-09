@@ -205,6 +205,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> TabId {
         let terminal = cx.new(|cx| TerminalView::new(pty, events, window, cx));
+        terminal.update(cx, |view, _| view.set_folder(launch.cwd.clone()));
         let id = terminal.entity_id();
         let events = cx.subscribe_in(&terminal, window, move |this, _, event, window, cx| {
             this.session_event(id, event, window, cx)
