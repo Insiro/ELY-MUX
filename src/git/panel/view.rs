@@ -266,27 +266,38 @@ impl Render for GitPanel {
             .on_amend(move |on, _, cx| flip.update(cx, |panel, cx| panel.set_amend(on, cx)))
             .on_commit(move |_, cx| commit.update(cx, |panel, cx| panel.commit(cx)));
         let recent = self.commit_list(commits, graph, cx);
-        let body = ScrollArea::new("git-body")
+        // Changes and commits take half the height each.
+        let changes_area = ScrollArea::new("git-changes-scroll")
             .vertical()
             .flex_1()
             .min_h_0()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .children(cut(repo).map(|(listed, total)| {
-                let (listed, total) = (listed.to_string(), total.to_string());
-                let counts = [("listed", listed.as_str()), ("total", total.as_str())];
-                Caption::new(text(cx, "et.git.listed", &counts)).px_2()
-            }))
-            .children(self.merge_banner(repo, cx))
-            .child(changes)
-            .children(self.amend_warning(repo, cx))
-            .child(message)
-            .children(recent.is_some().then(|| self.commits_heading(repo, cx)))
-            .children(recent);
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .children(cut(repo).map(|(listed, total)| {
+                        let (listed, total) = (listed.to_string(), total.to_string());
+                        let counts = [("listed", listed.as_str()), ("total", total.as_str())];
+                        Caption::new(text(cx, "et.git.listed", &counts)).px_2()
+                    }))
+                    .child(changes),
+            );
+        let history = recent.map(|recent| {
+            ScrollArea::new("git-commits-scroll")
+                .vertical()
+                .flex_1()
+                .min_h_0()
+                .child(recent)
+        });
         root.child(branch)
             .children(error)
-            .child(body)
+            .children(self.merge_banner(repo, cx))
+            .child(changes_area)
+            .children(self.amend_warning(repo, cx))
+            .child(message)
+            .children(history.is_some().then(|| self.commits_heading(repo, cx)))
+            .children(history)
             .children(self.commit_dialog(cx))
             .children(self.diff_dialog(cx))
             .children(self.discard_dialog(cx))
