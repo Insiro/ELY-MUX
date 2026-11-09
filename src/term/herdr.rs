@@ -12,7 +12,7 @@ use serde::Deserialize;
 
 use super::{
     status::{HERDR, Record, State},
-    view::{TerminalEvent, TerminalView},
+    view::TerminalView,
 };
 
 #[cfg(unix)]
@@ -132,7 +132,7 @@ pub fn follow(cx: &mut Context<TerminalView>) -> Task<()> {
                 if still {
                     view.agents(&agents, cx);
                     if let Some(folder) = report.clone() {
-                        cx.emit(TerminalEvent::Folder(folder));
+                        view.moved(folder, cx);
                     }
                 }
                 still

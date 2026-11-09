@@ -19,6 +19,12 @@ impl Workspace {
             self.claude_marked(index, *mark, window, cx);
             return;
         }
+        if let TerminalEvent::Open(path, line) = event {
+            if let Some(line) = line {
+                log::debug!("app: {} opens at its top, not line {line}", path.display());
+            }
+            return self.open_doc(path.clone(), window, cx);
+        }
         let tab = self.tabs[index].id;
         let shown = self.current_id() == Some(tab);
         let Some(session) = self.tabs[index].term_mut() else {
@@ -50,7 +56,10 @@ impl Workspace {
                 log::debug!("app: hidden tab {} waits", tab.0);
                 session.waiting = true;
             }
-            TerminalEvent::Shows(_) | TerminalEvent::Ended(_) | TerminalEvent::Marked(_) => {}
+            TerminalEvent::Shows(_)
+            | TerminalEvent::Ended(_)
+            | TerminalEvent::Marked(_)
+            | TerminalEvent::Open(..) => {}
             TerminalEvent::Dragged(key) => {
                 if !shown {
                     return;

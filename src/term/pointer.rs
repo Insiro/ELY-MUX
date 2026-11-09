@@ -145,10 +145,16 @@ impl TerminalView {
                 self.pty.pid
             );
         } else if event.button == MouseButton::Left && opens {
-            let link = link_at(&self.pty.term.lock(), point);
+            let term = self.pty.term.lock();
+            let link = link_at(&term, point);
+            let press = link
+                .is_none()
+                .then(|| self.paths.pressed(&term, point, std::time::Instant::now()));
+            drop(term);
             if let Some(link) = link {
-                log::info!("terminal {}: opens {link}", self.pty.pid);
-                cx.open_url(&link);
+                return self.open_link(link, cx);
+            }
+            if press.is_some_and(|press| self.press_path(press, cx)) {
                 return;
             }
         }

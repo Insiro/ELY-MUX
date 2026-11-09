@@ -19,6 +19,7 @@ mod marks;
 pub mod mouse;
 mod notify;
 mod paint;
+mod paths;
 mod pointer;
 #[cfg(windows)]
 mod procs;
