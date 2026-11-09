@@ -140,10 +140,10 @@ fn links_go_before_paths() {
     );
 }
 
-fn hover(path: &str) -> Ask {
-    Ask {
+fn start(path: &str, serial: u64) -> Start {
+    Start {
         path: path.into(),
-        want: Want::Hover,
+        serial,
     }
 }
 
@@ -154,144 +154,165 @@ fn cells() -> RangeInclusive<Point> {
 #[test]
 fn one_check_flies_and_the_newest_waits() {
     let mut paths = Paths::new(None);
-    assert_eq!(paths.request(hover("/a")), Some(hover("/a")));
-    assert_eq!(paths.request(hover("/a")), None, "the same path asks once");
-    assert_eq!(paths.request(hover("/b")), None);
-    assert_eq!(paths.request(hover("/c")), None, "/c replaces /b");
     let now = Instant::now();
-    assert_eq!(paths.settle(true, now), (Act::Redraw, Some(hover("/c"))));
-    assert_eq!(paths.settle(false, now), (Act::Redraw, None));
+    assert_eq!(paths.request("/a".into(), now), Some(start("/a", 1)));
     assert_eq!(
-        paths.request(hover("/d")),
-        Some(hover("/d")),
-        "none in flight"
+        paths.request("/a".into(), now),
+        None,
+        "the same path asks once"
     );
+    assert_eq!(paths.request("/b".into(), now), None);
+    assert_eq!(paths.request("/c".into(), now), None, "/c replaces /b");
+    assert_eq!(paths.settle(1, true, now), (true, Some(start("/c", 2))));
+    assert_eq!(paths.settle(2, false, now), (true, None));
+    assert_eq!(paths.request("/d".into(), now), Some(start("/d", 3)));
 }
 
 #[test]
-fn a_press_waiting_outlives_later_hovers() {
+fn a_new_folder_drops_the_check_waiting() {
     let mut paths = Paths::new(None);
-    paths.request(hover("/a"));
-    let press = Ask {
-        path: "/b".into(),
-        want: Want::Open(Some(4)),
-    };
-    assert_eq!(paths.request(press.clone()), None);
-    assert_eq!(paths.request(hover("/c")), None);
     let now = Instant::now();
-    assert_eq!(paths.settle(false, now), (Act::Redraw, Some(press)));
-    assert_eq!(
-        paths.settle(true, now),
-        (Act::Open("/b".into(), Some(4)), None)
-    );
-}
-
-#[test]
-fn a_press_on_the_path_in_flight_takes_its_answer() {
-    let mut paths = Paths::new(None);
-    paths.request(hover("/a"));
-    let press = Ask {
-        path: "/a".into(),
-        want: Want::Open(None),
-    };
-    assert_eq!(paths.request(press), None);
-    assert_eq!(
-        paths.settle(true, Instant::now()),
-        (Act::Open("/a".into(), None), None)
-    );
+    paths.request("/a".into(), now);
+    paths.request("/b".into(), now);
+    paths.report("/elsewhere".into());
+    assert_eq!(paths.settle(1, true, now), (true, None));
 }
 
 #[test]
 fn an_answer_redraws_only_when_it_changes_and_is_asked_again_once_stale() {
     let mut paths = Paths::new(None);
-    let start = Instant::now();
-    let (shown, ask) = paths.hover_at("/a".into(), cells(), start);
-    assert_eq!((shown, ask), (None, Some(hover("/a"))));
-    assert_eq!(paths.settle(true, start), (Act::Redraw, None));
-    let (shown, ask) = paths.hover_at("/a".into(), cells(), start + FRESH / 2);
-    assert_eq!((shown, ask), (Some(cells()), None), "fresh: no check");
-    let stale = start + FRESH;
-    let (shown, ask) = paths.hover_at("/a".into(), cells(), stale);
+    let t0 = Instant::now();
     assert_eq!(
-        (shown, ask),
-        (Some(cells()), Some(hover("/a"))),
+        paths.hover_at("/a".into(), cells(), t0),
+        (None, Some(start("/a", 1)))
+    );
+    assert_eq!(paths.settle(1, true, t0), (true, None));
+    let half = t0 + FRESH / 2;
+    assert_eq!(
+        paths.hover_at("/a".into(), cells(), half),
+        (Some(cells()), None)
+    );
+    let stale = t0 + FRESH;
+    let (shown, again) = paths.hover_at("/a".into(), cells(), stale);
+    assert_eq!(
+        (shown, again),
+        (Some(cells()), Some(start("/a", 2))),
         "the old answer stands"
     );
-    assert_eq!(paths.settle(true, stale), (Act::Nothing, None), "unchanged");
-    paths.hover_at("/a".into(), cells(), stale + FRESH);
-    assert_eq!(paths.settle(false, stale + FRESH), (Act::Redraw, None));
+    assert_eq!(paths.settle(2, true, stale), (false, None), "unchanged");
+}
+
+#[test]
+fn a_check_past_its_deadline_frees_the_flight_and_backs_off() {
+    let mut paths = Paths::new(None);
+    let t0 = Instant::now();
+    paths.request("/hung".into(), t0);
+    paths.request("/next".into(), t0);
+    assert_eq!(paths.expire(1, t0), (true, Some(start("/next", 2))));
+    assert_eq!(
+        paths.settle(1, true, t0),
+        (false, None),
+        "a late answer is no answer"
+    );
+    assert_eq!(
+        paths.request("/hung".into(), t0 + FRESH),
+        None,
+        "backing off"
+    );
+    assert_eq!(paths.hover_at("/hung".into(), cells(), t0 + FRESH).0, None);
+    paths.settle(2, false, t0);
+    assert_eq!(
+        paths.request("/hung".into(), t0 + BACKOFF),
+        Some(start("/hung", 3))
+    );
+}
+
+#[test]
+fn stuck_checks_stop_new_ones() {
+    let mut paths = Paths::new(None);
+    let now = Instant::now();
+    paths.stuck.store(STUCK, Ordering::Release);
+    assert_eq!(paths.request("/a".into(), now), None);
+    assert_eq!(paths.request("/a".into(), now), None);
+    paths.stuck.store(STUCK - 1, Ordering::Release);
+    assert_eq!(paths.request("/a".into(), now), Some(start("/a", 1)));
 }
 
 #[test]
 fn answers_clear_once_full() {
     let mut paths = Paths::new(None);
     let now = Instant::now();
-    for index in 0..KEPT {
-        paths.request(hover(&format!("/{index}")));
-        paths.settle(true, now);
+    for index in 0..KEPT as u64 {
+        paths.request(format!("/{index}").into(), now);
+        paths.settle(index + 1, true, now);
     }
     assert_eq!(paths.known.len(), KEPT);
-    paths.request(hover("/0"));
-    paths.settle(true, now);
-    assert_eq!(paths.known.len(), KEPT, "a known path replaces itself");
-    paths.request(hover("/new"));
-    paths.settle(true, now);
+    paths.request("/new".into(), now);
+    paths.settle(KEPT as u64 + 1, true, now);
     assert_eq!(paths.known.len(), 1);
 }
 
 #[cfg(unix)]
 #[test]
-fn a_press_opens_fresh_files_and_checks_the_rest() {
+fn a_press_opens_a_known_file_and_otherwise_goes_on_and_checks() {
     let term = parsed("see a/b.rs:3 x");
     let mut paths = Paths::new(None);
     paths.report("/work".into());
-    let now = Instant::now();
-    assert_eq!(paths.pressed(&term, at(0, 1), now), Press::Pass, "a word");
-    let ask = Ask {
-        path: "/work/a/b.rs".into(),
-        want: Want::Open(Some(3)),
-    };
-    assert_eq!(paths.pressed(&term, at(0, 5), now), Press::Wait(Some(ask)));
+    let t0 = Instant::now();
     assert_eq!(
-        paths.settle(true, now),
-        (Act::Open("/work/a/b.rs".into(), Some(3)), None)
+        paths.pressed(&term, at(0, 1), t0),
+        Press::Pass(None),
+        "a word"
     );
+    let first = paths.pressed(&term, at(0, 5), t0);
     assert_eq!(
-        paths.pressed(&term, at(0, 5), now),
-        Press::Open("/work/a/b.rs".into(), Some(3))
+        first,
+        Press::Pass(Some(start("/work/a/b.rs", 1))),
+        "unknown"
     );
-    assert!(matches!(
-        paths.pressed(&term, at(0, 5), now + FRESH),
-        Press::Wait(Some(_))
-    ));
-    paths.settle(false, now + FRESH);
+    paths.settle(1, false, t0);
     assert_eq!(
-        paths.pressed(&term, at(0, 5), now + FRESH),
-        Press::Pass,
-        "fresh: no file"
+        paths.pressed(&term, at(0, 5), t0),
+        Press::Pass(None),
+        "no file"
+    );
+    let stale = t0 + FRESH;
+    assert_eq!(
+        paths.pressed(&term, at(0, 5), stale),
+        Press::Pass(Some(start("/work/a/b.rs", 2)))
+    );
+    paths.settle(2, true, stale);
+    let open = Press::Open("/work/a/b.rs".into(), Some(3));
+    assert_eq!(
+        paths.pressed(&term, at(0, 5), stale + BACKOFF),
+        open,
+        "however old"
     );
 }
 
 #[cfg(unix)]
 #[test]
-fn a_link_opens_a_file_as_a_document_and_a_page_in_the_system() {
+fn a_link_opens_a_known_file_as_a_document_and_all_else_in_the_system() {
     assert_eq!(link_file("file:///tmp/a.md"), Some("/tmp/a.md".into()));
     assert_eq!(link_file("file:///tmp/a.HTML"), None, "a page");
     assert_eq!(link_file("https://a.b/c.md"), None);
     let mut paths = Paths::new(None);
-    let url = "file:///tmp/a.md".to_string();
-    let ask = Ask {
-        path: "/tmp/a.md".into(),
-        want: Want::Link(url.clone()),
-    };
-    paths.request(ask.clone());
     let now = Instant::now();
+    assert_eq!(paths.linked("file:///tmp/a.md"), None, "unknown");
+    paths.request("/tmp/a.md".into(), now);
+    paths.settle(1, false, now);
+    assert_eq!(paths.linked("file:///tmp/a.md"), None, "no file");
+    paths.request("/tmp/a.md".into(), now + FRESH);
+    paths.settle(2, true, now);
+    assert_eq!(paths.linked("file:///tmp/a.md"), Some("/tmp/a.md".into()));
+    paths.request("/tmp/a.html".into(), now);
+    paths.settle(3, true, now);
     assert_eq!(
-        paths.settle(true, now),
-        (Act::Open("/tmp/a.md".into(), None), None)
+        paths.linked("file:///tmp/a.html"),
+        None,
+        "a page, known or not"
     );
-    paths.request(ask);
-    assert_eq!(paths.settle(false, now), (Act::System(url), None));
+    assert_eq!(paths.linked("https://a.b/x"), None);
 }
 
 #[cfg(windows)]

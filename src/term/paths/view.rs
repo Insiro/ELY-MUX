@@ -1,6 +1,14 @@
 //! A terminal's side of the names in its text: underlines, checks off the main thread, opens.
 
-use std::{ops::RangeInclusive, path::PathBuf, time::Instant};
+use std::{
+    ops::RangeInclusive,
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicU8, Ordering},
+    },
+    time::Instant,
+};
 
 use alacritty_terminal::{
     index::{Column, Line, Point},
@@ -8,15 +16,19 @@ use alacritty_terminal::{
 };
 use gpui::Context;
 
-use super::{Act, Ask, Paths, Press, Want, is_file, link_file};
+use super::{DEADLINE, Paths, Press, Start, is_file, link_file};
 use crate::term::{
-    links::{hit_at, path_at},
+    links::{hit_at, link_at, path_at},
     mouse::Tracking,
     view::{TerminalEvent, TerminalView},
 };
 
+const RUNNING: u8 = 0;
+const DONE: u8 = 1;
+const GIVEN_UP: u8 = 2;
+
 impl Paths {
-    /// The cells to underline at screen cell `(column, row)`: a link's, else, unless herdr takes presses, a name's known as a file.
+    /// The cells to underline at screen cell `(column, row)`: a link's, its local file checked, else, unless herdr takes presses, a name's known as a file.
     pub(in crate::term) fn hover<T>(
         &mut self,
         term: &Term<T>,
@@ -26,7 +38,12 @@ impl Paths {
     ) -> Option<RangeInclusive<Point>> {
         let offset = term.grid().display_offset() as i32;
         let point = Point::new(Line(row as i32 - offset), Column(column));
+        let now = Instant::now();
         if let Some(link) = hit_at(term, point) {
+            let file = link_at(term, point).and_then(|url| link_file(&url));
+            if let Some(start) = file.and_then(|path| self.request(path, now)) {
+                check(start, self, cx);
+            }
             return Some(link);
         }
         if herdr {
@@ -34,27 +51,56 @@ impl Paths {
         }
         let (named, cells) = path_at(term, point)?;
         let path = self.resolve(&named.path)?;
-        let (cells, ask) = self.hover_at(path, cells, Instant::now());
-        if let Some(ask) = ask {
-            check(ask, cx);
+        let (cells, start) = self.hover_at(path, cells, now);
+        if let Some(start) = start {
+            check(start, self, cx);
         }
         cells
     }
 }
 
-/// Learns off the main thread whether `ask`'s path is a regular file, then does what it was for and starts the next.
-fn check(ask: Ask, cx: &mut Context<TerminalView>) {
-    cx.spawn(async move |view, cx| {
-        let file = cx
-            .background_executor()
-            .spawn(async move { is_file(&ask.path) })
-            .await;
-        view.update(cx, |view, cx| {
-            let (act, next) = view.paths.settle(file, Instant::now());
-            view.act(act, cx);
-            if let Some(next) = next {
-                check(next, cx);
+/// Learns off the main thread whether `start`'s path is a regular file, giving up past the deadline.
+fn check(start: Start, paths: &Paths, cx: &mut Context<TerminalView>) {
+    let Start { path, serial } = start;
+    let state = Arc::new(AtomicU8::new(RUNNING));
+    let stuck = paths.stuck.clone();
+    let call = cx.background_executor().spawn({
+        let (state, stuck) = (state.clone(), stuck.clone());
+        async move {
+            let file = is_file(&path);
+            if state.swap(DONE, Ordering::AcqRel) == GIVEN_UP {
+                stuck.fetch_sub(1, Ordering::AcqRel);
             }
+            file
+        }
+    });
+    cx.spawn(async move |view, cx| {
+        let file = call.await;
+        view.update(cx, |view, cx| {
+            let ended = view.paths.settle(serial, file, Instant::now());
+            view.checked(ended, cx);
+        })
+        .ok();
+    })
+    .detach();
+    cx.spawn(async move |view, cx| {
+        cx.background_executor().timer(DEADLINE).await;
+        // Counted before it shows given up, so the call's return never counts down first.
+        stuck.fetch_add(1, Ordering::AcqRel);
+        if state
+            .compare_exchange(RUNNING, GIVEN_UP, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            stuck.fetch_sub(1, Ordering::AcqRel);
+            return;
+        }
+        view.update(cx, |view, cx| {
+            log::warn!(
+                "terminal {}: a path check passed {DEADLINE:?}; given up",
+                view.pty.pid
+            );
+            let ended = view.paths.expire(serial, Instant::now());
+            view.checked(ended, cx);
         })
         .ok();
     })
@@ -78,28 +124,28 @@ impl TerminalView {
         self.herdr && self.mouse.tracking != Tracking::Off
     }
 
+    /// A check ended: draws again when its answer changed, and starts the next.
+    fn checked(&mut self, (changed, next): (bool, Option<Start>), cx: &mut Context<Self>) {
+        if changed {
+            cx.notify();
+        }
+        if let Some(next) = next {
+            check(next, &self.paths, cx);
+        }
+    }
+
     /// What a press on a name does: false lets the press go on.
     pub(in crate::term) fn press_path(&mut self, press: Press, cx: &mut Context<Self>) -> bool {
         match press {
-            Press::Pass => return false,
-            Press::Open(path, line) => self.open_path(path, line, cx),
-            Press::Wait(Some(ask)) => check(ask, cx),
-            Press::Wait(None) => log::debug!(
-                "terminal {}: a press waits for the check in flight",
-                self.pty.pid
-            ),
-        }
-        true
-    }
-
-    fn act(&mut self, act: Act, cx: &mut Context<Self>) {
-        match act {
-            Act::Nothing => {}
-            Act::Redraw => cx.notify(),
-            Act::Open(path, line) => self.open_path(path, line, cx),
-            Act::System(url) => {
-                log::info!("terminal {}: {url} names no file; it opens", self.pty.pid);
-                cx.open_url(&url);
+            Press::Pass(start) => {
+                if let Some(start) = start {
+                    check(start, &self.paths, cx);
+                }
+                false
+            }
+            Press::Open(path, line) => {
+                self.open_path(path, line, cx);
+                true
             }
         }
     }
@@ -114,18 +160,14 @@ impl TerminalView {
         cx.emit(TerminalEvent::Open(path, line));
     }
 
-    /// Opens a link: a `file://` one naming a regular file, not a page, as a document; else in the system's app.
+    /// Opens a link: a `file://` one known to name a regular file, not a page, as a document; else in the system's app.
     pub(in crate::term) fn open_link(&mut self, link: String, cx: &mut Context<Self>) {
-        let Some(path) = link_file(&link) else {
-            log::info!("terminal {}: opens {link}", self.pty.pid);
-            return cx.open_url(&link);
-        };
-        let ask = Ask {
-            path,
-            want: Want::Link(link),
-        };
-        if let Some(ask) = self.paths.request(ask) {
-            check(ask, cx);
+        match self.paths.linked(&link) {
+            Some(path) => self.open_path(path, None, cx),
+            None => {
+                log::info!("terminal {}: opens {link}", self.pty.pid);
+                cx.open_url(&link);
+            }
         }
     }
 }
