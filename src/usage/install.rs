@@ -236,6 +236,53 @@ impl Install {
         Ok(Status::Off)
     }
 
+    /// Points Claude's statusLine at this wrapper where it still runs `former`'s, the wrapper under the fork's former name; whether it did.
+    pub fn moved(&self, former: &Install, now: i64) -> anyhow::Result<bool> {
+        let Some(state) = self.kept()? else {
+            return Ok(false);
+        };
+        let (old, new) = (former.command()?, self.command()?);
+        if state.installed != old {
+            return Ok(false);
+        }
+        let (settings, seen) = read(&state.settings)?
+            .with_context(|| format!("usage: {} is missing", state.settings.display()))?;
+        let line = settings.get("statusLine").cloned();
+        let Some(Value::Object(mut line)) = line.filter(|line| command(Some(line)) == Some(&old))
+        else {
+            log::warn!(
+                "usage: {}'s statusLine changed elsewhere; it stays",
+                state.settings.display()
+            );
+            return Ok(false);
+        };
+        let script = self.script();
+        if fs::read_to_string(&script).ok().as_deref() != Some(SCRIPT) {
+            atomic::write(&script, SCRIPT, "usage")?;
+        }
+        private(&script, 0o700)?;
+        line.insert("command".into(), new.clone().into());
+        rewrite(
+            &state.settings,
+            settings,
+            Some(line.into()),
+            seen,
+            now,
+            || {},
+        )?;
+        let state = State {
+            installed: new,
+            ..state
+        };
+        put(&self.state(), &pretty(&serde_json::to_value(&state)?))?;
+        log::info!(
+            "usage: claude statusLine moved from {old} to {} ({})",
+            state.installed,
+            state.settings.display()
+        );
+        Ok(true)
+    }
+
     /// Removes the app's own files; Claude's settings stay untouched.
     pub fn forget(&self) {
         self.remove(&[self.state(), self.inner(), self.data(), self.script()]);

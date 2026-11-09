@@ -289,6 +289,56 @@ pub fn apply(
     }
 }
 
+/// Moves each agent's hook from `old`, the script under the fork's former name, to `script`, only where the agent still runs `old`; whether any did.
+pub fn moved(
+    places: &Places,
+    old: &Path,
+    script: &Path,
+    now: u64,
+    call: &mut Call,
+) -> anyhow::Result<bool> {
+    if cfg!(windows) {
+        return Ok(false);
+    }
+    let holds = |path: &Option<PathBuf>, agent: Agent| -> anyhow::Result<bool> {
+        let Some(path) = path else { return Ok(false) };
+        let text = match fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => {
+                return Err(error)
+                    .with_context(|| format!("agents: cannot read {}", path.display()));
+            }
+        };
+        let Value::Object(mut root) = serde_json::from_str(&text)
+            .with_context(|| format!("agents: {} is not JSON", path.display()))?
+        else {
+            bail!("agents: {} is not a JSON object", path.display());
+        };
+        Ok(!edit(&mut root, &command(old, agent)?, true)?)
+    };
+    let (claude, codex) = (
+        holds(&places.claude, Agent::Claude)?,
+        holds(&places.codex, Agent::Codex)?,
+    );
+    let found = Places {
+        claude: places.claude.clone().filter(|_| claude),
+        codex: places.codex.clone().filter(|_| codex),
+        codex_home: places.codex_home.clone(),
+    };
+    if found.claude.is_none() && found.codex.is_none() {
+        return Ok(false);
+    }
+    apply(&found, old, false, now, call)?;
+    apply(&found, script, true, now, call)?;
+    log::info!(
+        "agents: the hook moved from {} to {}",
+        old.display(),
+        script.display()
+    );
+    Ok(true)
+}
+
 /// Takes our group out of `hooks.json`; Codex keys trust by place, so the hooks after it are trusted again as they were.
 fn remove_codex(path: &Path, command: &str, now: u64, call: &mut Call) -> anyhow::Result<()> {
     let before = codex::listed(call);

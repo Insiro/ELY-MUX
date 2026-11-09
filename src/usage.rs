@@ -175,6 +175,13 @@ pub fn init(cx: &mut App) -> anyhow::Result<()> {
         settings,
         usage: folder()?,
     };
+    let former = install::Install {
+        settings: install.settings.clone(),
+        usage: crate::identity::former::config_dir()?.join("usage"),
+    };
+    if let Err(error) = install.moved(&former, time::now()) {
+        log::warn!("{error:#}");
+    }
     let paths = Paths {
         install,
         codex: codex::home(),

@@ -1,10 +1,10 @@
 [Desktop Entry]
 Type=Application
-Name=ELYTerminal Insiro
+Name=ELY Mux
 Comment=A terminal on GPUI and Ely
 Exec=elyterminal
 X-TerminalArgDir=--working-directory
-Icon=com.insiro.elyterminal
+Icon=com.insiro.elymux
 Terminal=false
 Categories=System;TerminalEmulator;
-StartupWMClass=com.insiro.elyterminal
+StartupWMClass=com.insiro.elymux

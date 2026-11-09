@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use super::{
     Agent, SCRIPT, Spool, Started,
     codex::entries,
-    install::{Places, apply, change, command, edit, verify},
+    install::{Places, apply, change, command, edit, moved, verify},
     parse, write_script,
 };
 
@@ -428,5 +428,50 @@ fn a_new_run_reads_the_spool_from_its_end_and_drops_an_endless_line() {
         1,
         "the long line goes whole, the next reads"
     );
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_hook_under_the_former_name_moves_and_others_stay() {
+    let folder = folder("moved");
+    let (claude, codex) = (folder.join("claude"), folder.join("codex"));
+    fs::create_dir_all(&claude).unwrap();
+    fs::create_dir_all(&codex).unwrap();
+    let hooks = codex.join("hooks.json");
+    let places = Places {
+        claude: Some(claude.join("settings.json")),
+        codex: Some(hooks.clone()),
+        codex_home: None,
+    };
+    let (old, new) = (
+        folder.join("old/ely-hook.sh"),
+        folder.join("new/ely-hook.sh"),
+    );
+    let mut fake = Fake::new(hooks.clone());
+    assert!(!moved(&places, &old, &new, 1, &mut |m, p| fake.call(m, p)).unwrap());
+    apply(&places, &old, true, 1, &mut |m, p| fake.call(m, p)).unwrap();
+    assert!(moved(&places, &old, &new, 2, &mut |m, p| fake.call(m, p)).unwrap());
+    for (path, agent) in [
+        (claude.join("settings.json"), Agent::Claude),
+        (hooks.clone(), Agent::Codex),
+    ] {
+        let text = fs::read_to_string(&path).unwrap();
+        let word = agent.word();
+        assert!(text.contains(&format!("{}' {word}", new.display())));
+        assert!(
+            !text.contains(old.to_str().unwrap()),
+            "{} keeps the old path",
+            path.display()
+        );
+    }
+    let ours = command(&new, Agent::Codex).unwrap();
+    assert!(
+        fake.trusted
+            .values()
+            .any(|hash| *hash == format!("h:{ours}"))
+    );
+    assert!(verify(&places, &new, &mut |m, p| fake.call(m, p)).is_empty());
+    assert!(!moved(&places, &old, &new, 3, &mut |m, p| fake.call(m, p)).unwrap());
     fs::remove_dir_all(folder).unwrap();
 }
