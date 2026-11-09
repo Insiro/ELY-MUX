@@ -13,8 +13,8 @@ use ely_gpui_component::{
     typography::Caption,
 };
 use gpui::{
-    App, Context, Div, FontWeight, IntoElement, ParentElement, Render, SharedString, Styled,
-    Window, div, prelude::FluentBuilder,
+    App, Context, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, Render,
+    SharedString, Styled, Window, div, prelude::FluentBuilder,
 };
 
 use super::{GitPanel, State};
@@ -275,8 +275,9 @@ impl Render for GitPanel {
             .on_amend(move |on, _, cx| flip.update(cx, |panel, cx| panel.set_amend(on, cx)))
             .on_commit(move |_, cx| commit.update(cx, |panel, cx| panel.commit(cx)));
         let recent = self.commit_list(commits, graph, cx);
-        // Changes and commits take half the height each.
-        let changes_area = ScrollArea::new("git-changes-scroll")
+        // Changes and commits share the height as the divider sets it.
+        let share = self.share(cx);
+        let listed = ScrollArea::new("git-changes-scroll")
             .vertical()
             .flex_1()
             .min_h_0()
@@ -293,16 +294,22 @@ impl Render for GitPanel {
                     .child(changes),
             );
         let history = recent.map(|recent| {
-            ScrollArea::new("git-commits-scroll")
+            let list = ScrollArea::new("git-commits-scroll")
                 .vertical()
                 .flex_1()
                 .min_h_0()
-                .child(recent)
+                .child(recent);
+            self.split_area(true, 1.0 - share, list)
         });
-        root.child(branch)
+        let grow = if history.is_some() { share } else { 1.0 };
+        let changes_area = self.split_area(false, grow, listed);
+        let divider = history.is_some().then(|| self.divider(cx));
+        root.on_drag_move(cx.listener(Self::on_split_move))
+            .child(branch)
             .children(error)
             .children(self.merge_banner(repo, cx))
             .child(changes_area)
+            .children(divider)
             .children(self.amend_warning(repo, cx))
             .child(message)
             .children(history.is_some().then(|| self.commits_heading(repo, cx)))

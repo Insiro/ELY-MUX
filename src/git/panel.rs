@@ -21,6 +21,7 @@ mod grouped;
 mod history;
 mod merge;
 mod opened;
+mod split;
 mod sync;
 mod tree;
 mod view;
@@ -125,6 +126,8 @@ pub struct GitPanel {
     /// The commit picked in the list, its files once read.
     picked: Option<commits::Picked>,
     picking: Task<()>,
+    /// The divider between changes and commits.
+    split: split::Split,
     _language: Subscription,
     _settings: Subscription,
 }
@@ -176,6 +179,7 @@ impl GitPanel {
             more: false,
             picked: None,
             picking: Task::ready(()),
+            split: split::Split::default(),
             _language: cx.observe_global::<I18n>(Self::speak),
             _settings: cx.observe_global::<SettingsStore>(|panel, cx| {
                 let tree = SettingsStore::get(cx).git_tree;

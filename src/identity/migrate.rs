@@ -12,7 +12,7 @@ use anyhow::Context as _;
 use super::{NAME, UPSTREAM};
 
 /// Settings keys only the fork knows, which upstream's `deny_unknown_fields` refuses.
-pub const FORK_KEYS: [&str; 10] = [
+pub const FORK_KEYS: [&str; 11] = [
     "claude_prelude",
     "agent_hooks",
     "ide_server",
@@ -22,6 +22,7 @@ pub const FORK_KEYS: [&str; 10] = [
     "codex_live_usage",
     "usage_summary",
     "git_tree",
+    "git_split",
     "panel_scale",
 ];
 

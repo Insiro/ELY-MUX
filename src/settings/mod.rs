@@ -201,6 +201,8 @@ pub struct Settings {
     pub files_menu: bool,
     /// The Git panel groups changes by folder.
     pub git_tree: bool,
+    /// The Git panel's changes area's share of the height it shares with the commits.
+    pub git_split: f32,
     pub show_panel: bool,
     pub panel: PanelTab,
     /// The sessions and right columns' widths, in pixels, as their borders were dragged.
@@ -278,6 +280,7 @@ impl Default for Settings {
             session_menu: true,
             files_menu: false,
             git_tree: false,
+            git_split: 0.5,
             show_panel: true,
             panel: PanelTab::Git,
             sessions_width: 240.0,
@@ -298,6 +301,7 @@ pub const OPACITY: RangeInclusive<f32> = 0.0..=1.0;
 pub const PADDING: RangeInclusive<f32> = 0.0..=64.0;
 pub const SCROLLBACK: RangeInclusive<u32> = 0..=100_000;
 pub const COLUMN: RangeInclusive<f32> = 160.0..=960.0;
+pub const GIT_SPLIT: RangeInclusive<f32> = 0.15..=0.85;
 pub const WINDOW: RangeInclusive<f32> = 100.0..=16384.0;
 pub const ELY_LEFT: RangeInclusive<f32> = 0.0..=16384.0;
 pub const PLACE: RangeInclusive<f32> = -32768.0..=32768.0;
@@ -316,6 +320,7 @@ impl Settings {
         within("scrollback", self.scrollback, &SCROLLBACK)?;
         within("sessions_width", self.sessions_width, &COLUMN)?;
         within("panel_width", self.panel_width, &COLUMN)?;
+        within("git_split", self.git_split, &GIT_SPLIT)?;
         within("window_width", self.window_width, &WINDOW)?;
         within("window_height", self.window_height, &WINDOW)?;
         within("ely_left", self.ely_left, &ELY_LEFT)?;
