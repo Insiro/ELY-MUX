@@ -1,19 +1,17 @@
-//! What a window shows of usage, and the watches that keep it read while shown.
+//! What a window shows of usage, and the watch that keeps it read while shown.
 
 use gpui::{App, AppContext, Context, Entity, Subscription};
 
 use super::Workspace;
 use crate::{
-    settings::PanelTab,
     settings::SettingsStore,
     usage::{Usage, Watch, view::UsageView},
 };
 
-/// The window's watches: the projects column's summary and the Usage tab.
+/// The window's watch: the projects column's summary, whose popup holds the Usage view.
 pub(super) struct Shown {
-    pub(super) tab: Entity<UsageView>,
+    pub(super) view: Entity<UsageView>,
     summary: Option<Watch>,
-    shown: Option<Watch>,
     _usage: Subscription,
 }
 
@@ -27,23 +25,18 @@ impl Shown {
             }
         });
         Self {
-            tab: cx.new(UsageView::new),
+            view: cx.new(UsageView::new),
             summary: None,
-            shown: None,
             _usage: observed,
         }
     }
 
-    /// Holds a watch for each part the settings show.
-    pub(super) fn follow(&mut self, tab: PanelTab, cx: &App) {
+    /// Holds a watch while the summary shows; its popup opens only from it.
+    pub(super) fn follow(&mut self, cx: &App) {
         let settings = SettingsStore::get(cx);
         let summary = settings.show_sessions && settings.usage_summary;
         if summary != self.summary.is_some() {
             self.summary = summary.then(|| Usage::watch(cx));
-        }
-        let shown = settings.show_panel && tab == PanelTab::Usage;
-        if shown != self.shown.is_some() {
-            self.shown = shown.then(|| Usage::watch(cx));
         }
     }
 }

@@ -37,6 +37,16 @@ fn a_file_without_git_tree_lists_changes_flat() {
 }
 
 #[test]
+fn a_usage_panel_from_before_reads_as_git_and_writes_git() {
+    let settings: Settings =
+        serde_json::from_str(r#"{"panel": "usage"}"#).expect("usage reads as a tab");
+    assert_eq!(settings.panel, PanelTab::Git);
+    let text = serde_json::to_string(&settings).expect("encodes");
+    assert!(!text.contains(r#""usage""#), "{text}");
+    assert!(text.contains(r#""panel":"git""#), "{text}");
+}
+
+#[test]
 fn a_backdrop_is_acrylic_unless_named() {
     let settings: Settings = serde_json::from_str("{}").expect("every field has a default");
     assert_eq!(settings.backdrop, Backdrop::Acrylic);

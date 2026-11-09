@@ -297,7 +297,7 @@ impl Render for Workspace {
         self.background.fit(window);
         let now = Instant::now();
         self.tick(now, cx);
-        self.usage.follow(self.tab, cx);
+        self.usage.follow(cx);
         // A page lies over every dialog, so it waits while one asks.
         if let Some(doc) = self.current().and_then(Tab::doc) {
             let allowed = self.asking.is_none();
@@ -410,12 +410,11 @@ impl Render for Workspace {
                             // Below the title bar, clear of Windows' caption buttons.
                             .child(div().flex().justify_center().px_2().pt_2().child(switch))
                             .child(div().flex_none().child(self.folder_actions(cx)))
-                            .children((quiet && tab != PanelTab::Usage).then(caption))
+                            .children(quiet.then(caption))
                             .child(
                                 body(tab == PanelTab::Git).child(self.git.clone().cached(fill())),
                             )
-                            .child(body(tab == PanelTab::Files).child(self.files_body(cx)))
-                            .child(body(tab == PanelTab::Usage).child(self.usage.tab.clone())),
+                            .child(body(tab == PanelTab::Files).child(self.files_body(cx))),
                         cx,
                     )),
             );

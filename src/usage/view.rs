@@ -1,4 +1,4 @@
-//! The Usage tab: each source's windows as meters, their resets and how old the reading is.
+//! The Usage popup: each source's windows as meters, their resets and how old the reading is.
 
 use ely_gpui_component::{
     buttons::Button,
@@ -11,7 +11,7 @@ use ely_gpui_component::{
 };
 use gpui::{
     AnyElement, App, Context, Div, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Window, div,
+    Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Window, div, rems,
 };
 
 use super::{
@@ -23,7 +23,7 @@ use super::{
 };
 use crate::settings::SettingsStore;
 
-/// The tab's body; it draws again only when usage changes.
+/// The popup's body; it draws again only when usage changes.
 pub struct UsageView {
     _usage: Subscription,
 }
@@ -99,7 +99,7 @@ impl Render for UsageView {
             .children(failure(&usage.codex.error));
         div()
             .id("usage-body")
-            .size_full()
+            .max_h(rems(28.))
             .overflow_y_scroll()
             .flex()
             .flex_col()

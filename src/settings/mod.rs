@@ -92,10 +92,11 @@ impl Language {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PanelTab {
+    /// Files written before 2026-11-09 may name the Usage tab, now a popup; they read as Git.
     #[default]
+    #[serde(alias = "usage")]
     Git,
     Files,
-    Usage,
 }
 
 /// Where the background picture paints: the terminal's column or the window below the title bar.

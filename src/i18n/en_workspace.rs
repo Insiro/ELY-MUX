@@ -59,7 +59,7 @@ pub const MESSAGES: &[(&str, &str)] = &[
         "et.usage.summary_hint",
         "5-hour and weekly use at the column's bottom",
     ),
-    ("et.panel.usage", "Usage"),
+    ("et.usage.summary_empty", "Usage"),
     ("et.usage.claude_title", "Claude"),
     ("et.usage.codex_title", "Codex"),
     (
@@ -96,7 +96,7 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("et.usage.context", "context {percent}%"),
     (
         "et.usage.summary_tip",
-        "Agent usage; press to show the Usage tab",
+        "Agent usage; press to show its details",
     ),
     ("et.usage.from_api", "from the API"),
     ("et.usage.from_statusline", "from the statusLine"),

@@ -136,9 +136,7 @@ impl Workspace {
             .children(self.parked_rows(&Home::Others, cx));
         let list = if drags { self.track(list, cx) } else { list };
         let summary = SettingsStore::get(cx).usage_summary;
-        let summary = summary
-            .then(|| crate::usage::summary::element(cx))
-            .flatten();
+        let summary = summary.then(|| crate::usage::summary::element(self.usage.view.clone(), cx));
         div()
             .size_full()
             .flex()
