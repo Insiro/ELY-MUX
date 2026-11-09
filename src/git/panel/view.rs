@@ -266,8 +266,8 @@ impl Render for GitPanel {
             .on_amend(move |on, _, cx| flip.update(cx, |panel, cx| panel.set_amend(on, cx)))
             .on_commit(move |_, cx| commit.update(cx, |panel, cx| panel.commit(cx)));
         let recent = self.commit_list(commits, graph, cx);
-        // The changes and the commits share the height in halves, each scrolling on its own.
-        let changes = ScrollArea::new("git-changes-scroll")
+        // Changes and commits take half the height each.
+        let changes_area = ScrollArea::new("git-changes-scroll")
             .vertical()
             .flex_1()
             .min_h_0()
@@ -281,7 +281,6 @@ impl Render for GitPanel {
                         let counts = [("listed", listed.as_str()), ("total", total.as_str())];
                         Caption::new(text(cx, "et.git.listed", &counts)).px_2()
                     }))
-                    .children(self.merge_banner(repo, cx))
                     .child(changes),
             );
         let history = recent.map(|recent| {
@@ -293,7 +292,8 @@ impl Render for GitPanel {
         });
         root.child(branch)
             .children(error)
-            .child(changes)
+            .children(self.merge_banner(repo, cx))
+            .child(changes_area)
             .children(self.amend_warning(repo, cx))
             .child(message)
             .children(history.is_some().then(|| self.commits_heading(repo, cx)))
