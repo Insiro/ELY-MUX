@@ -5,7 +5,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc,
-        atomic::{AtomicU8, Ordering},
+        atomic::{AtomicU8, AtomicUsize, Ordering},
     },
     time::Instant,
 };
@@ -18,7 +18,7 @@ use gpui::Context;
 
 use super::{DEADLINE, Paths, Press, Start, is_file, link_file};
 use crate::term::{
-    links::{hit_at, link_at, path_at},
+    links::{hit_at, link_at, may_name_file, path_at},
     mouse::Tracking,
     view::{TerminalEvent, TerminalView},
 };
@@ -40,7 +40,10 @@ impl Paths {
         let point = Point::new(Line(row as i32 - offset), Column(column));
         let now = Instant::now();
         if let Some(link) = hit_at(term, point) {
-            let file = link_at(term, point).and_then(|url| link_file(&url));
+            let file = may_name_file(term, point, &link)
+                .then(|| link_at(term, point))
+                .flatten()
+                .and_then(|url| link_file(&url));
             if let Some(start) = file.and_then(|path| self.request(path, now)) {
                 check(start, self, cx);
             }
@@ -59,19 +62,27 @@ impl Paths {
     }
 }
 
+/// Marks a check's call returned as it drops, panicking or not, and counts a given-up one down.
+struct Returned(Arc<AtomicU8>, Arc<AtomicUsize>);
+
+impl Drop for Returned {
+    fn drop(&mut self) {
+        if self.0.swap(DONE, Ordering::AcqRel) == GIVEN_UP {
+            self.1.fetch_sub(1, Ordering::AcqRel);
+        }
+    }
+}
+
 /// Learns off the main thread whether `start`'s path is a regular file, giving up past the deadline.
 fn check(start: Start, paths: &Paths, cx: &mut Context<TerminalView>) {
     let Start { path, serial } = start;
     let state = Arc::new(AtomicU8::new(RUNNING));
     let stuck = paths.stuck.clone();
     let call = cx.background_executor().spawn({
-        let (state, stuck) = (state.clone(), stuck.clone());
+        let returned = Returned(state.clone(), stuck.clone());
         async move {
-            let file = is_file(&path);
-            if state.swap(DONE, Ordering::AcqRel) == GIVEN_UP {
-                stuck.fetch_sub(1, Ordering::AcqRel);
-            }
-            file
+            let _returned = returned;
+            is_file(&path)
         }
     });
     cx.spawn(async move |view, cx| {

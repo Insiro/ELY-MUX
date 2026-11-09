@@ -5,7 +5,7 @@ use std::{
     ops::{Range, RangeInclusive},
     path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, LazyLock,
         atomic::{AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
@@ -24,6 +24,8 @@ const DEADLINE: Duration = Duration::from_secs(1);
 const BACKOFF: Duration = Duration::from_secs(60);
 /// Checks given up but still running past which none starts.
 const STUCK: usize = 4;
+/// Checks given up and still running, across every terminal.
+static STUCK_CHECKS: LazyLock<Arc<AtomicUsize>> = LazyLock::new(Arc::default);
 /// Answers kept; past this they all go.
 const KEPT: usize = 256;
 /// The longest name taken for a path.
@@ -145,7 +147,7 @@ pub struct Paths {
     /// The newest path asked while a check was in flight.
     queued: Option<PathBuf>,
     serial: u64,
-    /// Checks given up whose call has not yet returned.
+    /// Checks given up whose call has not yet returned, the app's.
     pub stuck: Arc<AtomicUsize>,
     /// The stuck checks' hold was logged.
     held: bool,
@@ -153,6 +155,11 @@ pub struct Paths {
 
 impl Paths {
     pub fn new(home: Option<PathBuf>) -> Self {
+        Self::counted(home, STUCK_CHECKS.clone())
+    }
+
+    /// As `new`, its stuck checks counted in `stuck`.
+    fn counted(home: Option<PathBuf>, stuck: Arc<AtomicUsize>) -> Self {
         Self {
             folder: None,
             home,
@@ -160,7 +167,7 @@ impl Paths {
             flight: None,
             queued: None,
             serial: 0,
-            stuck: Arc::default(),
+            stuck,
             held: false,
         }
     }

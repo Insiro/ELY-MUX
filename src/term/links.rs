@@ -73,6 +73,23 @@ pub(super) fn hit_at<T>(term: &Term<T>, point: Point) -> Option<RangeInclusive<P
     cells(term, start, bytes)
 }
 
+/// Whether the link `hit` covers at `point` may name a file: an OSC 8 cell, or a URL whose text starts `file://`.
+pub(super) fn may_name_file<T>(term: &Term<T>, point: Point, hit: &RangeInclusive<Point>) -> bool {
+    let grid = term.grid();
+    if grid[character_at(term, point)].hyperlink().is_some() {
+        return true;
+    }
+    let mut cell = *hit.start();
+    let mut scheme = String::new();
+    while scheme.len() < 7 && cell <= *hit.end() {
+        if !spacer(&grid[cell]) {
+            scheme.push(grid[cell].c.to_ascii_lowercase());
+        }
+        cell = cell.add(term, Boundary::Grid, 1);
+    }
+    scheme == "file://"
+}
+
 /// A path's name and line in the token at `point`, and its cells; whether it names a file is the caller's to learn.
 pub(super) fn path_at<T>(term: &Term<T>, point: Point) -> Option<(Named, RangeInclusive<Point>)> {
     let (text, at, start) = text_at(term, character_at(term, point))?;

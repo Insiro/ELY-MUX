@@ -140,6 +140,10 @@ fn links_go_before_paths() {
     );
 }
 
+fn fresh() -> Paths {
+    Paths::counted(None, Arc::default())
+}
+
 fn start(path: &str, serial: u64) -> Start {
     Start {
         path: path.into(),
@@ -153,7 +157,7 @@ fn cells() -> RangeInclusive<Point> {
 
 #[test]
 fn one_check_flies_and_the_newest_waits() {
-    let mut paths = Paths::new(None);
+    let mut paths = fresh();
     let now = Instant::now();
     assert_eq!(paths.request("/a".into(), now), Some(start("/a", 1)));
     assert_eq!(
@@ -170,7 +174,7 @@ fn one_check_flies_and_the_newest_waits() {
 
 #[test]
 fn a_new_folder_drops_the_check_waiting() {
-    let mut paths = Paths::new(None);
+    let mut paths = fresh();
     let now = Instant::now();
     paths.request("/a".into(), now);
     paths.request("/b".into(), now);
@@ -180,7 +184,7 @@ fn a_new_folder_drops_the_check_waiting() {
 
 #[test]
 fn an_answer_redraws_only_when_it_changes_and_is_asked_again_once_stale() {
-    let mut paths = Paths::new(None);
+    let mut paths = fresh();
     let t0 = Instant::now();
     assert_eq!(
         paths.hover_at("/a".into(), cells(), t0),
@@ -204,7 +208,7 @@ fn an_answer_redraws_only_when_it_changes_and_is_asked_again_once_stale() {
 
 #[test]
 fn a_check_past_its_deadline_frees_the_flight_and_backs_off() {
-    let mut paths = Paths::new(None);
+    let mut paths = fresh();
     let t0 = Instant::now();
     paths.request("/hung".into(), t0);
     paths.request("/next".into(), t0);
@@ -229,7 +233,7 @@ fn a_check_past_its_deadline_frees_the_flight_and_backs_off() {
 
 #[test]
 fn stuck_checks_stop_new_ones() {
-    let mut paths = Paths::new(None);
+    let mut paths = fresh();
     let now = Instant::now();
     paths.stuck.store(STUCK, Ordering::Release);
     assert_eq!(paths.request("/a".into(), now), None);
@@ -240,7 +244,7 @@ fn stuck_checks_stop_new_ones() {
 
 #[test]
 fn answers_clear_once_full() {
-    let mut paths = Paths::new(None);
+    let mut paths = fresh();
     let now = Instant::now();
     for index in 0..KEPT as u64 {
         paths.request(format!("/{index}").into(), now);
@@ -256,7 +260,7 @@ fn answers_clear_once_full() {
 #[test]
 fn a_press_opens_a_known_file_and_otherwise_goes_on_and_checks() {
     let term = parsed("see a/b.rs:3 x");
-    let mut paths = Paths::new(None);
+    let mut paths = fresh();
     paths.report("/work".into());
     let t0 = Instant::now();
     assert_eq!(
@@ -296,7 +300,7 @@ fn a_link_opens_a_known_file_as_a_document_and_all_else_in_the_system() {
     assert_eq!(link_file("file:///tmp/a.md"), Some("/tmp/a.md".into()));
     assert_eq!(link_file("file:///tmp/a.HTML"), None, "a page");
     assert_eq!(link_file("https://a.b/c.md"), None);
-    let mut paths = Paths::new(None);
+    let mut paths = fresh();
     let now = Instant::now();
     assert_eq!(paths.linked("file:///tmp/a.md"), None, "unknown");
     paths.request("/tmp/a.md".into(), now);
@@ -319,4 +323,18 @@ fn a_link_opens_a_known_file_as_a_document_and_all_else_in_the_system() {
 #[test]
 fn a_file_url_names_a_drive_path() {
     assert_eq!(local("file:///C:/x/y.md"), Some("C:/x/y.md".into()));
+}
+
+#[test]
+fn only_an_osc_8_cell_or_a_file_url_is_looked_up_on_hover() {
+    use crate::term::links::may_name_file;
+
+    let named = |text: &str, point: Point| {
+        let term = parsed(text);
+        let hit = hit_at(&term, point).expect("a link");
+        may_name_file(&term, point, &hit)
+    };
+    assert!(named("\x1b]8;;https://a.b\x07ab\x1b]8;;\x07", at(0, 0)));
+    assert!(named("file:///tmp/a.md", at(0, 3)));
+    assert!(!named("https://a.b/c", at(0, 3)));
 }
