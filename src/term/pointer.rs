@@ -147,13 +147,15 @@ impl TerminalView {
         } else if event.button == MouseButton::Left && opens {
             let term = self.pty.term.lock();
             let link = link_at(&term, point);
-            let path = link.is_none().then(|| self.paths.pressed(&term, point));
+            let press = link
+                .is_none()
+                .then(|| self.paths.pressed(&term, point, std::time::Instant::now()));
             drop(term);
             if let Some(link) = link {
                 return self.open_link(link, cx);
             }
-            if let Some(named) = path.flatten() {
-                return self.open_path(named, cx);
+            if press.is_some_and(|press| self.press_path(press, cx)) {
+                return;
             }
         }
         if tracking != Tracking::Off {

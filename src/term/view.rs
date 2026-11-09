@@ -178,7 +178,7 @@ impl TerminalView {
             glide: None,
             target: None,
             pointer: Pointer::default(),
-            paths: Paths::default(),
+            paths: Paths::new(dirs::home_dir()),
             mouse: MouseMode::default(),
             pictures: Pictures::default(),
             #[cfg(windows)]
@@ -359,11 +359,12 @@ impl Render for TerminalView {
         let lit = self.finder.as_ref().map_or_else(Vec::new, |finder| {
             finder.lit(&term, cx.theme().colors.warning)
         });
+        let herdr = self.herdr_leads();
         let link = self
             .pointer
             .hover
             .and_then(|_| self.pointer.hovered(window.mouse_position(), self.size))
-            .and_then(|cell| self.paths.hover(&term, cell, cx));
+            .and_then(|cell| self.paths.hover(&term, cell, herdr, cx));
         let shown = frame(&term, &ink, &lit, link.as_ref());
         let mut graphics = self.pty.graphics();
         // Only a drawn session ticks; a hidden one pauses.

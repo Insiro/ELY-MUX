@@ -8,7 +8,7 @@ use alacritty_terminal::{
 };
 
 use super::*;
-use crate::term::links::{hit_at, link_at, path_at};
+use crate::term::links::{hit_at, link_at};
 
 fn named(token: &str, at: usize) -> Option<(Range<usize>, Option<u32>, String)> {
     parse(token, at).map(|(bytes, named)| (bytes, named.line, named.path))
@@ -140,26 +140,162 @@ fn links_go_before_paths() {
     );
 }
 
+fn hover(path: &str) -> Ask {
+    Ask {
+        path: path.into(),
+        want: Want::Hover,
+    }
+}
+
+fn cells() -> RangeInclusive<Point> {
+    at(0, 0)..=at(0, 3)
+}
+
+#[test]
+fn one_check_flies_and_the_newest_waits() {
+    let mut paths = Paths::new(None);
+    assert_eq!(paths.request(hover("/a")), Some(hover("/a")));
+    assert_eq!(paths.request(hover("/a")), None, "the same path asks once");
+    assert_eq!(paths.request(hover("/b")), None);
+    assert_eq!(paths.request(hover("/c")), None, "/c replaces /b");
+    let now = Instant::now();
+    assert_eq!(paths.settle(true, now), (Act::Redraw, Some(hover("/c"))));
+    assert_eq!(paths.settle(false, now), (Act::Redraw, None));
+    assert_eq!(
+        paths.request(hover("/d")),
+        Some(hover("/d")),
+        "none in flight"
+    );
+}
+
+#[test]
+fn a_press_waiting_outlives_later_hovers() {
+    let mut paths = Paths::new(None);
+    paths.request(hover("/a"));
+    let press = Ask {
+        path: "/b".into(),
+        want: Want::Open(Some(4)),
+    };
+    assert_eq!(paths.request(press.clone()), None);
+    assert_eq!(paths.request(hover("/c")), None);
+    let now = Instant::now();
+    assert_eq!(paths.settle(false, now), (Act::Redraw, Some(press)));
+    assert_eq!(
+        paths.settle(true, now),
+        (Act::Open("/b".into(), Some(4)), None)
+    );
+}
+
+#[test]
+fn a_press_on_the_path_in_flight_takes_its_answer() {
+    let mut paths = Paths::new(None);
+    paths.request(hover("/a"));
+    let press = Ask {
+        path: "/a".into(),
+        want: Want::Open(None),
+    };
+    assert_eq!(paths.request(press), None);
+    assert_eq!(
+        paths.settle(true, Instant::now()),
+        (Act::Open("/a".into(), None), None)
+    );
+}
+
+#[test]
+fn an_answer_redraws_only_when_it_changes_and_is_asked_again_once_stale() {
+    let mut paths = Paths::new(None);
+    let start = Instant::now();
+    let (shown, ask) = paths.hover_at("/a".into(), cells(), start);
+    assert_eq!((shown, ask), (None, Some(hover("/a"))));
+    assert_eq!(paths.settle(true, start), (Act::Redraw, None));
+    let (shown, ask) = paths.hover_at("/a".into(), cells(), start + FRESH / 2);
+    assert_eq!((shown, ask), (Some(cells()), None), "fresh: no check");
+    let stale = start + FRESH;
+    let (shown, ask) = paths.hover_at("/a".into(), cells(), stale);
+    assert_eq!(
+        (shown, ask),
+        (Some(cells()), Some(hover("/a"))),
+        "the old answer stands"
+    );
+    assert_eq!(paths.settle(true, stale), (Act::Nothing, None), "unchanged");
+    paths.hover_at("/a".into(), cells(), stale + FRESH);
+    assert_eq!(paths.settle(false, stale + FRESH), (Act::Redraw, None));
+}
+
+#[test]
+fn answers_clear_once_full() {
+    let mut paths = Paths::new(None);
+    let now = Instant::now();
+    for index in 0..KEPT {
+        paths.request(hover(&format!("/{index}")));
+        paths.settle(true, now);
+    }
+    assert_eq!(paths.known.len(), KEPT);
+    paths.request(hover("/0"));
+    paths.settle(true, now);
+    assert_eq!(paths.known.len(), KEPT, "a known path replaces itself");
+    paths.request(hover("/new"));
+    paths.settle(true, now);
+    assert_eq!(paths.known.len(), 1);
+}
+
 #[cfg(unix)]
 #[test]
-fn a_press_opens_only_a_path_known_to_name_a_file() {
-    let term = parsed("see a/b.rs:3");
-    let mut paths = Paths {
-        folder: Some("/work".into()),
-        ..Paths::default()
-    };
-    assert_eq!(paths.pressed(&term, at(0, 5)), None, "not known yet");
-    paths
-        .known
-        .insert("/work/a/b.rs".into(), (false, Instant::now()));
-    assert_eq!(paths.pressed(&term, at(0, 5)), None, "no file");
-    paths
-        .known
-        .insert("/work/a/b.rs".into(), (true, Instant::now()));
-    let named = Named {
+fn a_press_opens_fresh_files_and_checks_the_rest() {
+    let term = parsed("see a/b.rs:3 x");
+    let mut paths = Paths::new(None);
+    paths.report("/work".into());
+    let now = Instant::now();
+    assert_eq!(paths.pressed(&term, at(0, 1), now), Press::Pass, "a word");
+    let ask = Ask {
         path: "/work/a/b.rs".into(),
-        line: Some(3),
+        want: Want::Open(Some(3)),
     };
-    assert_eq!(paths.pressed(&term, at(0, 5)), Some(named));
-    assert_eq!(paths.pressed(&term, at(0, 1)), None, "a word, no path");
+    assert_eq!(paths.pressed(&term, at(0, 5), now), Press::Wait(Some(ask)));
+    assert_eq!(
+        paths.settle(true, now),
+        (Act::Open("/work/a/b.rs".into(), Some(3)), None)
+    );
+    assert_eq!(
+        paths.pressed(&term, at(0, 5), now),
+        Press::Open("/work/a/b.rs".into(), Some(3))
+    );
+    assert!(matches!(
+        paths.pressed(&term, at(0, 5), now + FRESH),
+        Press::Wait(Some(_))
+    ));
+    paths.settle(false, now + FRESH);
+    assert_eq!(
+        paths.pressed(&term, at(0, 5), now + FRESH),
+        Press::Pass,
+        "fresh: no file"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_opens_a_file_as_a_document_and_a_page_in_the_system() {
+    assert_eq!(link_file("file:///tmp/a.md"), Some("/tmp/a.md".into()));
+    assert_eq!(link_file("file:///tmp/a.HTML"), None, "a page");
+    assert_eq!(link_file("https://a.b/c.md"), None);
+    let mut paths = Paths::new(None);
+    let url = "file:///tmp/a.md".to_string();
+    let ask = Ask {
+        path: "/tmp/a.md".into(),
+        want: Want::Link(url.clone()),
+    };
+    paths.request(ask.clone());
+    let now = Instant::now();
+    assert_eq!(
+        paths.settle(true, now),
+        (Act::Open("/tmp/a.md".into(), None), None)
+    );
+    paths.request(ask);
+    assert_eq!(paths.settle(false, now), (Act::System(url), None));
+}
+
+#[cfg(windows)]
+#[test]
+fn a_file_url_names_a_drive_path() {
+    assert_eq!(local("file:///C:/x/y.md"), Some("C:/x/y.md".into()));
 }

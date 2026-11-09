@@ -55,8 +55,7 @@ impl TerminalView {
             match event {
                 PtyEvent::Folder(folder) => {
                     self.reports += 1;
-                    self.paths.folder = Some(folder.clone());
-                    cx.emit(TerminalEvent::Folder(folder));
+                    self.moved(folder, cx);
                 }
                 PtyEvent::Term(event) => self.term_event(event, cx),
                 PtyEvent::Mouse(mode) => self.mouse = mode,
