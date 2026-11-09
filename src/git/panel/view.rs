@@ -266,24 +266,46 @@ impl Render for GitPanel {
             .on_amend(move |on, _, cx| flip.update(cx, |panel, cx| panel.set_amend(on, cx)))
             .on_commit(move |_, cx| commit.update(cx, |panel, cx| panel.commit(cx)));
         let recent = self.commit_list(commits, graph, cx);
-        let body = ScrollArea::new("git-body")
+        let changes = ScrollArea::new("git-changes-scroll")
             .vertical()
-            .flex_1()
+            .min_h_0()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .children(cut(repo).map(|(listed, total)| {
+                        let (listed, total) = (listed.to_string(), total.to_string());
+                        let counts = [("listed", listed.as_str()), ("total", total.as_str())];
+                        Caption::new(text(cx, "et.git.listed", &counts)).px_2()
+                    }))
+                    .children(self.merge_banner(repo, cx))
+                    .child(changes),
+            );
+        let history = div()
             .min_h_0()
             .flex()
             .flex_col()
             .gap_2()
-            .children(cut(repo).map(|(listed, total)| {
-                let (listed, total) = (listed.to_string(), total.to_string());
-                let counts = [("listed", listed.as_str()), ("total", total.as_str())];
-                Caption::new(text(cx, "et.git.listed", &counts)).px_2()
-            }))
-            .children(self.merge_banner(repo, cx))
-            .child(changes)
             .children(self.amend_warning(repo, cx))
             .child(message)
             .children(recent.is_some().then(|| self.commits_heading(repo, cx)))
-            .children(recent);
+            .children(recent.map(|recent| {
+                ScrollArea::new("git-commits-scroll")
+                    .vertical()
+                    .flex_auto()
+                    .min_h_0()
+                    .child(recent)
+            }));
+        // Max-content rows share the height evenly; a short one keeps only its own.
+        let body = div()
+            .flex_1()
+            .min_h_0()
+            .grid()
+            .grid_rows_max_content(2)
+            .gap_2()
+            .child(changes)
+            .child(history);
         root.child(branch)
             .children(error)
             .child(body)
