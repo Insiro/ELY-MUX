@@ -48,6 +48,10 @@ static VARIANT: OnceLock<Variant> = OnceLock::new();
 
 /// Reads this run's variant once, before any folder is named; a bad `ELY_MUX_VARIANT` stops the start.
 pub fn init() -> anyhow::Result<Variant> {
+    static READ: OnceLock<Variant> = OnceLock::new();
+    if let Some(read) = READ.get() {
+        return Ok(*read);
+    }
     let named = std::env::var_os(OVERRIDE);
     let variant = read(named.as_deref(), cfg!(target_os = "macos"), || {
         std::env::current_exe().and_then(|exe| exe.canonicalize())
@@ -57,7 +61,7 @@ pub fn init() -> anyhow::Result<Variant> {
         kept == variant,
         "identity: {kept:?} was taken before {OVERRIDE} was read"
     );
-    Ok(variant)
+    Ok(*READ.get_or_init(|| variant))
 }
 
 /// The variant `named` asks for, else, on macOS, the one where `exe` lies; elsewhere Main.
