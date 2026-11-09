@@ -37,6 +37,10 @@ pub(super) enum Asking {
     },
     DeleteParked(crate::projects::store::Parked),
     ParkedScreen(crate::projects::store::Parked),
+    RenameParked {
+        parked: crate::projects::store::Parked,
+        field: Entity<TextInput>,
+    },
 }
 
 impl Workspace {
@@ -108,7 +112,7 @@ impl Workspace {
     }
 
     /// Gives the shown tab the keys again, else the workspace.
-    fn refocus(&self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn refocus(&self, window: &mut Window, cx: &mut Context<Self>) {
         match self.current() {
             Some(tab) => tab.focus(window, cx),
             None => window.focus(&self.focus, cx),
@@ -127,9 +131,10 @@ impl Workspace {
         let submit = cx.entity();
         Some(match self.asking.as_ref()? {
             Asking::RemoveWorktree(removal) => self.removal_dialog(removal, closed, cx)?,
-            asking @ (Asking::Park { .. } | Asking::DeleteParked(_) | Asking::ParkedScreen(_)) => {
-                self.parked_dialog(asking, closed, cx)?
-            }
+            asking @ (Asking::Park { .. }
+            | Asking::DeleteParked(_)
+            | Asking::ParkedScreen(_)
+            | Asking::RenameParked { .. }) => self.parked_dialog(asking, closed, cx)?,
             Asking::RenameTab { id, field } => {
                 let id = *id;
                 PromptDialog::new(

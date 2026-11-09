@@ -1,21 +1,23 @@
-//! Saved tabs as the left column lists them, what a right press on one offers, and their dialogs.
+//! The tab strip's button of the selected home's saved tabs, the popover it opens, and their dialogs.
+
+use std::rc::Rc;
 
 use ely_gpui_component::{
+    buttons::{ButtonVariant, IconButton},
     i18n::text,
     lists::ListItem,
-    menus::{ContextMenu, Menu, MenuItem},
-    overlays::{ConfirmDialog, Dialog},
+    overlays::{ConfirmDialog, Dialog, Popover, PromptDialog},
     primitives::{Icon, IconName},
-    theme::{ActiveTheme, Radius},
+    theme::{ActiveTheme, ControlSize, Radius},
 };
 use gpui::{
-    AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement,
+    AnyElement, App, Context, Entity, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, Window, div,
 };
 
 use super::super::{Asking, Workspace};
 use crate::{
-    projects::{Home, store::Parked},
+    projects::store::Parked,
     term::MONO,
     usage::time::{self, Age},
 };
@@ -32,40 +34,72 @@ pub(super) fn ago(saved: u64, cx: &App) -> String {
     .to_string()
 }
 
+type Close = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// What a saved tab's button does to the workspace.
+type Act = fn(&mut Workspace, Parked, &mut Window, &mut Context<Workspace>);
+
+fn ask(this: &mut Workspace, asking: Asking, cx: &mut Context<Workspace>) {
+    this.asking = Some(asking);
+    cx.notify();
+}
+
 impl Workspace {
-    /// The rows of `home`'s saved tabs, under its own row.
-    pub(in crate::workspace) fn parked_rows(
-        &self,
-        home: &Home,
-        cx: &Context<Self>,
-    ) -> Vec<AnyElement> {
+    /// The button that lists the selected home's saved tabs, while it has any.
+    pub(in crate::workspace) fn saved_button(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let home = self.selected.clone();
+        let listed: Vec<Parked> = super::of_home(&self.parked, &home)
+            .into_iter()
+            .cloned()
+            .collect();
+        if listed.is_empty() {
+            return None;
+        }
+        let count = listed.len();
+        let tooltip = text(cx, "et.parked.list", &[]);
+        let muted = cx.theme().colors.fg_muted;
         let workspace = cx.entity();
-        self.parked
-            .iter()
-            .enumerate()
-            .filter(|(_, parked)| parked.home == *home)
-            .map(|(at, parked)| {
-                let icon = match parked.claude.is_some() || parked.codex.is_some() {
-                    true => IconName::Bot,
-                    false => IconName::Terminal,
-                };
-                let (resume, kept) = (workspace.clone(), parked.clone());
-                let row = ListItem::new(("parked", at), parked.name.clone())
-                    .leading(Icon::new(icon).color(cx.theme().colors.fg_muted))
-                    .description(ago(parked.saved, cx))
-                    .on_click(move |_, window, cx| {
-                        resume.update(cx, |this, cx| this.unpark(&kept, window, cx))
-                    });
-                let menu = menu(&workspace, parked, cx);
-                ContextMenu::new(("parked-menu", at), menu)
-                    .pl_4()
-                    .child(row)
-                    .into_any_element()
-            })
-            .collect()
+        let opener = move |toggle: Close| {
+            let refocus = workspace.clone();
+            div()
+                .id("saved-tabs-open")
+                .flex()
+                .items_center()
+                .pr_1()
+                .cursor_pointer()
+                .on_click(move |_, window, cx| {
+                    // The popover hands focus back to what held it as it opened.
+                    refocus.update(cx, |this, cx| this.refocus(window, cx));
+                    log::info!("app: saved tabs of {home:?} listed, {count} of them");
+                    toggle(window, cx);
+                })
+                .child(
+                    IconButton::new("saved-tabs-icon", IconName::Archive)
+                        .variant(ButtonVariant::Ghost)
+                        .size(ControlSize::Sm)
+                        .tooltip(tooltip),
+                )
+                .child(div().text_xs().text_color(muted).child(count.to_string()))
+        };
+        let workspace = cx.entity();
+        let content = move |close: Close, _: &mut Window, cx: &mut App| {
+            let rows = listed
+                .into_iter()
+                .enumerate()
+                .map(|(ix, parked)| row(&workspace, ix, parked, &close, cx));
+            div()
+                .id("saved-tabs-list")
+                .w_80()
+                .max_h_96()
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .children(rows)
+        };
+        Some(Popover::with_opener("saved-tabs", opener, content).into_any_element())
     }
 
-    /// The dialogs saved tabs ask: a busy tab's save, a delete, and a last screen.
+    /// The dialogs saved tabs ask: a busy tab's save, a delete, a rename and a last screen.
     pub(in crate::workspace) fn parked_dialog(
         &self,
         asking: &Asking,
@@ -98,6 +132,19 @@ impl Workspace {
                     })
                     .into_any_element()
             }
+            Asking::RenameParked { parked, field } => {
+                let kept = parked.clone();
+                let title = text(cx, "et.parked.rename_title", &[]);
+                PromptDialog::new("rename-parked", title, field, closed)
+                    .submit(text(cx, "et.tab.rename_submit", &[]))
+                    .on_submit(move |name, window, cx| {
+                        submit.update(cx, |this, cx| {
+                            this.name_parked(&kept, name, cx);
+                            this.refocus(window, cx);
+                        })
+                    })
+                    .into_any_element()
+            }
             Asking::ParkedScreen(parked) => {
                 let screen = if parked.screen.is_empty() {
                     text(cx, "et.parked.no_screen", &[]).to_string()
@@ -126,37 +173,62 @@ impl Workspace {
     }
 }
 
-/// What a right press on saved tab `parked` offers.
-fn menu(workspace: &gpui::Entity<Workspace>, parked: &Parked, cx: &App) -> Menu {
-    let (resume, shown, deleted) = (workspace.clone(), workspace.clone(), workspace.clone());
-    let (one, two, three) = (parked.clone(), parked.clone(), parked.clone());
-    Menu::new()
-        .item(
-            MenuItem::new(text(cx, "et.parked.resume", &[]))
-                .icon(IconName::Play)
-                .on_click(move |window, cx| {
-                    resume.update(cx, |this, cx| this.unpark(&one, window, cx))
-                }),
-        )
-        .item(
-            MenuItem::new(text(cx, "et.parked.show_screen", &[]))
-                .icon(IconName::FileText)
-                .on_click(move |_, cx| {
-                    shown.update(cx, |this, cx| {
-                        this.asking = Some(Asking::ParkedScreen(two.clone()));
-                        cx.notify();
-                    })
-                }),
-        )
-        .separator()
-        .item(
-            MenuItem::new(text(cx, "et.parked.delete", &[]))
-                .icon(IconName::Trash2)
-                .on_click(move |_, cx| {
-                    deleted.update(cx, |this, cx| {
-                        this.asking = Some(Asking::DeleteParked(three.clone()));
-                        cx.notify();
-                    })
-                }),
-        )
+/// Saved tab `parked`'s row: a press resumes it; its buttons rename it, show its last screen or delete it.
+fn row(
+    workspace: &Entity<Workspace>,
+    ix: usize,
+    parked: Parked,
+    close: &Close,
+    cx: &App,
+) -> AnyElement {
+    let icon = match parked.claude.is_some() || parked.codex.is_some() {
+        true => IconName::Bot,
+        false => IconName::Terminal,
+    };
+    let action = |name: &'static str, icon: IconName, key: &str, act: Act| {
+        let (workspace, close, parked) = (workspace.clone(), close.clone(), parked.clone());
+        IconButton::new((name, ix), icon)
+            .variant(ButtonVariant::Ghost)
+            .size(ControlSize::Sm)
+            .tooltip(text(cx, key, &[]))
+            .on_click(move |_, window, cx| {
+                cx.stop_propagation();
+                close(window, cx);
+                workspace.update(cx, |this, cx| act(this, parked.clone(), window, cx))
+            })
+    };
+    let rename = action(
+        "saved-rename",
+        IconName::Pencil,
+        "et.tab.rename",
+        Workspace::ask_rename_parked,
+    );
+    let screen = action(
+        "saved-screen",
+        IconName::FileText,
+        "et.parked.show_screen",
+        |this, parked, _, cx| ask(this, Asking::ParkedScreen(parked), cx),
+    );
+    let delete = action(
+        "saved-delete",
+        IconName::Trash2,
+        "et.parked.delete",
+        |this, parked, _, cx| ask(this, Asking::DeleteParked(parked), cx),
+    );
+    let buttons = div()
+        .flex()
+        .items_center()
+        .child(rename)
+        .child(screen)
+        .child(delete);
+    let (resume, close) = (workspace.clone(), close.clone());
+    ListItem::new(("saved-tab", ix), parked.name.clone())
+        .leading(Icon::new(icon).color(cx.theme().colors.fg_muted))
+        .description(ago(parked.saved, cx))
+        .trailing(buttons)
+        .on_click(move |_, window, cx| {
+            close(window, cx);
+            resume.update(cx, |this, cx| this.unpark(&parked, window, cx))
+        })
+        .into_any_element()
 }
