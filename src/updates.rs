@@ -11,7 +11,7 @@ use ely_gpui_component::i18n::text;
 use gpui::{App, Global, SystemNotification};
 use serde::Deserialize;
 
-use crate::{settings::SettingsStore, workspace::TITLE};
+use crate::settings::SettingsStore;
 
 /// The latest published release.
 const LATEST: &str = "https://api.github.com/repos/Insiro/ELYTerminal/releases/latest";
@@ -90,7 +90,7 @@ fn finish(found: anyhow::Result<Option<(String, String)>>, auto: bool, cx: &mut 
             if auto {
                 cx.show_system_notification(SystemNotification {
                     tag: tag.into(),
-                    title: TITLE.into(),
+                    title: crate::identity::name().into(),
                     body: text(cx, "et.updates.notice", &[("version", &version)]),
                     actions: Vec::new(),
                 });

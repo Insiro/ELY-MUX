@@ -30,6 +30,12 @@ fn main() {
         env_logger::Env::default().default_filter_or("elyterminal=info,ely_gpui_component=info"),
     )
     .init();
+    if let Err(error) = elyterminal::identity::init() {
+        log::error!("{error:#}");
+        std::process::exit(1);
+    }
+    // SAFETY: no other thread runs yet; tabs, ConPTY's inherited block among them, never see the variable.
+    unsafe { std::env::remove_var(elyterminal::identity::OVERRIDE) };
     application().with_assets(Assets).run(|cx: &mut App| {
         ely_gpui_component::init(cx).expect("Ely failed to start");
         if let Err(error) = run(cx) {

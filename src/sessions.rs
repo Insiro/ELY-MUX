@@ -10,10 +10,7 @@ use ely_gpui_component::{
 };
 use gpui::{AnyElement, App, Entity, SharedString, Subscription, div, prelude::*, rems};
 
-use crate::{
-    term::{Kind, Record, Records, State, TerminalView},
-    workspace::TITLE,
-};
+use crate::term::{Kind, Record, Records, State, TerminalView};
 
 pub mod menu;
 pub mod orb;
@@ -73,7 +70,7 @@ impl Session {
         [self.name.as_str(), self.title.as_str()]
             .into_iter()
             .find(|title| !title.is_empty())
-            .unwrap_or(TITLE)
+            .unwrap_or(crate::identity::name())
     }
 
     /// The look its mark takes from its terminal now.

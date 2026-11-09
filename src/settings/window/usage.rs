@@ -104,6 +104,9 @@ impl SettingsWindow {
             Some(Status::Missing) => (Some(word("et.usage.missing")), None),
             Some(Status::Error(why)) => (Some(text(cx, "et.usage.error", &[("why", why)])), None),
         };
+        // A dev run reads the installed app's wrapper and changes nothing of Claude's.
+        let dev = crate::identity::variant() == crate::identity::Variant::Dev;
+        let button = button.filter(|_| !dev);
         let control = button.map(|(id, key)| {
             let this = this.clone();
             let button = Button::new(id, word(key)).size(ControlSize::Sm);
@@ -114,8 +117,17 @@ impl SettingsWindow {
             };
             button.on_click(move |_, _, cx| this.update(cx, |this, cx| this.press(id, cx)))
         });
+        let hint = match dev {
+            true => format!(
+                "{}\n{}",
+                word("et.usage.claude_hint"),
+                word("et.dev.managed")
+            )
+            .into(),
+            false => word("et.usage.claude_hint"),
+        };
         let claude = SettingsRow::new(word("et.usage.claude_limits"))
-            .description(word("et.usage.claude_hint"))
+            .description(hint)
             .control(div().flex().items_center().gap_2().children(control));
         let codex = switch(&this, "codex_usage", settings.codex_usage, |s, on| {
             s.codex_usage = on
@@ -173,6 +185,10 @@ impl SettingsWindow {
 
     /// Runs a row's button: the dialog for Turn on, else at once.
     fn press(&mut self, id: &str, cx: &mut Context<Self>) {
+        if crate::identity::variant() == crate::identity::Variant::Dev {
+            log::warn!("settings: a dev run changes no statusLine; {id} passes by");
+            return;
+        }
         let usage = Usage::entity(cx);
         let install = usage.read(cx).paths().install.clone();
         self.usage.failed = None;
@@ -211,7 +227,8 @@ impl SettingsWindow {
         };
         let usage = Usage::entity(cx);
         let install = usage.read(cx).paths().install.clone();
-        let written = match (write, asking.manual) {
+        let dev = crate::identity::variant() == crate::identity::Variant::Dev;
+        let written = match (write && !dev, asking.manual) {
             (false, _) => {
                 log::info!("settings: usage's change is cancelled");
                 Ok(())

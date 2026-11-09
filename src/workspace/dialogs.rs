@@ -8,7 +8,7 @@ use ely_gpui_component::{
 use gpui::{AnyElement, AppContext, Context, Entity, IntoElement, Window};
 
 use super::{
-    TITLE, Workspace,
+    Workspace,
     projects::{folder_name, tabs_of},
 };
 use crate::projects::TabId;
@@ -54,7 +54,7 @@ impl Workspace {
             input.set_text(name, cx);
             input.set_placeholder(
                 if title.is_empty() {
-                    TITLE.into()
+                    crate::identity::name().into()
                 } else {
                     title
                 },

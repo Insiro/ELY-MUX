@@ -33,7 +33,10 @@ fn run(script: &str, size: (usize, usize)) -> Ran {
     let launch = Launch {
         program: Some(("/bin/sh".into(), vec!["-c".into(), script.into()])),
         cwd: std::env::temp_dir(),
-        env: vec![("ELY".into(), "ok".into())],
+        env: vec![
+            ("ELY".into(), "ok".into()),
+            (crate::identity::OVERRIDE.into(), "dev".into()),
+        ],
         reports: false,
         quote: Quote::Posix,
     };
@@ -97,9 +100,16 @@ fn run(script: &str, size: (usize, usize)) -> Ran {
 
 #[test]
 fn a_program_prints_into_the_grid_with_its_variables_and_id() {
-    let ran = run("printf 'ely %s %s' \"$ELY\" $$", (40, 4));
+    let ran = run(
+        "printf 'ely %s %s %s' \"$ELY\" \"${ELY_MUX_VARIANT-gone}\" $$",
+        (40, 4),
+    );
     assert!(ran.folders.is_empty());
-    assert_eq!(ran.text, format!("ely ok {}", ran.pid));
+    assert_eq!(
+        ran.text,
+        format!("ely ok gone {}", ran.pid),
+        "a tab never inherits the variant"
+    );
     assert!(ran.success);
 }
 

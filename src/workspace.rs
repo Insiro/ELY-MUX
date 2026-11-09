@@ -82,9 +82,6 @@ pub struct SelectSession(pub usize);
 /// The key context of the main window's content.
 pub const CONTEXT: &str = "Workspace";
 
-/// The window's title while the program names none.
-pub const TITLE: &str = crate::identity::NAME;
-
 /// Ghostty's keys: Cmd on macOS; off it, Ctrl-Shift for keys a terminal takes, Alt for digits.
 pub fn bind_keys(cx: &mut App) {
     let (sessions, panel, new, close, digit) = if cfg!(target_os = "macos") {
@@ -282,7 +279,7 @@ impl Workspace {
             Some(tab) => tab.title(cx),
             None => self
                 .home_label(&self.selected)
-                .unwrap_or_else(|| TITLE.into()),
+                .unwrap_or_else(|| crate::identity::name().into()),
         }
     }
 

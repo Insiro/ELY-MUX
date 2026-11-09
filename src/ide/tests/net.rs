@@ -349,7 +349,7 @@ fn a_server_writes_its_lock_answers_its_token_and_removes_the_lock() {
     assert_eq!(opened.keeper.path(), path);
     let written: Value = serde_json::from_slice(&fs::read(&path).expect("the lock")).expect("JSON");
     assert_eq!(written["pid"], std::process::id());
-    assert_eq!(written["ideName"], crate::identity::NAME);
+    assert_eq!(written["ideName"], crate::identity::name());
     assert_eq!(written["transport"], "ws");
     assert_eq!(written["workspaceFolders"], json!(["/w/app"]));
     let token = written["authToken"].as_str().expect("a token").to_owned();

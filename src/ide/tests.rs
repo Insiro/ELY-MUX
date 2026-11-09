@@ -213,11 +213,20 @@ fn stale_locks_of_ours_go() {
     );
     write("3.lock", json!({"pid": 11, "ideName": "WebStorm"}));
     write(
+        "5.lock",
+        json!({"pid": 11, "ideName": crate::identity::DEV}),
+    );
+    write(
         "4.txt",
         json!({"pid": 11, "ideName": crate::identity::NAME}),
     );
-    let removed = lock::sweep(&claude, crate::identity::NAME, |pid| pid == 12);
-    assert_eq!(removed, vec![ide.join("1.lock")]);
+    let removed = lock::sweep(
+        &claude,
+        &[crate::identity::NAME, crate::identity::DEV],
+        |pid| pid == 12,
+    );
+    assert_eq!(removed.len(), 2);
+    assert!(removed.contains(&ide.join("1.lock")) && removed.contains(&ide.join("5.lock")));
     for kept in ["2.lock", "3.lock", "4.txt"] {
         assert!(ide.join(kept).exists(), "{kept} stays");
     }

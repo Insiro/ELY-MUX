@@ -163,9 +163,9 @@ impl Drop for Watch {
     }
 }
 
-/// The usage folder in the app's config folder.
+/// The usage folder in the installed app's config folder, which every variant shares, as the statusLine wrapper writes there.
 pub fn folder() -> anyhow::Result<std::path::PathBuf> {
-    Ok(crate::identity::config_dir()?.join("usage"))
+    Ok(crate::identity::main_config_dir()?.join("usage"))
 }
 
 /// Starts the app's usage, resting until watched.
@@ -179,7 +179,9 @@ pub fn init(cx: &mut App) -> anyhow::Result<()> {
         settings: install.settings.clone(),
         usage: crate::identity::former::config_dir()?.join("usage"),
     };
-    if let Err(error) = install.moved(&former, time::now()) {
+    if crate::identity::variant() == crate::identity::Variant::Dev {
+        log::info!("usage: a dev run leaves Claude's statusLine to ELY Mux");
+    } else if let Err(error) = install.moved(&former, time::now()) {
         log::warn!("{error:#}");
     }
     let paths = Paths {
