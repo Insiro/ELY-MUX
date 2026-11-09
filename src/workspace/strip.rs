@@ -15,6 +15,7 @@ use super::{Workspace, doctabs, tabs::Body};
 mod row;
 
 use crate::{
+    agents::Agent,
     projects::TabId,
     sessions::{Need, menu},
     settings::SettingsStore,
@@ -109,7 +110,8 @@ impl Workspace {
 
     /// What the terminal's place shows while the home holds no tab.
     pub(super) fn empty(&self, cx: &Context<Self>) -> impl IntoElement {
-        let (workspace, adding, claude) = (cx.entity(), cx.entity(), cx.entity());
+        let (workspace, adding, claude, codex) =
+            (cx.entity(), cx.entity(), cx.entity(), cx.entity());
         let new = Button::new("empty-new-tab", text(cx, "et.session.new", &[]))
             .icon(IconName::Plus)
             .on_click(move |_, window, cx| {
@@ -119,7 +121,17 @@ impl Workspace {
             .icon(IconName::Bot)
             .variant(ButtonVariant::Ghost)
             .on_click(move |_, window, cx| {
-                claude.update(cx, |this, cx| this.new_claude(None, window, cx))
+                claude.update(cx, |this, cx| {
+                    this.new_agent(Agent::Claude, None, window, cx)
+                })
+            });
+        let new_codex = Button::new("empty-new-codex", text(cx, "et.codex.new", &[]))
+            .icon(IconName::Bot)
+            .variant(ButtonVariant::Ghost)
+            .on_click(move |_, window, cx| {
+                codex.update(cx, |this, cx| {
+                    this.new_agent(Agent::Codex, None, window, cx)
+                })
             });
         let add = Button::new("empty-add-project", text(cx, "et.projects.add", &[]))
             .icon(IconName::FolderPlus)
@@ -127,7 +139,8 @@ impl Workspace {
             .on_click(move |_, window, cx| {
                 adding.update(cx, |this, cx| this.choose_project(window, cx))
             });
-        let new = div().flex().gap_2().child(new).child(new_claude).child(add);
+        let new = div().flex().gap_2().child(new).child(new_claude);
+        let new = new.child(new_codex).child(add);
         div()
             .size_full()
             .flex()

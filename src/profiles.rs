@@ -10,6 +10,7 @@ use ely_gpui_component::{
 use gpui::{App, Entity, SharedString};
 
 use crate::{
+    agents::Agent,
     settings::{self, SettingsStore},
     workspace::Workspace,
 };
@@ -69,17 +70,20 @@ fn listed(text: &str) -> Vec<Found> {
     found
 }
 
-/// The chevron beside +: a Claude tab, then the profiles.
+/// The chevron beside +: a Claude tab and a Codex tab, then the profiles.
 pub fn button(workspace: &Entity<Workspace>, found: &[Found], cx: &App) -> OverflowMenu {
     let profiles = &SettingsStore::get(cx).profiles;
-    let claude = workspace.clone();
-    let mut menu = Menu::new().item(
-        MenuItem::new(text(cx, "et.claude.new", &[]))
+    let agent = |agent: Agent, key| {
+        let workspace = workspace.clone();
+        MenuItem::new(text(cx, key, &[]))
             .icon(IconName::Bot)
             .on_click(move |window, cx| {
-                claude.update(cx, |this, cx| this.new_claude(None, window, cx))
-            }),
-    );
+                workspace.update(cx, |this, cx| this.new_agent(agent, None, window, cx))
+            })
+    };
+    let mut menu = Menu::new()
+        .item(agent(Agent::Claude, "et.claude.new"))
+        .item(agent(Agent::Codex, "et.codex.new"));
     if !profiles.is_empty() || !found.is_empty() {
         menu = menu.separator();
     }

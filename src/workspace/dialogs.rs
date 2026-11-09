@@ -206,7 +206,10 @@ impl Workspace {
             Asking::CloseClaude { id } => {
                 let id = *id;
                 let codex = self.index(id).and_then(|at| self.tabs[at].term());
-                let (title, message) = match codex.is_some_and(|s| s.codex.is_some()) {
+                // A fresh Codex holds no id until its hook names one; a Claude the tab started always does.
+                let codex = codex
+                    .is_some_and(|s| s.codex.is_some() || (s.claude.is_none() && s.watch.owns()));
+                let (title, message) = match codex {
                     true => ("et.codex.close_title", "et.codex.close_body"),
                     false => ("et.claude.close_title", "et.claude.close_body"),
                 };

@@ -11,6 +11,8 @@ pub enum Mode {
     Resume,
     /// Resumes a Codex session, which the integration runs as Claude's.
     Codex,
+    /// Starts Codex afresh, without an id: Codex names its own, which its hook reports.
+    CodexNew,
 }
 
 /// A random version 4 UUID, lowercase.
@@ -78,6 +80,7 @@ pub fn env(id: &str, mode: Mode) -> String {
         Mode::New => "new",
         Mode::Resume => "resume",
         Mode::Codex => "codex",
+        Mode::CodexNew => "codex-new",
     };
     format!("{word}:{id}")
 }
@@ -198,6 +201,8 @@ pub enum Watch {
     Off,
     /// cmd marks no command, so Claude's end goes unheard.
     Blind,
+    /// The agent the tab started ended at this moment.
+    Ended(std::time::Instant),
 }
 
 impl Watch {
@@ -242,6 +247,11 @@ impl Watch {
     pub fn listening(self) -> bool {
         self.waiting() || self == Self::Running
     }
+
+    /// Whether the tab started the agent it runs, whose end the watch tells.
+    pub fn owns(self) -> bool {
+        self.listening() || self == Self::Blind
+    }
 }
 
 /// cmd's `/k` command: the prelude, then Claude; a prelude cmd would read apart, with `"` or `%`, is refused.
@@ -251,13 +261,14 @@ pub fn cmd_line(id: &str, mode: Mode, prelude: &str) -> anyhow::Result<String> {
         !prelude.contains(['"', '%']),
         "claude_prelude holds \" or %, which cmd reads apart"
     );
-    let word = match mode {
-        Mode::New => "--session-id",
-        Mode::Resume => "--resume",
+    let line = match mode {
+        Mode::New => format!("claude --session-id {id}"),
+        Mode::Resume => format!("claude --resume {id}"),
         Mode::Codex => anyhow::bail!("cmd resumes no Codex session"),
+        Mode::CodexNew => "codex".into(),
     };
     Ok(match prelude {
-        "" => format!("claude {word} {id}"),
-        prelude => format!("{prelude} & claude {word} {id}"),
+        "" => line,
+        prelude => format!("{prelude} & {line}"),
     })
 }

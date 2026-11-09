@@ -102,22 +102,21 @@ impl Workspace {
             session.args.clone(),
             session.folder.clone(),
         );
-        if session.codex.is_some() {
-            log::info!(
-                "app: tab {} runs Codex; its duplicate is a plain shell",
-                id.0
-            );
-        }
-        // A Claude tab's duplicate starts a Claude session of its own.
-        let claude = session
-            .claude
-            .as_ref()
-            .map(|_| (claude::new_id(), Mode::New));
+        // An agent's tab's duplicate starts a session of its own.
+        let claude = match (&session.claude, &session.codex) {
+            (Some(_), _) => Some((claude::new_id(), Mode::New)),
+            (None, Some(_)) => Some((String::new(), Mode::CodexNew)),
+            (None, None) => None,
+        };
         log::info!("app: tab {} duplicates into {}", id.0, folder.display());
         let place = (home, Some(id));
+        let failed = match &claude {
+            Some((_, Mode::CodexNew)) => "et.codex.failed",
+            _ => "et.claude.failed",
+        };
         let (program, asked) = ((shell.as_str(), args), claude.is_some());
         match self.open(program, Start::In(folder), place, claude, window, cx) {
-            Err(error) if asked => notice("et.claude.failed", error, window, cx),
+            Err(error) if asked => notice(failed, error, window, cx),
             Err(error) => log::error!("app: no duplicate tab: {error:#}"),
             Ok(()) => {}
         }
@@ -245,7 +244,7 @@ impl Workspace {
             hooked: Default::default(),
             restored: None,
             agent_folder: None,
-            watch: Default::default(),
+            watch: crate::projects::claude::Watch::Off,
             keyed: false,
             shell,
             args,

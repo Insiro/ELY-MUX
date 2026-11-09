@@ -7,7 +7,7 @@ use gpui::{App, InteractiveElement, KeyBinding, Menu, MenuItem, OsAction, action
 use crate::{
     settings::window::OpenSettings,
     term::{input::Find, zoom},
-    workspace::{CloseSession, NewClaude, NewSession, TogglePanel, ToggleSessions},
+    workspace::{CloseSession, NewClaude, NewCodex, NewSession, TogglePanel, ToggleSessions},
 };
 
 actions!(
@@ -37,6 +37,7 @@ pub fn menus(cx: &App) -> Vec<Menu> {
             vec![
                 MenuItem::action(word("et.menu.new_session"), NewSession),
                 MenuItem::action(word("et.menu.new_claude"), NewClaude),
+                MenuItem::action(word("et.menu.new_codex"), NewCodex),
                 MenuItem::action(word("et.menu.close_session"), CloseSession),
             ],
         ),

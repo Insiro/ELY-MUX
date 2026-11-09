@@ -7,11 +7,15 @@ use gpui::{BorrowAppContext, Context};
 use super::super::Workspace;
 use crate::{
     agents::{Agent, Hooks, Started},
+    projects::claude::Watch,
     sessions::{Hooked, Session},
 };
 
 /// How often the spool is read.
 const EVERY: Duration = Duration::from_secs(1);
+
+/// How long after a started agent's end a start heard is still taken for its own, read late.
+const LATE: Duration = Duration::from_secs(3);
 
 /// What a tab does with a start its hook heard.
 #[derive(Debug, PartialEq)]
@@ -22,9 +26,17 @@ pub(in crate::workspace) enum Take {
     Keep,
 }
 
-/// What a tab holding `held`, its agent running, does with `started`.
-pub(in crate::workspace) fn take(held: Option<(Agent, &str)>, started: &Started) -> Take {
+/// What a tab holding `held`, its agent running, its watch `watch`, does with `started`.
+pub(in crate::workspace) fn take(
+    held: Option<(Agent, &str)>,
+    watch: Watch,
+    started: &Started,
+) -> Take {
     match held {
+        // A fresh Codex the tab started takes only Codex's start.
+        None if watch.owns() && started.agent != Agent::Codex => Take::Keep,
+        // A start read after the tab's own agent ended is that agent's.
+        None if matches!(watch, Watch::Ended(at) if at.elapsed() < LATE) => Take::Keep,
         None => Take::Set,
         Some((agent, _)) if agent != started.agent => Take::Keep,
         Some((_, id)) if id == started.id => Take::Set,
@@ -67,7 +79,7 @@ fn forgets(hooked: Hooked, busy: bool, done: u64) -> bool {
 /// Hands `session` of tab `tab` the start `started`, its shell marking commands' starts or not and its ends so far; whether it changed.
 fn hand(session: &mut Session, tab: u64, started: Started, (marked, done): (bool, u64)) -> bool {
     let before = held(session);
-    if take(before, &started) == Take::Keep {
+    if take(before, session.watch, &started) == Take::Keep {
         let (agent, id) = (started.agent, &started.id);
         log::info!("app: tab {tab} keeps its agent; {agent:?} {id} is another's");
         return false;
@@ -76,8 +88,8 @@ fn hand(session: &mut Session, tab: u64, started: Started, (marked, done): (bool
         return false;
     }
     log::info!("app: tab {tab} runs {:?} {}", started.agent, started.id);
-    // One typed follows its shell's marks, or stays where none tell its command.
-    if before.is_none() {
+    // One typed follows its shell's marks, or stays where none tell its command; one the tab started ends as its watch says.
+    if before.is_none() && !session.watch.owns() {
         session.hooked = follows(marked, done);
     }
     let id = Some(started.id);
@@ -181,26 +193,52 @@ mod tests {
     fn a_tab_keeps_its_agent_against_a_child_s_start() {
         let two = "019a3f2e-7b6c-7d5e-8f40-1a2b3c4d5e6f";
         assert_eq!(
-            take(None, &started(Agent::Codex, two, "startup")),
+            take(None, Watch::Off, &started(Agent::Codex, two, "startup")),
             Take::Set
         );
         let held = Some((Agent::Claude, ONE));
         assert_eq!(
-            take(held, &started(Agent::Claude, ONE, "startup")),
+            take(held, Watch::Off, &started(Agent::Claude, ONE, "startup")),
             Take::Set
         );
-        assert_eq!(take(held, &started(Agent::Claude, two, "clear")), Take::Set);
         assert_eq!(
-            take(held, &started(Agent::Claude, two, "compact")),
+            take(held, Watch::Off, &started(Agent::Claude, two, "clear")),
+            Take::Set
+        );
+        assert_eq!(
+            take(held, Watch::Off, &started(Agent::Claude, two, "compact")),
             Take::Set
         );
         let resume = started(Agent::Claude, two, "resume");
-        assert_eq!(take(held, &resume), Take::Set, "/resume moves the tab");
         assert_eq!(
-            take(held, &started(Agent::Claude, two, "startup")),
+            take(held, Watch::Off, &resume),
+            Take::Set,
+            "/resume moves the tab"
+        );
+        assert_eq!(
+            take(held, Watch::Off, &started(Agent::Claude, two, "startup")),
             Take::Keep
         );
-        assert_eq!(take(held, &started(Agent::Codex, two, "clear")), Take::Keep);
+        assert_eq!(
+            take(held, Watch::Off, &started(Agent::Codex, two, "clear")),
+            Take::Keep
+        );
+    }
+
+    #[test]
+    fn a_fresh_codex_takes_only_codex_and_no_late_start() {
+        let two = "019a3f2e-7b6c-7d5e-8f40-1a2b3c4d5e6f";
+        for watch in [Watch::Starting, Watch::Running, Watch::Blind] {
+            let claude = started(Agent::Claude, ONE, "startup");
+            assert_eq!(take(None, watch, &claude), Take::Keep, "{watch:?}");
+            let codex = started(Agent::Codex, two, "startup");
+            assert_eq!(take(None, watch, &codex), Take::Set, "{watch:?}");
+        }
+        let ended = Watch::Ended(std::time::Instant::now());
+        let late = started(Agent::Codex, two, "startup");
+        assert_eq!(take(None, ended, &late), Take::Keep, "read after its end");
+        let long = Watch::Ended(std::time::Instant::now() - LATE);
+        assert_eq!(take(None, long, &late), Take::Set, "one typed later");
     }
 
     #[test]

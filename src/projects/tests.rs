@@ -355,6 +355,11 @@ fn cmd_runs_the_prelude_then_claude_and_refuses_what_it_would_read_apart() {
         claude::cmd_line(&id, claude::Mode::Resume, "nvm use 20").expect("a prelude"),
         format!("nvm use 20 & claude --resume {id}")
     );
+    assert_eq!(
+        claude::cmd_line("", claude::Mode::CodexNew, "nvm use 20").expect("a fresh Codex"),
+        "nvm use 20 & codex"
+    );
+    assert!(claude::cmd_line(&id, claude::Mode::Codex, "").is_err());
     for bad in ["echo \"x\"", "set P=%PATH%"] {
         assert!(
             claude::cmd_line(&id, claude::Mode::New, bad).is_err(),

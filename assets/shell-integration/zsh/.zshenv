@@ -79,6 +79,8 @@ if [[ -o interactive ]]; then
       new) word='claude --session-id' ;;
       resume) word='claude --resume' ;;
       codex) word='codex -c tui.resume_cwd=current resume' ;;
+      # A fresh Codex names its own id.
+      codex-new) word=codex re='^$' ;;
     esac
     _ely_cl_ask=
     # A bare D before the prompt tells the terminal Claude does not start.
@@ -89,7 +91,7 @@ if [[ -o interactive ]]; then
       builtin print -ru2 'ELYTerminal: claude does not start while zle is off'
       builtin printf '\e]133;D;aid=elyterminal\a'
     else
-      _ely_cl_line="$word $id"
+      _ely_cl_line="$word${id:+ $id}"
       [[ -n $_ely_cl_pre ]] && _ely_cl_line=$_ely_cl_pre$'\n'$_ely_cl_line
       builtin autoload -Uz add-zle-hook-widget
       add-zle-hook-widget zle-line-init _ely_claude_line
