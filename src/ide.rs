@@ -59,7 +59,11 @@ pub fn open(
 ) -> anyhow::Result<Opened> {
     // This process's own locks belong to a server that runs, or ran a moment ago.
     let alive = |pid| pid == std::process::id() || lock::alive(pid);
-    for stale in lock::sweep(claude, crate::identity::NAME, alive) {
+    for stale in lock::sweep(
+        claude,
+        &[crate::identity::NAME, crate::identity::DEV],
+        alive,
+    ) {
         log::info!("ide: removed a stale lock, {}", stale.display());
     }
     let mut bytes = [0u8; 32];

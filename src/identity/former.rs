@@ -59,10 +59,10 @@ pub fn take(
         return Ok(Move::Nothing);
     }
     // A running former copy would write its folder again after the move.
-    let pids = running().context("former: cannot tell whether ELYTerminal Insiro runs")?;
+    let pids = running().context("former: cannot tell whether another elyterminal runs")?;
     if !pids.is_empty() {
         bail!(
-            "former: quit ELYTerminal Insiro first (pid {pids:?}); {} moves to {} once no other copy runs",
+            "former: quit every running elyterminal (pid {pids:?}) first; {} moves to {} once no other copy runs",
             old.display(),
             new.display()
         );

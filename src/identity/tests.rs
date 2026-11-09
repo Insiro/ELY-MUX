@@ -356,7 +356,7 @@ mod former {
     fn another_running_copy_stops_the_move() {
         let (old, new) = folders("running");
         let error = take(&old, &new, &|| Ok(vec![42])).unwrap_err();
-        assert!(format!("{error:#}").contains("quit ELYTerminal Insiro first"));
+        assert!(format!("{error:#}").contains("quit every running elyterminal (pid"));
         assert!(old.join("workspace.json").is_file());
         assert!(!new.exists());
     }

@@ -1,4 +1,4 @@
-//! Settings › Terminal's switch that puts the agents' SessionStart hook in and takes it out.
+//! Settings › Terminal's switch that puts the agents' SessionStart hook in and takes it out; in a dev run it only hands tabs the spool.
 
 use ely_gpui_component::{forms::Switch, i18n::text, settings::SettingsRow};
 use gpui::{App, BorrowAppContext, Entity};
@@ -25,10 +25,18 @@ pub(super) fn row(this: &Entity<SettingsWindow>, cx: &App) -> SettingsRow {
             if set(&this, format!("agent_hooks is {on}"), cx, |s| {
                 s.agent_hooks = on
             }) {
-                change(on, cx);
+                match crate::identity::variant() {
+                    crate::identity::Variant::Main => change(on, cx),
+                    crate::identity::Variant::Dev => {
+                        log::info!("agents: a dev run hands its tabs the spool alone")
+                    }
+                }
             }
         });
     let mut hint = text(cx, "et.agents.hint", &[]).to_string();
+    if crate::identity::variant() == crate::identity::Variant::Dev {
+        hint = format!("{hint}\n{}", text(cx, "et.dev.managed", &[]));
+    }
     if let Some(trouble) = hooks.and_then(|hooks| hooks.trouble.as_ref()) {
         hint = format!("{hint}\n{trouble}");
     }

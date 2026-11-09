@@ -180,6 +180,10 @@ pub const MESSAGES: &[(&str, &str)] = &[
         "et.agents.hint",
         "在 Claude 的 settings.json（CLAUDE_CONFIG_DIR，否则 ~/.claude）和 Codex 的 hooks.json（CODEX_HOME，否则 ~/.codex；应用缺少这两个变量时从登录 shell 读取）中加入 SessionStart 钩子，各备份一次，并请 Codex 信任它，让每个标签页知道自己的会话并在重启后恢复。关闭期间打开的标签页在重新打开前不会被跟踪。关闭时移除钩子。",
     ),
+    (
+        "et.dev.managed",
+        "由 ELY Mux 管理：此开发版只读取 Claude 和 Codex 的文件，从不修改。",
+    ),
     ("et.ide.title", "作为 Claude Code 的 IDE"),
     (
         "et.ide.hint",

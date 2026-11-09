@@ -192,6 +192,10 @@ pub const MESSAGES: &[(&str, &str)] = &[
         "et.agents.hint",
         "Adds a SessionStart hook to Claude's settings.json (CLAUDE_CONFIG_DIR, else ~/.claude) and Codex's hooks.json (CODEX_HOME, else ~/.codex; either variable read from the login shell when the app lacks it), each backed up once, and asks Codex to trust it, so each tab knows its session and resumes it after a restart. Tabs opened while it is off stay untracked until opened again. Off takes the hook out.",
     ),
+    (
+        "et.dev.managed",
+        "Managed by ELY Mux: this dev run reads Claude's and Codex's files but never changes them.",
+    ),
     ("et.ide.title", "Act as Claude Code's IDE"),
     (
         "et.ide.hint",

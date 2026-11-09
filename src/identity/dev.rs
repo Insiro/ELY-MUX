@@ -4,15 +4,14 @@ use std::{fs, path::Path};
 
 use anyhow::Context as _;
 
-use super::{DEV, NAME, Variant};
+use super::Variant;
 
 /// Seeds the dev folder from the installed app's while this run is dev; a failure stops the start.
 pub fn run(variant: Variant) -> anyhow::Result<()> {
     if variant != Variant::Dev {
         return Ok(());
     }
-    let base = dirs::config_dir().context("dev: the platform names no config folder")?;
-    seed(&base.join(NAME), &base.join(DEV))?;
+    seed(&super::main_config_dir()?, &super::config_dir()?)?;
     Ok(())
 }
 
@@ -46,7 +45,7 @@ pub fn seed(main: &Path, dev: &Path) -> anyhow::Result<bool> {
 mod tests {
     use std::{fs, path::PathBuf};
 
-    use super::super::{DEV, FORMER, NAME, Variant, bundled, former};
+    use super::super::{DEV, FORMER, NAME, Variant, bundled, former, read};
     use super::seed;
 
     fn base(name: &str) -> PathBuf {
@@ -106,6 +105,7 @@ mod tests {
             main.join("workspace.json").exists(),
             "the main folder stays"
         );
+        fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]
@@ -121,6 +121,7 @@ mod tests {
             fs::read_to_string(dev.join("settings.json")).unwrap(),
             "{\"font_size\": 11}\n"
         );
+        fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]
@@ -129,6 +130,7 @@ mod tests {
         let (main, dev) = (base.join(NAME), base.join(DEV));
         assert!(!seed(&main, &dev).unwrap());
         assert!(!dev.exists());
+        fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]
@@ -148,5 +150,38 @@ mod tests {
             "the tabs never reach dev"
         );
         assert!(main.join("settings.json").exists());
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn the_override_goes_before_the_place_and_a_bad_one_stops_the_start() {
+        let bundle = || Ok(PathBuf::from("/A.app/Contents/MacOS/b"));
+        let built = || Ok(PathBuf::from("/repo/target/release/b"));
+        let dev = Some(std::ffi::OsStr::new("dev"));
+        let main = Some(std::ffi::OsStr::new("main"));
+        assert_eq!(read(dev, true, bundle).unwrap(), Variant::Dev);
+        assert_eq!(read(main, true, built).unwrap(), Variant::Main);
+        assert_eq!(read(dev, false, built).unwrap(), Variant::Dev);
+        assert_eq!(read(None, true, bundle).unwrap(), Variant::Main);
+        assert_eq!(read(None, true, built).unwrap(), Variant::Dev);
+        assert_eq!(read(None, false, built).unwrap(), Variant::Main);
+        let gone = || Err(std::io::Error::other("gone"));
+        assert_eq!(read(None, true, gone).unwrap(), Variant::Dev);
+        let bad = read(Some(std::ffi::OsStr::new("Dev")), true, bundle).unwrap_err();
+        assert!(format!("{bad:#}").contains("ELY_MUX_VARIANT"), "{bad:#}");
+    }
+
+    #[test]
+    fn a_dev_run_writes_the_shared_hook_only_where_none_stands() {
+        let base = base("hook");
+        let script = base.join("ely-hook.sh");
+        crate::agents::share_script(&base, true).unwrap();
+        assert_eq!(fs::read_to_string(&script).unwrap(), crate::agents::SCRIPT);
+        fs::write(&script, "main's own").unwrap();
+        crate::agents::share_script(&base, true).unwrap();
+        assert_eq!(fs::read_to_string(&script).unwrap(), "main's own");
+        crate::agents::share_script(&base, false).unwrap();
+        assert_eq!(fs::read_to_string(&script).unwrap(), crate::agents::SCRIPT);
+        fs::remove_dir_all(&base).unwrap();
     }
 }

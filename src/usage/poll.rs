@@ -177,6 +177,8 @@ fn sweep(folder: &std::path::Path) {
         if left {
             match std::fs::remove_file(entry.path()) {
                 Ok(()) => log::info!("usage: {} was left behind; it goes", entry.path().display()),
+                // Another variant's sweep took it first.
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                 Err(error) => log::warn!("usage: {} stays: {error}", entry.path().display()),
             }
         }

@@ -125,10 +125,11 @@ pub struct Hooks {
 impl Global for Hooks {}
 
 impl Hooks {
-    /// Writes the hook into the data folder and keeps its path.
+    /// Keeps the hook in the installed app's data folder, which a dev run writes only while it lacks one, and this variant's spool.
     pub fn init(cx: &mut App) -> anyhow::Result<()> {
         let dir = crate::identity::main_data_dir()?.join("agent-hooks");
-        write_script(&dir)?;
+        let dev = crate::identity::variant() == crate::identity::Variant::Dev;
+        share_script(&dir, dev)?;
         let own = crate::identity::data_dir()?.join("agent-hooks");
         fs::create_dir_all(&own)
             .with_context(|| format!("agents: cannot create {}", own.display()))?;
@@ -136,7 +137,7 @@ impl Hooks {
         let spool = Spool::at_end(spooled.clone());
         let on = crate::settings::SettingsStore::get(cx).agent_hooks;
         let former = crate::identity::former::data_dir()?.join("agent-hooks/ely-hook.sh");
-        check(former, dir.join("ely-hook.sh"), on);
+        check(former, dir.join("ely-hook.sh"), on, dev);
         cx.set_global(Self {
             dir,
             spooled,
@@ -201,15 +202,17 @@ pub fn pane(launch: &mut Launch, cx: &App) -> String {
     pane
 }
 
-/// Off the main thread, moves a hook left at `former`'s path to `script`, then, while `on`, checks that each agent holds it, Codex trusting it; what is wrong is logged.
-fn check(former: PathBuf, script: PathBuf, on: bool) {
+/// Off the main thread, moves a hook left at `former`'s path to `script`, unless `dev`, which writes no agent's file, then, while `on`, checks that each agent holds it, Codex trusting it; what is wrong is logged.
+fn check(former: PathBuf, script: PathBuf, on: bool, dev: bool) {
     std::thread::spawn(move || {
         let places = install::Places::found();
         let mut call = codex::server(places.codex_home.clone());
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |time| time.as_secs());
-        if let Err(error) = install::moved(&places, &former, &script, now, &mut call) {
+        if dev {
+            log::info!("agents: a dev run leaves the agents' files to ELY Mux");
+        } else if let Err(error) = install::moved(&places, &former, &script, now, &mut call) {
             log::warn!("{error:#}");
         }
         if !on {
@@ -223,6 +226,21 @@ fn check(former: PathBuf, script: PathBuf, on: bool) {
             log::warn!("{wrong}; turn Track Claude and Codex sessions off and on again");
         }
     });
+}
+
+/// Writes the shared hook; a dev run writes it only where none stands, and warns once of one that differs.
+pub fn share_script(dir: &Path, dev: bool) -> anyhow::Result<()> {
+    let path = dir.join("ely-hook.sh");
+    if !dev || fs::symlink_metadata(&path).is_err() {
+        return write_script(dir);
+    }
+    if !fs::read_to_string(&path).is_ok_and(|kept| kept == SCRIPT) {
+        log::warn!(
+            "agents: {} differs from this dev run's hook; ELY Mux keeps it",
+            path.display()
+        );
+    }
+    Ok(())
 }
 
 /// Writes the hook, executable, unless it holds it already.

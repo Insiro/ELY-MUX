@@ -179,7 +179,9 @@ pub fn init(cx: &mut App) -> anyhow::Result<()> {
         settings: install.settings.clone(),
         usage: crate::identity::former::config_dir()?.join("usage"),
     };
-    if let Err(error) = install.moved(&former, time::now()) {
+    if crate::identity::variant() == crate::identity::Variant::Dev {
+        log::info!("usage: a dev run leaves Claude's statusLine to ELY Mux");
+    } else if let Err(error) = install.moved(&former, time::now()) {
         log::warn!("{error:#}");
     }
     let paths = Paths {

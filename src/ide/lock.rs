@@ -96,8 +96,8 @@ pub fn remove(path: &Path) -> anyhow::Result<()> {
     }
 }
 
-/// Removes the locks named `name` whose process is gone; the paths removed.
-pub fn sweep(claude: &Path, name: &str, alive: impl Fn(u32) -> bool) -> Vec<PathBuf> {
+/// Removes the locks named by one of `names` whose process is gone; the paths removed.
+pub fn sweep(claude: &Path, names: &[&str], alive: impl Fn(u32) -> bool) -> Vec<PathBuf> {
     let Ok(entries) = fs::read_dir(folder(claude)) else {
         return Vec::new();
     };
@@ -118,7 +118,7 @@ pub fn sweep(claude: &Path, name: &str, alive: impl Fn(u32) -> bool) -> Vec<Path
         else {
             continue;
         };
-        if seen.ide_name != name || alive(seen.pid) {
+        if !names.contains(&seen.ide_name.as_str()) || alive(seen.pid) {
             continue;
         }
         match remove(&path) {
@@ -181,7 +181,7 @@ impl Keeper {
         let lock = Lock {
             pid: std::process::id(),
             workspace_folders: folders,
-            ide_name: crate::identity::NAME,
+            ide_name: crate::identity::name(),
             transport: "ws",
             auth_token: &self.token,
         };

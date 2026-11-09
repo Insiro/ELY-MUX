@@ -41,22 +41,58 @@ impl Variant {
     }
 }
 
-/// This run's variant, read once from where the executable lies.
+/// The variable that names the variant over where the executable lies.
+pub const OVERRIDE: &str = "ELY_MUX_VARIANT";
+
+static VARIANT: OnceLock<Variant> = OnceLock::new();
+
+/// Reads this run's variant once, before any folder is named; a bad `ELY_MUX_VARIANT` stops the start.
+pub fn init() -> anyhow::Result<Variant> {
+    let named = std::env::var_os(OVERRIDE);
+    let variant = read(named.as_deref(), cfg!(target_os = "macos"), || {
+        std::env::current_exe().and_then(|exe| exe.canonicalize())
+    })?;
+    let kept = *VARIANT.get_or_init(|| variant);
+    anyhow::ensure!(
+        kept == variant,
+        "identity: {kept:?} was taken before {OVERRIDE} was read"
+    );
+    Ok(variant)
+}
+
+/// The variant `named` asks for, else, on macOS, the one where `exe` lies; elsewhere Main.
+pub fn read(
+    named: Option<&std::ffi::OsStr>,
+    macos: bool,
+    exe: impl FnOnce() -> std::io::Result<PathBuf>,
+) -> anyhow::Result<Variant> {
+    if let Some(named) = named {
+        let variant = match named.to_str() {
+            Some("dev") => Variant::Dev,
+            Some("main") => Variant::Main,
+            _ => anyhow::bail!("identity: {OVERRIDE} is {named:?}; it takes dev or main"),
+        };
+        log::info!("identity: {OVERRIDE} names {variant:?}");
+        return Ok(variant);
+    }
+    if !macos {
+        return Ok(Variant::Main);
+    }
+    Ok(match exe() {
+        Ok(exe) if bundled(&exe) => Variant::Main,
+        Ok(_) => Variant::Dev,
+        Err(error) => {
+            log::warn!("identity: cannot read this executable's path: {error}; runs as dev");
+            Variant::Dev
+        }
+    })
+}
+
+/// This run's variant; before `init`, as tests run, the one the executable's place gives.
 pub fn variant() -> Variant {
-    static VARIANT: OnceLock<Variant> = OnceLock::new();
     *VARIANT.get_or_init(|| {
-        if !cfg!(target_os = "macos") {
-            return Variant::Main;
-        }
-        let exe = std::env::current_exe().and_then(|exe| exe.canonicalize());
-        match exe {
-            Ok(exe) if bundled(&exe) => Variant::Main,
-            Ok(_) => Variant::Dev,
-            Err(error) => {
-                log::warn!("identity: cannot read this executable's path: {error}; runs as dev");
-                Variant::Dev
-            }
-        }
+        let exe = || std::env::current_exe().and_then(|exe| exe.canonicalize());
+        read(None, cfg!(target_os = "macos"), exe).unwrap_or(Variant::Dev)
     })
 }
 

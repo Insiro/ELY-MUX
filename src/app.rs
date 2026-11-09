@@ -29,6 +29,7 @@ pub use crate::identity::APP_ID;
 
 /// Fonts, settings, language and scripts, checked before any window.
 pub fn start(cx: &mut App) -> anyhow::Result<()> {
+    let variant = crate::identity::init()?;
     cx.text_system()
         .add_fonts(vec![
             Cow::Borrowed(include_bytes!("../assets/fonts/JetBrainsMono-Bold.ttf")),
@@ -48,7 +49,6 @@ pub fn start(cx: &mut App) -> anyhow::Result<()> {
             "app: {family} is not among the registered fonts"
         );
     }
-    let variant = crate::identity::variant();
     log::info!(
         "app: runs as {variant:?}, its settings in {}",
         crate::identity::config_dir()?.display()
