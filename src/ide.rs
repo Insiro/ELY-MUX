@@ -9,10 +9,10 @@ use std::{
 use anyhow::Context as _;
 use futures::{StreamExt as _, channel::mpsc};
 use gpui::{App, BorrowAppContext as _, Global, Task, WindowHandle};
-use serde_json::{Value, json};
 
 use crate::{projects::Home, settings::SettingsStore, term::Launch, workspace::Workspace};
 
+mod act;
 pub mod diff;
 pub mod lock;
 pub mod mcp;
@@ -20,6 +20,7 @@ pub mod server;
 #[cfg(test)]
 mod tests;
 pub mod tools;
+pub mod ws;
 
 /// The variables a tab's shell hands Claude Code, so it connects on its own.
 pub const PORT: &str = "CLAUDE_CODE_SSE_PORT";
@@ -30,9 +31,7 @@ const TICK: Duration = Duration::from_secs(2);
 /// A running server, its lock and the folders the lock names.
 pub struct Opened {
     pub server: server::Server,
-    pub lock: PathBuf,
-    token: String,
-    claude: PathBuf,
+    pub keeper: Arc<lock::Keeper>,
     pub folders: Arc<Mutex<Vec<String>>>,
 }
 
@@ -40,25 +39,12 @@ impl Opened {
     pub fn port(&self) -> u16 {
         self.server.port
     }
-
-    /// Writes the lock naming `folders`.
-    pub fn write(&self, folders: &[String]) -> anyhow::Result<()> {
-        let lock = lock::Lock {
-            pid: std::process::id(),
-            workspace_folders: folders,
-            ide_name: crate::identity::NAME,
-            transport: "ws",
-            auth_token: &self.token,
-        };
-        lock::write(&self.claude, self.port(), &lock)?;
-        Ok(())
-    }
 }
 
 impl Drop for Opened {
     fn drop(&mut self) {
-        match lock::remove(&self.lock) {
-            Ok(()) => log::info!("ide: removed {}", self.lock.display()),
+        match self.keeper.remove() {
+            Ok(()) => log::info!("ide: removed {}", self.keeper.path().display()),
             Err(error) => log::error!("{error:#}"),
         }
     }
@@ -69,9 +55,10 @@ pub fn open(
     claude: &Path,
     folders: Vec<String>,
     heard: mpsc::UnboundedSender<server::Heard>,
+    limits: server::Limits,
 ) -> anyhow::Result<Opened> {
-    // A lock of this process now is a leftover too.
-    let alive = |pid| pid != std::process::id() && lock::alive(pid);
+    // This process's own locks belong to a server that runs, or ran a moment ago.
+    let alive = |pid| pid == std::process::id() || lock::alive(pid);
     for stale in lock::sweep(claude, crate::identity::NAME, alive) {
         log::info!("ide: removed a stale lock, {}", stale.display());
     }
@@ -79,16 +66,15 @@ pub fn open(
     getrandom::fill(&mut bytes).context("ide: the system gave no random bytes")?;
     let token: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
     let shared = Arc::new(Mutex::new(folders.clone()));
-    let server = server::start(token.clone(), shared.clone(), heard)?;
+    let server = server::start(token.clone(), shared.clone(), heard, limits)?;
+    let keeper = Arc::new(lock::Keeper::new(claude.to_path_buf(), server.port, token));
     let opened = Opened {
-        lock: lock::path(claude, server.port),
         server,
-        token,
-        claude: claude.to_path_buf(),
+        keeper,
         folders: shared,
     };
-    opened.write(&folders)?;
-    log::info!("ide: wrote {}", opened.lock.display());
+    opened.keeper.keep(&folders, true)?;
+    log::info!("ide: wrote {}", opened.keeper.path().display());
     Ok(opened)
 }
 
@@ -133,10 +119,10 @@ pub fn port(cx: &App) -> Option<u16> {
 
 /// Hands `launch`'s shell the port while the server runs.
 pub fn env(launch: &mut Launch, cx: &App) {
-    let Some((opened, ..)) = cx.try_global::<Ide>().and_then(|ide| ide.running.as_ref()) else {
+    let Some(port) = port(cx) else {
         return;
     };
-    launch.env.push((PORT.into(), opened.port().to_string()));
+    launch.env.push((PORT.into(), port.to_string()));
     launch.env.push((ENABLE.into(), "true".into()));
 }
 
@@ -150,7 +136,7 @@ fn start(cx: &mut App) {
     let opening = cx.background_executor().spawn(async move {
         let claude = crate::agents::install::claude_home()
             .context("ide: no Claude config folder is known")?;
-        open(&claude, folders, sender)
+        open(&claude, folders, sender, server::Limits::default())
     });
     cx.spawn(async move |cx| {
         let opened = opening.await;
@@ -164,7 +150,7 @@ fn start(cx: &mut App) {
             }
             let listen = cx.spawn(async move |cx| {
                 while let Some(heard) = heard.next().await {
-                    cx.update(|cx| act(heard, cx));
+                    cx.update(|cx| act::act(heard, cx));
                 }
             });
             let tick = cx.spawn(async move |cx| {
@@ -211,26 +197,30 @@ fn gather(cx: &App) -> Vec<String> {
     folders
 }
 
-/// Writes the lock again when the folders changed, and rejects diffs whose window closed.
+/// Writes the lock off the main thread when the folders changed or it went, and rejects diffs whose window closed.
 fn refresh(cx: &mut App) {
     let folders = gather(cx);
     let gone = cx.update_global::<Ide, _>(|ide, _| {
-        ide.diffs.take(|pending| pending.owner.upgrade().is_none())
+        let open = |pending: &diff::Pending| {
+            (pending.window.as_ref()).is_some_and(|(_, owner, _)| owner.upgrade().is_some())
+        };
+        ide.diffs.take(|pending| !open(pending))
     });
-    diff::settle(gone, false, cx);
+    diff::tell(&gone, false);
     let Some((opened, ..)) = cx.global::<Ide>().running.as_ref() else {
         return;
     };
-    let mut shared = opened.folders.lock().unwrap_or_else(|p| p.into_inner());
-    if *shared == folders {
-        return;
-    }
-    *shared = folders.clone();
-    drop(shared);
-    log::info!("ide: the lock names {} folders now", folders.len());
-    if let Err(error) = opened.write(&folders) {
-        log::error!("{error:#}");
-    }
+    *opened.folders.lock().unwrap_or_else(|p| p.into_inner()) = folders.clone();
+    let keeper = opened.keeper.clone();
+    cx.background_executor()
+        .spawn(async move {
+            match keeper.keep(&folders, false) {
+                Ok(true) => log::info!("ide: the lock names {} folders", folders.len()),
+                Ok(false) => {}
+                Err(error) => log::error!("{error:#}"),
+            }
+        })
+        .detach();
 }
 
 /// A workspace window and its homes' folders.
@@ -269,120 +259,4 @@ fn place(path: &Path, cx: &App) -> Option<(WindowHandle<Workspace>, Option<Home>
         return Some((window, Some(home)));
     }
     held.into_iter().next().map(|(window, _)| (window, None))
-}
-
-fn reply(peer: &server::Peer, message: Value) {
-    if let Err(error) = peer.send(&message) {
-        log::warn!("ide: client {} heard no answer: {error}", peer.id);
-    }
-}
-
-/// The main thread's part of a call, or a client gone.
-fn act(heard: server::Heard, cx: &mut App) {
-    let (peer, rpc, work) = match heard {
-        server::Heard::Call(peer, rpc, work) => (peer, rpc, work),
-        server::Heard::Gone(id) => {
-            let left = cx
-                .update_global::<Ide, _>(|ide, _| ide.diffs.take(|pending| pending.peer.id == id));
-            for pending in &left {
-                log::info!("ide: the diff of {} goes with its client", pending.path);
-            }
-            return diff::settle(left, false, cx);
-        }
-    };
-    let none = || mcp::failure(rpc.clone(), mcp::FAILED, "No ELY Mux window is open");
-    match work {
-        mcp::Work::OpenFile { path, front, lines } => {
-            let Some((window, home)) = place(&path, cx) else {
-                return reply(&peer, none());
-            };
-            let opened = window.update(cx, |workspace, window, cx| {
-                workspace.open_for_ide(home, path.clone(), window, cx);
-                if front {
-                    window.activate_window();
-                }
-            });
-            let shown = path.display().to_string();
-            reply(
-                &peer,
-                match (opened, front) {
-                    (Err(_), _) => none(),
-                    (Ok(()), true) => mcp::success(rpc, mcp::text(format!("Opened file: {shown}"))),
-                    (Ok(()), false) => {
-                        let language = path
-                            .extension()
-                            .map_or("plaintext".into(), |e| e.to_string_lossy().into_owned());
-                        let answer = json!({"success": true, "filePath": shown, "languageId": language, "lineCount": lines});
-                        mcp::success(rpc, mcp::text(answer.to_string()))
-                    }
-                },
-            );
-        }
-        mcp::Work::OpenDiff(proposal) => {
-            let Some((window, _)) = place(&proposal.path, cx) else {
-                return reply(&peer, none());
-            };
-            let Ok(owner) = window.update(cx, |_, window, cx| {
-                window.activate_window();
-                cx.notify();
-                cx.entity().downgrade()
-            }) else {
-                return reply(&peer, none());
-            };
-            log::info!(
-                "ide: client {} proposes a diff of {}",
-                peer.id,
-                proposal.path.display()
-            );
-            let replaced =
-                cx.update_global::<Ide, _>(|ide, _| ide.diffs.add(peer, rpc, proposal, owner));
-            diff::settle(replaced, false, cx);
-        }
-        mcp::Work::CloseTab(tab) => {
-            let closed = cx.update_global::<Ide, _>(|ide, _| {
-                ide.diffs
-                    .take(|pending| pending.peer.id == peer.id && pending.tab == tab)
-            });
-            diff::settle(closed, false, cx);
-            reply(&peer, mcp::success(rpc, mcp::text("TAB_CLOSED")));
-        }
-        mcp::Work::CloseAllDiffs => {
-            let closed = cx.update_global::<Ide, _>(|ide, _| {
-                ide.diffs.take(|pending| pending.peer.id == peer.id)
-            });
-            let count = closed.len();
-            diff::settle(closed, false, cx);
-            reply(
-                &peer,
-                mcp::success(rpc, mcp::text(format!("CLOSED_{count}_DIFF_TABS"))),
-            );
-        }
-        mcp::Work::OpenEditors => {
-            let mut tabs = Vec::new();
-            for (handle, _) in workspaces(cx) {
-                let Ok(workspace) = handle.read(cx) else {
-                    continue;
-                };
-                for (path, active) in workspace.doc_paths(cx) {
-                    let label = path
-                        .file_name()
-                        .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
-                    let language = path
-                        .extension()
-                        .map_or("plaintext".into(), |e| e.to_string_lossy().into_owned());
-                    tabs.push(json!({
-                        "uri": tools::uri(&path),
-                        "isActive": active,
-                        "label": label,
-                        "languageId": language,
-                        "isDirty": false,
-                    }));
-                }
-            }
-            reply(
-                &peer,
-                mcp::success(rpc, mcp::text(json!({"tabs": tabs}).to_string())),
-            );
-        }
-    }
 }

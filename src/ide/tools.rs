@@ -222,23 +222,74 @@ pub fn workspace(folders: &[String]) -> Value {
     json!({"success": true, "folders": folders, "rootPath": root})
 }
 
-/// A `file://` URI, each byte outside the unreserved set and `/` escaped.
+/// A `file://` URI, each byte outside the unreserved set and `/` escaped; a drive's `C:\\x` reads `/C:/x`.
 pub fn uri(path: &Path) -> String {
-    let mut out = String::from("file://");
-    for byte in path.to_string_lossy().bytes() {
+    uri_of(&path.to_string_lossy(), cfg!(windows))
+}
+
+pub fn uri_of(path: &str, windows: bool) -> String {
+    let path = match windows {
+        true => path.replace('\\', "/"),
+        false => path.to_owned(),
+    };
+    let drive = windows && path.as_bytes().get(1) == Some(&b':');
+    let mut out = String::from(if path.starts_with('/') {
+        "file://"
+    } else {
+        "file:///"
+    });
+    for (at, byte) in path.bytes().enumerate() {
         match byte {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => {
                 out.push(byte as char)
             }
+            b':' if drive && at == 1 => out.push(':'),
             other => out.push_str(&format!("%{other:02X}")),
         }
     }
     out
 }
 
+/// VS Code's language id for a path, by its extension.
+pub fn language(path: &Path) -> &'static str {
+    let extension = path
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase());
+    match extension.as_deref().unwrap_or_default() {
+        "rs" => "rust",
+        "ts" | "mts" | "cts" => "typescript",
+        "tsx" => "typescriptreact",
+        "js" | "mjs" | "cjs" => "javascript",
+        "jsx" => "javascriptreact",
+        "py" => "python",
+        "json" => "json",
+        "md" | "markdown" => "markdown",
+        "toml" => "toml",
+        "yaml" | "yml" => "yaml",
+        "go" => "go",
+        "sh" | "bash" | "zsh" => "shellscript",
+        "c" | "h" => "c",
+        "cc" | "cpp" | "cxx" | "hpp" => "cpp",
+        "java" => "java",
+        "kt" | "kts" => "kotlin",
+        "swift" => "swift",
+        "rb" => "ruby",
+        "html" | "htm" => "html",
+        "css" => "css",
+        "xml" => "xml",
+        "sql" => "sql",
+        "lua" => "lua",
+        _ => "plaintext",
+    }
+}
+
 /// A text file, 16 MiB at most, lossy past UTF-8.
 fn read(path: &Path) -> std::io::Result<String> {
     use std::io::Read as _;
+    // A FIFO or a device would block or act when opened.
+    if !std::fs::metadata(path)?.is_file() {
+        return Err(std::io::Error::other("not a regular file"));
+    }
     let mut bytes = Vec::new();
     std::fs::File::open(path)?
         .take(MOST + 1)

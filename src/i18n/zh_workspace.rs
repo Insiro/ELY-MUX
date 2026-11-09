@@ -183,11 +183,11 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("et.ide.title", "作为 Claude Code 的 IDE"),
     (
         "et.ide.hint",
-        "在 127.0.0.1 上运行一个服务器，供 Claude Code 作为 IDE 连接，并在 Claude 的 ide 文件夹（CLAUDE_CONFIG_DIR，否则 ~/.claude）中写入锁文件。开启期间打开的标签页会自动连接；其他地方可用 /ide 选择 ELY Mux。Claude 打开的文件显示为文档标签页，它的修改显示为可接受或拒绝的差异。关闭时停止服务器并删除锁文件。",
+        "在 127.0.0.1 上运行一个服务器，供 Claude Code 作为 IDE 连接，并在 Claude 的 ide 文件夹（CLAUDE_CONFIG_DIR，否则 ~/.claude）中写入锁文件。开启期间打开的标签页会自动连接；其他地方可用 /ide 选择 ELY Mux。Claude 打开的文件显示为文档标签页，它的修改以差异标签页打开，可接受或拒绝；关闭标签页即拒绝。关闭时停止服务器并删除锁文件。",
     ),
     ("et.ide.listening", "正在监听端口 {port}。"),
     ("et.ide.diff_title", "Claude Code 提议修改 {path}"),
-    ("et.ide.diff_more", "还有 {count} 个等待中"),
+    ("et.ide.diff_tab", "{name}（提议）"),
     ("et.ide.accept", "接受"),
     ("et.ide.reject", "拒绝"),
 ];

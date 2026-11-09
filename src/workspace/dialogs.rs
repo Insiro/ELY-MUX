@@ -125,11 +125,7 @@ impl Workspace {
             })
         };
         let submit = cx.entity();
-        // Claude Code's diffs wait while the workspace asks.
-        let Some(asking) = self.asking.as_ref() else {
-            return crate::ide::diff::dialog(cx.entity_id(), cx);
-        };
-        Some(match asking {
+        Some(match self.asking.as_ref()? {
             Asking::RemoveWorktree(removal) => self.removal_dialog(removal, closed, cx)?,
             asking @ (Asking::Park { .. } | Asking::DeleteParked(_) | Asking::ParkedScreen(_)) => {
                 self.parked_dialog(asking, closed, cx)?

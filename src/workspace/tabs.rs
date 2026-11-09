@@ -122,6 +122,9 @@ impl Workspace {
                     self.follow_home(&home, cx);
                 }
             }
+            // A diff takes no keys, so Escape or typing never answers it.
+            Body::Diff(_) if turned => self.follow_home(&home, cx),
+            Body::Diff(_) => {}
         }
         log::debug!("app: tab {} shown", id.0);
         self.dirty(cx);
@@ -167,6 +170,15 @@ impl Workspace {
             self.asking = None;
         }
         let tab = self.tabs.remove(index);
+        // A diff closed is rejected, and the tab it covered shows again.
+        let back = match &tab.body {
+            Body::Diff(diff) => {
+                let (serial, back) = (diff.read(cx).serial, diff.read(cx).back);
+                crate::ide::diff::closed(serial, cx);
+                back.filter(|back| strip.contains(back))
+            }
+            _ => None,
+        };
         match tab.term() {
             Some(session) => {
                 log::info!(
@@ -186,7 +198,7 @@ impl Workspace {
             cx.notify();
             return;
         }
-        match neighbor(&strip, id) {
+        match back.or_else(|| neighbor(&strip, id)) {
             Some(next) if current => self.show(next, window, cx),
             Some(next) => {
                 self.shown.insert(home, next);

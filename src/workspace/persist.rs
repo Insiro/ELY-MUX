@@ -256,9 +256,9 @@ impl Workspace {
         let live = self
             .tabs
             .iter()
-            .map(|tab| {
+            .filter_map(|tab| {
                 let shown = self.shown.get(&tab.home) == Some(&tab.id);
-                (tab.home.clone(), saved(&tab.body, cx), shown)
+                Some((tab.home.clone(), saved(&tab.body, cx)?, shown))
             })
             .collect();
         let ended = self

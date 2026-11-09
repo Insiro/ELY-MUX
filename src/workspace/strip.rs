@@ -61,6 +61,7 @@ impl Workspace {
                 },
                 Body::Doc(doc) if doc.read(cx).missing() => IconName::CircleX,
                 Body::Doc(doc) => doc.read(cx).kind().icon(),
+                Body::Diff(_) => IconName::GitPullRequest,
             };
             Some(row::Shown {
                 id,
@@ -88,6 +89,7 @@ impl Workspace {
                     menu::tab(&workspace, id, (settings.session_menu, claude), cx)
                 }
                 Body::Doc(doc) => doctabs::menu(&workspace, id, doc.read(cx), cx),
+                Body::Diff(diff) => crate::ide::diff::menu(diff.read(cx).serial, cx),
             };
             OverflowMenu::new("tab-menu", menu).tooltip(text(cx, "et.tab.more", &[]))
         });

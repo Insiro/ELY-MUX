@@ -344,13 +344,8 @@ impl Render for Workspace {
             .children(gear)
             .child(right);
         let mut shell = ColumnShell::new("workspace").glass();
-        let body = match self.current().map(|tab| &tab.body) {
-            Some(Body::Term(session)) => session.terminal.clone().into_any_element(),
-            // A document draws again only when it changed, not at each terminal frame.
-            Some(Body::Doc(doc)) => doc
-                .clone()
-                .cached(StyleRefinement::default().size_full())
-                .into_any_element(),
+        let body = match self.current().map(|tab| tab.body.element()) {
+            Some(body) => body,
             None if self.dormant.contains_key(&self.selected) => self.asleep(cx),
             None => self.empty(cx).into_any_element(),
         };

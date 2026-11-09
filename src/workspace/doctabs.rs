@@ -81,6 +81,40 @@ impl Workspace {
         self.open_doc(path, window, cx);
     }
 
+    /// A diff of Claude Code's as a tab of `home`, else of the selected home, after the tab it shows; that home shows it.
+    pub fn open_ide_diff(
+        &mut self,
+        home: Option<Home>,
+        view: Entity<crate::ide::diff::DiffTab>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> TabId {
+        let home = home.unwrap_or_else(|| self.selected.clone());
+        let back = self.shown.get(&home).copied();
+        view.update(cx, |view, _| view.back = back);
+        let id = TabId(self.next_tab);
+        self.next_tab += 1;
+        log::info!("app: tab {} shows a diff in {home:?}", id.0);
+        let at = back
+            .and_then(|back| self.index(back))
+            .map_or(self.tabs.len(), |at| at + 1);
+        (self.tabs).insert(
+            at,
+            Tab {
+                id,
+                home: home.clone(),
+                body: Body::Diff(view),
+            },
+        );
+        if home == self.selected {
+            self.show(id, window, cx);
+        } else {
+            self.shown.insert(home, id);
+            cx.notify();
+        }
+        id
+    }
+
     /// Each document tab's path, and whether it is the one shown.
     pub fn doc_paths(&self, cx: &App) -> Vec<(PathBuf, bool)> {
         let shown = self.current_id();

@@ -62,6 +62,9 @@ pub fn text(text: impl Into<String>) -> Value {
 
 /// One message; `folders` gives the workspace folders as the main thread last saw them.
 pub fn handle(message: &Value, folders: impl FnOnce() -> Vec<String>) -> Reply {
+    if message.is_array() {
+        return Reply::Now(failure(Value::Null, INVALID, "Batches are not supported"));
+    }
     let Some(method) = message.get("method").and_then(Value::as_str) else {
         if message.get("id").is_some()
             && message.get("error").is_none()
