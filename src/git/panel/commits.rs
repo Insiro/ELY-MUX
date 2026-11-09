@@ -15,6 +15,7 @@ use gpui::{AppContext, Context, Div, ParentElement, SharedString, Styled, div};
 
 use super::{
     Diff, GitPanel,
+    opened::work_file,
     view::{LISTED, shown},
 };
 use crate::git::{self, Change};
@@ -98,7 +99,7 @@ impl GitPanel {
         cx.notify();
     }
 
-    /// Opens `change`'s diff in the picked commit.
+    /// Opens `change`'s diff in the picked commit; Open file there is the current file's.
     fn open_in_commit(&mut self, change: Change, cx: &mut Context<Self>) {
         let (Some(repo), Some(picked)) = (self.current(), self.picked.as_ref()) else {
             return self.waits("Commit diff");
@@ -110,12 +111,12 @@ impl GitPanel {
         );
         let title = picked.title.clone();
         let asked = change.clone();
-        let read =
-            cx.background_spawn(
-                async move { git::commit_diff(&top, &id, parent.as_deref(), &asked) },
-            );
+        let read = cx.background_spawn(async move {
+            let open = work_file(&top, &asked.path);
+            (git::commit_diff(&top, &id, parent.as_deref(), &asked), open)
+        });
         self.opening = cx.spawn(async move |panel, cx| {
-            let read = read.await;
+            let (read, open) = read.await;
             let opened = |panel: &mut Self, cx: &mut Context<Self>| {
                 let lines = match read {
                     Ok(Some(lines)) if lines.is_empty() => Err("et.git.no_line"),
@@ -133,7 +134,7 @@ impl GitPanel {
                     section,
                     commit,
                     lines,
-                    open: None,
+                    open,
                 };
                 panel.shows(diff, cx)
             };

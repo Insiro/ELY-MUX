@@ -8,7 +8,7 @@ use std::{
 use ely_gpui_component::git::ChangeSection;
 use gpui::{AppContext, Context, Task};
 
-use super::{Diff, GitPanel, OpenFile, State, view::is_folder};
+use super::{Diff, GitPanel, OpenFile, view::is_folder};
 use crate::git::{self, Change};
 
 impl GitPanel {
@@ -37,9 +37,12 @@ impl GitPanel {
             );
         }
         let asked = change.clone();
-        let read = cx.background_spawn(async move { git::diff(&top, &asked, section) });
+        let read = cx.background_spawn(async move {
+            let open = work_file(&top, &asked.path);
+            (git::diff(&top, &asked, section), open)
+        });
         self.opening = cx.spawn(async move |panel, cx| {
-            let read = read.await;
+            let (read, open) = read.await;
             let opened = |panel: &mut Self, cx: &mut Context<Self>| {
                 let lines = match read {
                     Ok(Some(lines)) if lines.is_empty() => Err("et.git.no_line"),
@@ -57,7 +60,7 @@ impl GitPanel {
                         section,
                         commit: None,
                         lines,
-                        open: None,
+                        open,
                     },
                     cx,
                 )
@@ -66,10 +69,7 @@ impl GitPanel {
         });
     }
 
-    pub(super) fn shows(&mut self, mut diff: Diff, cx: &mut Context<Self>) {
-        if let State::Read(repo, ..) = &self.state {
-            diff.open = work_file(&repo.top, &diff.change.path);
-        }
+    pub(super) fn shows(&mut self, diff: Diff, cx: &mut Context<Self>) {
         let (path, section) = (diff.change.path.display(), diff.section);
         log::info!("git panel: shows the diff of {path} in {section:?}");
         self.diff = Some(diff);
@@ -87,10 +87,10 @@ impl GitPanel {
     }
 }
 
-/// The work tree's own copy of git's `path`, when it is a file there.
-fn work_file(top: &Path, path: &Path) -> Option<PathBuf> {
+/// The work tree's own copy of git's `path`, when it is a file there, a link to one too, which opens its target, and its name is UTF-8, as a tab keeps it.
+pub(super) fn work_file(top: &Path, path: &Path) -> Option<PathBuf> {
     let file = top.join(path);
-    file.is_file().then_some(file)
+    (file.to_str().is_some() && file.is_file()).then_some(file)
 }
 
 #[cfg(test)]
@@ -105,6 +105,16 @@ mod tests {
         assert_eq!(work_file(&top, Path::new("a.txt")), Some(top.join("a.txt")));
         assert_eq!(work_file(&top, Path::new("dir/")), None);
         assert_eq!(work_file(&top, Path::new("gone.txt")), None);
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            let odd = std::ffi::OsStr::from_bytes(b"bad\xff.txt");
+            // APFS refuses such a name; then there is no file to hide.
+            std::fs::write(top.join(odd), "x").ok();
+            assert_eq!(work_file(&top, Path::new(odd)), None);
+            std::os::unix::fs::symlink("a.txt", top.join("link")).expect("a link");
+            assert_eq!(work_file(&top, Path::new("link")), Some(top.join("link")));
+        }
         std::fs::remove_dir_all(&top).expect("cleanup");
     }
 }

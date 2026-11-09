@@ -26,7 +26,7 @@ use crate::{
 pub(super) const SHARE: f32 = 0.45;
 
 impl Workspace {
-    /// Files' choices: a file previews, or opens as a tab.
+    /// Files' choices, a file previews or opens as a tab, and the Git panel's Open file.
     pub(super) fn hook_files(
         files: &Entity<Files>,
         git: &Entity<GitPanel>,
