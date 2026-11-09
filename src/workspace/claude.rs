@@ -54,10 +54,18 @@ pub(super) fn ready(
         let why = text(cx, "et.claude.unsupported", &[("shell", &name)]);
         anyhow::bail!("{why}");
     }
-    let mut names = vec!["ELY_CLAUDE"];
+    let mut names = vec!["ELY_CLAUDE", "ELY_MUX_AGENT"];
     launch
         .env
         .push(("ELY_CLAUDE".into(), claude::env(id, mode)));
+    // Stays for the user's rc files and the agent's own shells: the integration never unsets it.
+    let agent = match mode {
+        Mode::New | Mode::Resume => Agent::Claude,
+        Mode::Codex | Mode::CodexNew => Agent::Codex,
+    };
+    launch
+        .env
+        .push(("ELY_MUX_AGENT".into(), agent.word().into()));
     if !prelude.is_empty() {
         names.push("ELY_CLAUDE_PRELUDE");
         launch
@@ -104,6 +112,12 @@ impl Workspace {
         };
         let shell = SettingsStore::get(cx).shell.clone();
         let place = (self.selected.clone(), None);
+        // A fresh Codex names its id only through its hook.
+        if agent == Agent::Codex && crate::agents::Hooks::spool(cx).is_none() {
+            log::warn!("app: no fresh Codex tab while Codex's sessions go untracked");
+            let why = text(cx, "et.codex.untracked", &[]);
+            return notice("et.codex.failed", anyhow::anyhow!("{why}"), window, cx);
+        }
         let (claude, failed) = match agent {
             Agent::Claude => ((claude::new_id(), Mode::New), "et.claude.failed"),
             Agent::Codex => ((String::new(), Mode::CodexNew), "et.codex.failed"),
@@ -120,7 +134,7 @@ impl Workspace {
         let running = self
             .index(id)
             .and_then(|at| self.tabs[at].term())
-            .is_some_and(|session| session.agent());
+            .is_some_and(|session| session.agent() || session.watch.owns());
         if running {
             log::debug!("app: tab {} runs an agent, so closing asks", id.0);
             self.asking = Some(Asking::CloseClaude { id });
@@ -156,6 +170,10 @@ impl Workspace {
         let Some(session) = self.tabs[index].term_mut() else {
             return;
         };
+        if !session.watch.listening() {
+            return;
+        }
+        let held = session.claude.clone().or_else(|| session.codex.clone());
         let before = session.watch;
         let end = session.watch.hear(mark);
         if mark == Heard::Input && std::mem::take(&mut session.keyed) {
@@ -164,7 +182,7 @@ impl Workspace {
             terminal.update(cx, |view, _| view.type_bytes(KEY.as_bytes()));
         }
         if !before.prompted() && self.tabs[index].term().is_some_and(|s| s.watch.prompted()) {
-            self.time_claude(tab, window, cx);
+            self.time_claude((tab, held), window, cx);
         }
         match end {
             Some(End::Exited) => log::info!("app: Claude in tab {} ended, {mark:?}", tab.0),
@@ -187,7 +205,7 @@ impl Workspace {
             log::info!("app: tab {} forgets Codex {id}", tab.0);
         }
         (session.hooked, session.agent_folder) = (Default::default(), None);
-        session.watch = Watch::Off;
+        session.watch = Watch::Ended(std::time::Instant::now());
         let terminal = session.terminal.clone();
         terminal.update(cx, |view, _| view.watch_marks(false));
         self.dirty(cx);
@@ -225,8 +243,13 @@ impl Workspace {
         terminal.update(cx, |view, _| view.watch_marks(watched));
     }
 
-    /// Tells and forgets tab `id`'s agent if its command has not started 20 s after the shell's first prompt: a slow rc or a cold WSL counts not.
-    fn time_claude(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
+    /// Tells and forgets tab `id`'s agent, held as `held`, if its command has not started 20 s after the shell's first prompt: a slow rc or a cold WSL counts not.
+    fn time_claude(
+        &mut self,
+        (id, held): (TabId, Option<String>),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(START).await;
             let _ = this.update_in(cx, |this, window, cx| {
@@ -236,8 +259,9 @@ impl Workspace {
                 let Some(session) = this.tabs[index].term() else {
                     return;
                 };
-                // A tab is watched once, so a watch still waiting is this one.
-                if !session.watch.waiting() {
+                // A hook that moved the id meanwhile says the agent runs.
+                let now = session.claude.as_ref().or(session.codex.as_ref());
+                if now != held.as_ref() || !session.watch.waiting() {
                     return;
                 }
                 log::warn!("app: the agent in tab {} did not start in {START:?}", id.0);

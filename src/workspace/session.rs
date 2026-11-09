@@ -244,7 +244,7 @@ impl Workspace {
             hooked: Default::default(),
             restored: None,
             agent_folder: None,
-            watch: Default::default(),
+            watch: crate::projects::claude::Watch::Off,
             keyed: false,
             shell,
             args,

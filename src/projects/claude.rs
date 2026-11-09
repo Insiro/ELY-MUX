@@ -201,6 +201,8 @@ pub enum Watch {
     Off,
     /// cmd marks no command, so Claude's end goes unheard.
     Blind,
+    /// The agent the tab started ended at this moment.
+    Ended(std::time::Instant),
 }
 
 impl Watch {
@@ -244,6 +246,11 @@ impl Watch {
     /// Whether marks still matter to it.
     pub fn listening(self) -> bool {
         self.waiting() || self == Self::Running
+    }
+
+    /// Whether the tab started the agent it runs, whose end the watch tells.
+    pub fn owns(self) -> bool {
+        self.listening() || self == Self::Blind
     }
 }
 

@@ -16,7 +16,7 @@ fn fakes(name: &str) -> (PathBuf, PathBuf) {
     let claude = concat!(
         "t0=no t1=no\n[ -t 0 ] && t0=yes\n[ -t 1 ] && t1=yes\n",
         "printf '%s %s tty %s %s\\n' \"${0##*/}\" \"$*\" $t0 $t1 >> \"$ELY_TEST_LOG\"\n",
-        "printf 'env %s|%s\\n' \"${ELY_CLAUDE-unset}\" \"${ELY_CLAUDE_PRELUDE-unset}\" >> \"$ELY_TEST_LOG\"\n",
+        "printf 'env %s|%s|%s\\n' \"${ELY_CLAUDE-unset}\" \"${ELY_CLAUDE_PRELUDE-unset}\" \"${ELY_MUX_AGENT-unset}\" >> \"$ELY_TEST_LOG\"\n",
         "[ $t0 = yes ] && [ $t1 = yes ] || exit 9\nexit 3\n",
     );
     let scripts = [
@@ -41,6 +41,7 @@ fn start(shell: &str, ask: &str, files: &[(&str, &str)]) -> (Run, PathBuf, PathB
         ("ELY_TEST_LOG".into(), log.display().to_string()),
         ("ELY_CLAUDE".into(), ask.into()),
         ("ELY_CLAUDE_PRELUDE".into(), "claude-pre".into()),
+        ("ELY_MUX_AGENT".into(), "codex".into()),
     ];
     (Run::with(shell, files, env), bin, log)
 }
@@ -100,7 +101,7 @@ fn runs_once(shell: &str, mode: session::Mode, files: &[(&str, &str)], ahead: bo
     run.until("the next command", |run| run.shows("\nAFTER"));
     assert_eq!(
         read(&log),
-        format!("pre\n{word} {id} tty yes yes\nenv unset|unset\n"),
+        format!("pre\n{word} {id} tty yes yes\nenv unset|unset|codex\n"),
         "{shell}:\n{}",
         run.screen()
     );
@@ -110,16 +111,23 @@ fn runs_once(shell: &str, mode: session::Mode, files: &[(&str, &str)], ahead: bo
     fs::remove_dir_all(bin).expect("cleanup");
 }
 
-/// A malformed id starts nothing, says so, and tells the terminal.
+/// A malformed ask starts nothing, says so, and tells the terminal.
 fn refuses(shell: &str) {
-    let (mut run, bin, log) = start(shell, "new:$(touch /tmp/x)", &[]);
+    let uuid = format!("codex-new:{}", session::new_id());
+    for ask in ["new:$(touch /tmp/x)", "codex-new:x", &uuid, "new:"] {
+        refuses_ask(shell, ask);
+    }
+}
+
+fn refuses_ask(shell: &str, ask: &str) {
+    let (mut run, bin, log) = start(shell, ask, &[]);
     run.until("the refusal", |run| run.shows("names no Claude session"));
     run.send("echo AF''TER");
     run.until("the next command", |run| run.shows("\nAFTER"));
     run.until("the word that claude does not start", |run| {
         !watched(&run.marks).is_empty()
     });
-    assert!(!log.exists(), "{shell} ran something");
+    assert!(!log.exists(), "{shell} ran something for {ask}");
     let skipped = (End::Skipped, Heard::Unstarted);
     assert_eq!(watched(&run.marks), [skipped], "{shell}: {:?}", run.marks);
     run.finish();
@@ -196,10 +204,34 @@ fn bash_runs_claude_after_an_array_prompt_command() {
         >= 501;
     let before = if arrays { "ua\nub\n" } else { "ua\n" };
     let text = fs::read_to_string(&log).expect("the log");
-    let first =
-        format!("{before}pre\nclaude --session-id {id} tty yes yes\nenv unset|unset\n{before}");
+    let first = format!(
+        "{before}pre\nclaude --session-id {id} tty yes yes\nenv unset|unset|codex\n{before}"
+    );
     assert!(text.starts_with(&first), "{text}");
     assert_eq!(text.matches("claude ").count(), 1, "{text}");
     run.finish();
     fs::remove_dir_all(bin).expect("cleanup");
+}
+
+/// The rc files and the shell itself see `ELY_MUX_AGENT` once the integration has loaded.
+fn keeps_the_agent(shell: &str, rc: &[&str]) {
+    let line = "printf 'rc %s\\n' \"${ELY_MUX_AGENT-unset}\" >> \"$ELY_TEST_LOG\"\n";
+    let files: Vec<(&str, &str)> = rc.iter().map(|name| (*name, line)).collect();
+    let ask = session::env("", session::Mode::CodexNew);
+    let (mut run, bin, log) = start(shell, &ask, &files);
+    run.until("codex's end", |run| {
+        run.marks.contains(&Mark::Done(Some(3)))
+    });
+    run.send("echo AGENT=$ELY_MUX_AGENT");
+    run.until("the shell's own", |run| run.shows("\nAGENT=codex"));
+    let text = fs::read_to_string(&log).expect("the log");
+    assert!(text.starts_with("rc codex\n"), "{shell}: {text}");
+    run.finish();
+    fs::remove_dir_all(bin).expect("cleanup");
+}
+
+#[test]
+fn zsh_and_bash_keep_the_agent_s_name() {
+    keeps_the_agent(&installed("zsh"), &[".zshrc"]);
+    keeps_the_agent(&installed("bash"), &[".bashrc", ".bash_profile"]);
 }
