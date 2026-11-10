@@ -1,4 +1,8 @@
-use super::super::{Limits, Window, summary::line, view::count};
+use super::super::{
+    Limits, Window,
+    summary::{Bar, Level, any_live, bars, level},
+    view::count,
+};
 
 #[test]
 fn token_counts_read_short() {
@@ -10,35 +14,52 @@ fn token_counts_read_short() {
 }
 
 #[test]
-fn the_summary_shows_live_windows_of_each_source() {
-    let live = |percent, minutes| {
+fn a_bar_turns_amber_then_red_as_meters_do() {
+    assert_eq!(level(79.9), Level::Calm);
+    assert_eq!(level(80.0), Level::Warn);
+    assert_eq!(level(94.9), Level::Warn);
+    assert_eq!(level(95.0), Level::Danger);
+    assert_eq!(level(120.0), Level::Danger);
+}
+
+#[test]
+fn the_summary_shows_each_window_a_source_reports() {
+    let window = |percent, resets_at, minutes| {
         Some(Window {
             percent,
-            resets_at: 100,
-            minutes: Some(minutes),
+            resets_at,
+            minutes,
         })
     };
-    let claude = Limits {
-        five_hour: live(23.4, 300),
-        seven_day: live(41.0, 10_080),
-        spend: None,
-    };
     let codex = Limits {
-        five_hour: live(9.0, 300),
-        seven_day: Some(Window {
-            percent: 1.0,
-            resets_at: 5,
-            minutes: Some(10_080),
-        }),
+        five_hour: window(9.0, 100, Some(300)),
+        seven_day: window(1.0, 5, None),
+        spend: window(50.0, 100, None),
+    };
+    assert_eq!(
+        bars(&codex, 50),
+        vec![
+            Bar {
+                key: "5h",
+                span: "5h".into(),
+                percent: Some(9.0),
+                resets_at: 100,
+            },
+            Bar {
+                key: "7d",
+                span: "7d".into(),
+                percent: None,
+                resets_at: 5,
+            },
+        ]
+    );
+    let claude = Limits {
+        five_hour: None,
+        seven_day: window(41.0, 100, Some(10_080)),
         spend: None,
     };
-    let both = line(&[("Claude", Some(&claude)), ("Codex", Some(&codex))], 50);
-    assert_eq!(
-        both.as_deref(),
-        Some("Claude 5h 23% · 7d 41% · Codex 5h 9%")
-    );
-    assert_eq!(
-        line(&[("Claude", None), ("Codex", Some(&codex))], 500),
-        None
-    );
+    assert_eq!(bars(&claude, 50).len(), 1);
+    assert!(any_live(&[None, Some(&codex)], 50));
+    assert!(!any_live(&[None, Some(&codex)], 500));
+    assert!(!any_live(&[None, None], 0));
 }
