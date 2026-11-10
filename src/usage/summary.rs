@@ -200,10 +200,10 @@ fn mini(id: &str, name: &str, bar: Bar, now: i64, cx: &App) -> AnyElement {
         .child(
             div()
                 .relative()
-                .w(rems(1.25))
+                .w(rems(2.75))
                 .h(track)
                 .rounded_full()
-                .bg(colors.border)
+                .bg(colors.fg_muted.opacity(0.25))
                 .child(
                     div()
                         .absolute()
