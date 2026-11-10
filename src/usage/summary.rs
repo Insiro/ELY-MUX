@@ -1,4 +1,4 @@
-//! The projects column's last line: each source's icon and its live windows as small bars, and the Usage popup it opens.
+//! The projects column's last line: each source's icon and its weekly window as a small bar, and the Usage popup it opens.
 
 use ely_gpui_component::{
     i18n::text,
@@ -40,32 +40,28 @@ pub struct Bar {
     pub resets_at: i64,
 }
 
-/// The 5h and 7d bars a source reports, a missing window left out, as `meters` shows them.
-pub fn bars(limits: &Limits, now: i64) -> Vec<Bar> {
-    [("5h", limits.five_hour), ("7d", limits.seven_day)]
-        .into_iter()
-        .filter_map(|(key, window)| {
-            let window = window?;
-            Some(Bar {
-                key,
-                span: window.minutes.map_or_else(|| key.to_string(), time::span),
-                percent: (window.resets_at > now).then_some(window.percent),
-                resets_at: window.resets_at,
-            })
-        })
-        .collect()
+/// The 7d bar a source reports, none while it reports no weekly window.
+pub fn bar(limits: &Limits, now: i64) -> Option<Bar> {
+    let key = "7d";
+    let window = limits.seven_day?;
+    Some(Bar {
+        key,
+        span: window.minutes.map_or_else(|| key.to_string(), time::span),
+        percent: (window.resets_at > now).then_some(window.percent),
+        resets_at: window.resets_at,
+    })
 }
 
-/// Whether any source has a window whose reset is ahead.
+/// Whether any source has a weekly window whose reset is ahead.
 pub fn any_live(sources: &[Option<&Limits>], now: i64) -> bool {
     sources
         .iter()
         .flatten()
-        .flat_map(|limits| bars(limits, now))
+        .filter_map(|limits| bar(limits, now))
         .any(|bar| bar.percent.is_some())
 }
 
-/// The bars, pressed to open `view` in a popup rising above them; `Usage` while no source has a live window.
+/// The bars, pressed to open `view` in a popup rising above them; `Usage` while no source has a live weekly window.
 pub fn element(view: Entity<UsageView>, cx: &App) -> impl IntoElement {
     let usage = Usage::entity(cx).read(cx);
     let file_on = SettingsStore::get(cx).codex_usage;
@@ -129,7 +125,7 @@ pub fn element(view: Entity<UsageView>, cx: &App) -> impl IntoElement {
     )
 }
 
-/// A source's icon, named for assistive tools, then its bars; the icon alone and dim while it has none.
+/// A source's icon, named for assistive tools, then its weekly bar; the icon alone and dim while it has none.
 fn agent(
     id: &'static str,
     icon: IconName,
@@ -139,14 +135,14 @@ fn agent(
     cx: &App,
 ) -> AnyElement {
     let name = text(cx, title, &[]);
-    let bars = limits.map(|limits| bars(limits, now)).unwrap_or_default();
+    let bar = limits.and_then(|limits| bar(limits, now));
     let theme = cx.theme();
     let mark = div()
         .id(SharedString::from(format!("usage-mark-{id}")))
         .flex_none()
         .role(Role::Image)
         .aria_label(name.clone())
-        .when(bars.is_empty(), |mark| mark.opacity(0.5))
+        .when(bar.is_none(), |mark| mark.opacity(0.5))
         .child(
             Icon::new(icon)
                 .size(IconSize::Xs)
@@ -157,7 +153,7 @@ fn agent(
         .items_center()
         .gap_1()
         .child(mark)
-        .children(bars.into_iter().map(|bar| mini(id, &name, bar, now, cx)))
+        .children(bar.map(|bar| mini(id, &name, bar, now, cx)))
         .into_any_element()
 }
 
