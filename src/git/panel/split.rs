@@ -124,7 +124,7 @@ impl GitPanel {
         // Lit while held, until the share saves.
         let (line, mark) = match self.split.dragged.is_some() {
             true => (lit, lit),
-            false => (theme.colors.border, theme.colors.border_strong),
+            false => (theme.colors.border_strong, theme.colors.fg_subtle),
         };
         let rule = || {
             div()
