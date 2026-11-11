@@ -346,7 +346,7 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("et.git.commit_failed", "提交失败"),
     ("et.git.diff_failed", "读取差异失败"),
     ("et.git.listed", "列出了 {total} 项改动中的 {listed} 项。"),
-    ("et.git.changes", "改动"),
+    ("et.git.changes", "工作区"),
     ("et.git.commits", "提交"),
     ("et.git.untracked_folder", "未跟踪的文件夹没有差异。"),
     ("et.git.no_line", "没有改动的行。"),
