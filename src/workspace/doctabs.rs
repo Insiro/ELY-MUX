@@ -173,7 +173,7 @@ impl Workspace {
 pub fn menu(workspace: &Entity<Workspace>, id: TabId, doc: &Document, cx: &App) -> Menu {
     let path = doc.path().to_path_buf();
     let (copy, system, browser) = (path.clone(), path.clone(), path);
-    let close = workspace.clone();
+    let (close, moved) = (workspace.clone(), workspace.clone());
     let mut menu = Menu::new()
         .item(
             MenuItem::new(text(cx, "et.files.copy_path", &[]))
@@ -204,6 +204,13 @@ pub fn menu(workspace: &Entity<Workspace>, id: TabId, doc: &Document, cx: &App) 
                 }),
         );
     }
+    menu = menu.item(
+        MenuItem::new(text(cx, "et.doc.move_preview", &[]))
+            .icon(IconName::PanelRight)
+            .on_click(move |window, cx| {
+                moved.update(cx, |this, cx| this.tab_to_preview(id, window, cx))
+            }),
+    );
     menu.separator().item(
         MenuItem::new(text(cx, "et.session.close", &[]))
             .icon(IconName::X)
