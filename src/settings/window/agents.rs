@@ -1,7 +1,14 @@
-//! Settings › Terminal's switch that puts the agents' SessionStart hook in and takes it out; in a dev run it only hands tabs the spool.
+//! Settings › Agents: how Claude and Codex start, their usage, and the IDE server; the hook's switch in a dev run only hands tabs the spool.
 
-use ely_gpui_component::{forms::Switch, i18n::text, settings::SettingsRow};
-use gpui::{App, BorrowAppContext, Entity};
+use ely_gpui_component::{
+    feedback::InlineMessage,
+    forms::{Input, Switch},
+    i18n::text,
+    primitives::Severity,
+    settings::{SettingsRow, SettingsSection},
+    theme::ActiveTheme,
+};
+use gpui::{App, BorrowAppContext, Context, Div, Entity, ParentElement, Styled, div};
 
 use super::{SettingsWindow, set};
 use crate::{
@@ -13,8 +20,40 @@ use crate::{
     usage::time,
 };
 
+impl SettingsWindow {
+    /// Launch, then usage, then the IDE, each under its heading.
+    pub(super) fn agents_page(&self, cx: &Context<Self>) -> Div {
+        let this = cx.entity();
+        let word = |key: &str| text(cx, key, &[]);
+        let launch = SettingsSection::new(word("et.settings.agents_launch"))
+            .row(
+                SettingsRow::new(word("et.terminal.claude_prelude"))
+                    .description(word("et.terminal.claude_prelude_hint"))
+                    .control(self.prelude_field(cx)),
+            )
+            .row(row(&this, cx));
+        let ide =
+            SettingsSection::new(word("et.settings.agents_ide")).row(super::ide::row(&this, cx));
+        div()
+            .flex()
+            .flex_col()
+            .gap_6()
+            .child(launch)
+            .child(self.usage_page(cx))
+            .child(ide)
+    }
+
+    /// Claude's prelude, with why its text is not saved.
+    fn prelude_field(&self, cx: &App) -> Div {
+        let refused = self.refused_prelude.clone();
+        let refused = refused.map(|why| InlineMessage::new(Severity::Danger, why));
+        let field = div().w(cx.theme().prose_width()).flex().flex_col().gap_1();
+        field.child(Input::new(&self.prelude)).children(refused)
+    }
+}
+
 /// The switch, the files it edits, and what the last change failed at.
-pub(super) fn row(this: &Entity<SettingsWindow>, cx: &App) -> SettingsRow {
+fn row(this: &Entity<SettingsWindow>, cx: &App) -> SettingsRow {
     let on = SettingsStore::get(cx).agent_hooks;
     let hooks = cx.try_global::<Hooks>();
     let busy = hooks.is_some_and(|hooks| hooks.busy);
