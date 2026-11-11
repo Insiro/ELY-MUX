@@ -1,4 +1,4 @@
-//! The left column's rows: each project, its linked worktrees, then Others.
+//! The left column's rows: Others pinned first, then each project and its linked worktrees.
 
 use std::{path::Path, time::Instant};
 
@@ -146,6 +146,14 @@ impl Workspace {
                 block
             }
         });
+        let mut others = others.map(IntoElement::into_any_element);
+        let mut projects = projects;
+        let rows = entries(count, others.is_some())
+            .into_iter()
+            .filter_map(|entry| match entry {
+                Entry::Others => others.take(),
+                Entry::Project(_) => projects.next(),
+            });
         let list = div()
             .id("homes")
             .size_full()
@@ -153,8 +161,7 @@ impl Workspace {
             .p_2()
             .flex()
             .flex_col()
-            .children(projects)
-            .children(others);
+            .children(rows.collect::<Vec<_>>());
         let list = if drags { self.track(list, cx) } else { list };
         let summary = SettingsStore::get(cx).usage_summary;
         let summary = summary.then(|| crate::usage::summary::element(self.usage.view.clone(), cx));
@@ -275,6 +282,22 @@ impl Workspace {
     }
 }
 
+/// A row of the left column, in the order it draws.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Entry {
+    Others,
+    Project(usize),
+}
+
+/// The column's rows: Others first while shown, then the `count` projects in their order; a drag moves only projects.
+fn entries(count: usize, others: bool) -> Vec<Entry> {
+    others
+        .then_some(Entry::Others)
+        .into_iter()
+        .chain((0..count).map(Entry::Project))
+        .collect()
+}
+
 /// The chevron's fixed room, so names line up whether a row has one or not.
 fn slot(chevron: Option<impl IntoElement>, cx: &Context<Workspace>) -> gpui::Div {
     let width = cx.theme().icon_size(IconSize::Xs);
@@ -296,4 +319,17 @@ fn rung(session: &Session) -> bool {
     let need = session.need();
     need == Need::Bell
         || (need == Need::Waiting && !matches!(session.look, Some((Look::Waiting, _))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Entry, entries};
+
+    #[test]
+    fn others_is_pinned_first() {
+        use Entry::{Others, Project};
+        assert_eq!(entries(2, true), [Others, Project(0), Project(1)]);
+        assert_eq!(entries(2, false), [Project(0), Project(1)]);
+        assert_eq!(entries(0, true), [Others]);
+    }
 }

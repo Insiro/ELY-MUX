@@ -1,4 +1,4 @@
-//! A project dragged in the left column: the pointer's height picks its place, a release anywhere takes it.
+//! A project dragged in the left column: the pointer's height picks its place among projects, never above Others, a release anywhere takes it.
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
@@ -238,6 +238,14 @@ mod tests {
         assert_eq!(place(&blocks, px(150.0)), 3);
         assert_eq!(place(&blocks, px(900.0)), 3);
         assert_eq!(place(&[], px(10.0)), 0);
+    }
+
+    #[test]
+    fn a_drop_over_others_lands_first_below_it() {
+        // Others, pinned at 0..30, has no block; the projects follow.
+        let blocks = [(px(30.0), px(60.0)), (px(60.0), px(90.0))];
+        assert_eq!(place(&blocks, px(10.0)), 0);
+        assert_eq!(moved(1, place(&blocks, px(10.0))), Some(0));
     }
 
     #[test]
