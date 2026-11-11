@@ -71,6 +71,7 @@ impl Tab {
     pub fn title(&self, cx: &App) -> String {
         match &self.body {
             Body::Term(session) => session.named().to_string(),
+            Body::Doc(doc) if doc.read(cx).dirty() => format!("● {}", doc_title(doc.read(cx))),
             Body::Doc(doc) => doc_title(doc.read(cx)),
             Body::Diff(diff) => diff.read(cx).title(cx),
         }

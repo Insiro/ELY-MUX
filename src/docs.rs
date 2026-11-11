@@ -15,6 +15,9 @@ use gpui::{
     Resource, ScrollHandle, SharedString, Subscription, Task, Window,
 };
 
+mod bar;
+mod code;
+pub mod edit;
 pub mod kind;
 pub mod links;
 pub mod read;
@@ -83,6 +86,9 @@ pub struct Document {
     reading: Task<()>,
     /// Whether the owner lets a web view lie over the window now: no dialog asks.
     web: bool,
+    /// Edits, while the editor shows or they are unsaved.
+    edit: Option<edit::Editing>,
+    saving: Task<()>,
     _hooks: Vec<Subscription>,
 }
 
@@ -91,6 +97,9 @@ impl EventEmitter<DocEvent> for Document {}
 impl Focusable for Document {
     /// The editor's, so its keys work; else, and while a web view may show, the document's own.
     fn focus_handle(&self, cx: &App) -> FocusHandle {
+        if let Some(edit) = self.edit.as_ref().filter(|edit| edit.open) {
+            return edit.editor.focus_handle(cx);
+        }
         match &self.shown {
             Shown::Code(editor) if !self.webby() => editor.focus_handle(cx),
             _ => self.focus.clone(),
@@ -140,6 +149,8 @@ impl Document {
             polling: None,
             reading: Task::ready(()),
             web: false,
+            edit: None,
+            saving: Task::ready(()),
             _hooks: hooks,
         };
         doc.set_visible(visible, window, cx);
@@ -249,6 +260,9 @@ impl Document {
             Found::Same => {}
             Found::Gone => {
                 self.stamp = None;
+                if let Some(edit) = self.edit.as_mut().filter(|edit| edit.dirty) {
+                    edit.changed = true;
+                }
                 if !self.missing {
                     log::warn!("docs: {path} is missing; its last read stays");
                     self.missing = true;
@@ -275,6 +289,13 @@ impl Document {
                 }
                 // A failed read is tried again at the next poll.
                 self.stamp = (!matches!(read, Read::Failed(_))).then_some(stamp);
+                let body = match &read {
+                    Read::Text(body) => Some(body.as_str()),
+                    _ => None,
+                };
+                if !self.reread(body, Some(stamp), cx) {
+                    return;
+                }
                 self.version += 1;
                 self.show(read, window, cx);
                 cx.notify();
@@ -300,16 +321,22 @@ impl Document {
                         let name = language(&self.path);
                         let editor = cx
                             .new(|cx| CodeEditor::new(body, window, cx).language(name).read_only());
-                        // Ely's banner offers Make editable; a document stays read-only.
-                        self._hooks
-                            .push(cx.subscribe(&editor, |_, editor, event, cx| {
-                                if *event == EditorEvent::Unlock {
-                                    log::info!(
-                                        "docs: Make editable refused; the document stays read-only"
-                                    );
+                        // Ely's banner offers Make editable: a tab edits, the preview stays read-only.
+                        self._hooks.push(cx.subscribe_in(
+                            &editor,
+                            window,
+                            |doc, editor, event, window, cx| {
+                                if *event != EditorEvent::Unlock {
+                                    return;
+                                }
+                                if doc.editable() {
+                                    doc.set_editing(true, window, cx);
+                                } else {
+                                    log::info!("docs: Make editable refused in the preview");
                                     editor.update(cx, |editor, cx| editor.set_read_only(true, cx));
                                 }
-                            }));
+                            },
+                        ));
                         // Keys given before the first read go on to the editor.
                         if self.focus.is_focused(window) {
                             window.focus(&editor.focus_handle(cx), cx);

@@ -244,3 +244,110 @@ fn a_page_address_escapes_its_path_and_carries_the_stamp() {
         Some("file:///tmp/my%20site/a%23b%25.html?v=1500-42")
     );
 }
+
+#[test]
+fn a_file_moved_on_only_when_its_text_differs_or_it_went() {
+    use super::{edit::stale, read::Stamp};
+    let at = |len| Some(Stamp { mtime: None, len });
+    let unread = || -> std::io::Result<String> { panic!("the same stamp reads nothing") };
+    assert!(!stale("a", at(1), at(1), unread).unwrap());
+    assert!(
+        !stale("a", at(1), at(2), || Ok("a".into())).unwrap(),
+        "touched, same text"
+    );
+    assert!(stale("a", at(1), at(2), || Ok("b".into())).unwrap());
+    assert!(
+        stale("a", at(1), None, unread).unwrap(),
+        "a file gone moved on"
+    );
+}
+
+#[test]
+fn a_save_refuses_a_file_changed_on_disk_unless_forced() {
+    use super::edit::{Refused, write};
+    let folder = folder("save-changed");
+    let path = folder.join("note.md");
+    fs::write(&path, "first").unwrap();
+    let known = stamp(&path).unwrap();
+    fs::write(&path, "someone else's").unwrap();
+    let refused = write(&path, "mine", ("first", known), false);
+    assert!(matches!(refused, Err(Refused::Changed)), "{refused:?}");
+    assert_eq!(fs::read_to_string(&path).unwrap(), "someone else's");
+    let now = write(&path, "mine", ("first", known), true).expect("forced");
+    assert_eq!(fs::read_to_string(&path).unwrap(), "mine");
+    assert_eq!(
+        Some(now),
+        stamp(&path).unwrap(),
+        "the stamp it gives is the file's"
+    );
+    // Saved again from that stamp, it writes.
+    write(&path, "mine, again", ("mine", Some(now)), false).expect("a clean save");
+    assert_eq!(fs::read_to_string(&path).unwrap(), "mine, again");
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_save_keeps_the_mode_and_writes_through_a_link() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    use super::edit::write;
+    let folder = folder("save-link");
+    let (real, link) = (folder.join("real.txt"), folder.join("link.txt"));
+    fs::write(&real, "old").unwrap();
+    fs::set_permissions(&real, fs::Permissions::from_mode(0o600)).unwrap();
+    symlink(&real, &link).unwrap();
+    let known = stamp(&link).unwrap();
+    write(&link, "new", ("old", known), false).expect("saved");
+    assert!(
+        fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(fs::read_to_string(&real).unwrap(), "new");
+    let mode = fs::metadata(&real).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600);
+    assert_eq!(
+        fs::read_dir(&folder).unwrap().count(),
+        2,
+        "no temp file stays"
+    );
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn a_selection_washes_over_the_code_colors_split_at_its_ends() {
+    use gpui::{HighlightStyle, Hsla};
+
+    use super::code::overlay;
+    let (red, wash) = (Hsla::red(), Hsla::blue());
+    let color = HighlightStyle {
+        color: Some(red),
+        ..HighlightStyle::default()
+    };
+    let washed = |style: HighlightStyle| HighlightStyle {
+        background_color: Some(wash),
+        ..style
+    };
+    let styles = vec![(0..4, color), (6..10, color)];
+    assert_eq!(
+        overlay(&styles, 3..3, wash),
+        styles,
+        "no selection, no wash"
+    );
+    assert_eq!(
+        overlay(&styles, 2..8, wash),
+        vec![
+            (0..2, color),
+            (2..4, washed(color)),
+            (4..6, washed(HighlightStyle::default())),
+            (6..8, washed(color)),
+            (8..10, color),
+        ]
+    );
+    assert_eq!(
+        overlay(&[], 1..3, wash),
+        vec![(1..3, washed(HighlightStyle::default()))]
+    );
+}
