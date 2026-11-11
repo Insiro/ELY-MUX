@@ -129,8 +129,17 @@ impl Workspace {
         }
     }
 
-    /// Closes tab `id`, asking first while Claude runs in it.
+    /// Closes tab `id`, asking first while Claude runs in it or its document holds unsaved edits.
     pub fn ask_close(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        let dirty = (self.index(id))
+            .and_then(|at| self.tabs[at].doc())
+            .is_some_and(|doc| doc.read(cx).dirty());
+        if dirty {
+            log::debug!("app: tab {} holds unsaved edits, so closing asks", id.0);
+            self.asking = Some(Asking::CloseDoc { id });
+            cx.notify();
+            return;
+        }
         let running = self
             .index(id)
             .and_then(|at| self.tabs[at].term())

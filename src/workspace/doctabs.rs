@@ -207,7 +207,9 @@ pub fn menu(workspace: &Entity<Workspace>, id: TabId, doc: &Document, cx: &App) 
     menu.separator().item(
         MenuItem::new(text(cx, "et.session.close", &[]))
             .icon(IconName::X)
-            .on_click(move |window, cx| close.update(cx, |this, cx| this.close(id, window, cx))),
+            .on_click(move |window, cx| {
+                close.update(cx, |this, cx| this.ask_close(id, window, cx))
+            }),
     )
 }
 

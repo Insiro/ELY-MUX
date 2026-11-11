@@ -30,6 +30,10 @@ pub(super) enum Asking {
     CloseClaude {
         id: TabId,
     },
+    /// Closing a document tab with unsaved edits.
+    CloseDoc {
+        id: TabId,
+    },
     RemoveWorktree(super::worktrees::Removal),
     /// Saving for later a tab whose shell runs a command.
     Park {
@@ -200,6 +204,22 @@ impl Workspace {
                     .destructive()
                     .on_confirm(move |window, cx| {
                         submit.update(cx, |this, cx| this.remove_project(id, window, cx))
+                    })
+                    .into_any_element()
+            }
+            Asking::CloseDoc { id } => {
+                let id = *id;
+                let name = self.index(id).map(|at| self.tabs[at].title(cx))?;
+                let title = text(cx, "et.doc.close_title", &[]);
+                let message = text(cx, "et.doc.close_body", &[("name", &name)]);
+                ConfirmDialog::new("close-doc", title, message, closed)
+                    .confirm(text(cx, "et.doc.close_confirm", &[]))
+                    .destructive()
+                    .on_confirm(move |window, cx| {
+                        submit.update(cx, |this, cx| {
+                            this.close(id, window, cx);
+                            this.refocus(window, cx);
+                        })
                     })
                     .into_any_element()
             }

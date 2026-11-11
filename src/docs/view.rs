@@ -44,7 +44,7 @@ fn system_button(id: impl Into<ElementId>, path: &Path, cx: &App) -> Button {
 
 impl Document {
     /// This document's id for an element named `name`.
-    fn id(&self, name: &'static str, cx: &Context<Self>) -> ElementId {
+    pub(super) fn id(&self, name: &'static str, cx: &Context<Self>) -> ElementId {
         (name, cx.entity_id().as_u64() as usize).into()
     }
 
@@ -60,6 +60,9 @@ impl Document {
         let (doc, folder) = (cx.entity(), base.clone());
         let renderer = MarkdownRenderer::new(self.id("doc-markdown", cx), body.clone())
             .base(base)
+            .code(|id, language, code| {
+                (super::code::Block { id, language, code }).into_any_element()
+            })
             .on_link(move |href, _, cx| match link(&folder, href) {
                 Link::External(url) => {
                     log::info!("docs: a link opens {url}");
@@ -104,7 +107,8 @@ impl Document {
     /// HTML in a tab on macOS as its page, while no dialog asks and the document holds the keys, since a page draws over menus and dialogs; else none, and its source shows.
     #[cfg(target_os = "macos")]
     fn page(&self, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
-        if !self.webby() || !self.web || !self.focus.contains_focused(window, cx) {
+        if !self.webby() || !self.web || self.editing() || !self.focus.contains_focused(window, cx)
+        {
             return None;
         }
         let url = super::web::file_url(&self.path, self.stamp.as_ref()?)?;
@@ -117,24 +121,38 @@ impl Document {
         None
     }
 
+    /// Markdown, JSON, YAML or XML drawn from `body`.
+    fn text_view(&self, body: &SharedString, cx: &mut Context<Self>) -> AnyElement {
+        match (self.kind, &self.search) {
+            (Kind::Json, Some(search)) => {
+                let viewer = JsonViewer::new(self.id("doc-json", cx), body.clone(), search);
+                div().p_2().child(viewer).into_any_element()
+            }
+            (Kind::Yaml, Some(search)) => {
+                let viewer = YamlViewer::new(self.id("doc-yaml", cx), body.clone(), search);
+                div().p_2().child(viewer).into_any_element()
+            }
+            (Kind::Xml, _) => {
+                let viewer = XmlViewer::new(self.id("doc-xml", cx), body.clone());
+                div().p_2().child(viewer).into_any_element()
+            }
+            _ => self.markdown(body, cx),
+        }
+    }
+
     fn body(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        if let (Some(edit), Shown::Text(_)) = (&self.edit, &self.shown) {
+            if edit.open {
+                let editor = edit.editor.clone();
+                return div().size_full().child(editor).into_any_element();
+            }
+            // Unsaved edits show in the preview.
+            let body: SharedString = edit.editor.read(cx).text().to_string().into();
+            return self.text_view(&body, cx);
+        }
         match &self.shown {
             Shown::Loading => div().size_full().into_any_element(),
-            Shown::Text(body) => match (self.kind, &self.search) {
-                (Kind::Json, Some(search)) => {
-                    let viewer = JsonViewer::new(self.id("doc-json", cx), body.clone(), search);
-                    div().p_2().child(viewer).into_any_element()
-                }
-                (Kind::Yaml, Some(search)) => {
-                    let viewer = YamlViewer::new(self.id("doc-yaml", cx), body.clone(), search);
-                    div().p_2().child(viewer).into_any_element()
-                }
-                (Kind::Xml, _) => {
-                    let viewer = XmlViewer::new(self.id("doc-xml", cx), body.clone());
-                    div().p_2().child(viewer).into_any_element()
-                }
-                _ => self.markdown(body, cx),
-            },
+            Shown::Text(body) => self.text_view(body, cx),
             Shown::Code(editor) => {
                 let editor = match self.page(window, cx) {
                     Some(page) => page,
@@ -196,9 +214,14 @@ impl Render for Document {
         });
         div()
             .track_focus(&self.focus)
+            .key_context(super::edit::CONTEXT)
+            .on_action(
+                cx.listener(|doc, _: &super::edit::Save, window, cx| doc.save(false, window, cx)),
+            )
             .size_full()
             .flex()
             .flex_col()
+            .children(self.bar(cx))
             .children(banner)
             .child(div().flex_1().min_h_0().child(self.body(window, cx)))
     }

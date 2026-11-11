@@ -66,6 +66,7 @@ pub fn start(cx: &mut App) -> anyhow::Result<()> {
     crate::ide::init(cx);
     input::bind_keys(cx);
     workspace::bind_keys(cx);
+    crate::docs::edit::bind_keys(cx);
     settings::window::bind_keys(cx);
     menus::init(cx);
     #[cfg(unix)]
