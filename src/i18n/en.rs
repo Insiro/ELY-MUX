@@ -403,6 +403,7 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("et.doc.search", "Search"),
     ("et.doc.open_system", "Open with System App"),
     ("et.doc.open_browser", "Open in Browser"),
+    ("et.doc.move_preview", "Move to Preview"),
     ("et.doc.binary", "This file is binary or not UTF-8 text"),
     (
         "et.doc.too_large",
@@ -413,6 +414,7 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("et.files.preview", "Preview"),
     ("et.files.open_tab", "Open as Tab"),
     ("et.preview.close", "Close preview"),
+    ("et.preview.move_tab", "Move to Tab"),
     (
         "et.doc.bad_path",
         "A path not in UTF-8 cannot open as a tab",

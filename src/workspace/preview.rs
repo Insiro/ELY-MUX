@@ -19,6 +19,7 @@ use crate::{
     docs::{Document, Place},
     files::{Files, OpenTab, Preview, Toggled},
     git::panel::{GitPanel, OpenFile},
+    projects::TabId,
     settings::{PanelTab, SettingsStore},
 };
 
@@ -60,6 +61,44 @@ impl Workspace {
         self.preview = Some(doc);
         self.dirty(cx);
         cx.notify();
+    }
+
+    /// Moves document tab `id` into the preview: the tab closes and Files shows its file under the tree.
+    pub(super) fn tab_to_preview(
+        &mut self,
+        id: TabId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(path) = (self.index(id).and_then(|at| self.tabs[at].doc()))
+            .map(|doc| doc.read(cx).path().to_path_buf())
+        else {
+            log::error!("app: tab {} holds no document to preview", id.0);
+            return;
+        };
+        log::info!(
+            "app: tab {} moves {} into the preview",
+            id.0,
+            path.display()
+        );
+        // Closed first, so the folder its neighbor shows cannot close the new preview.
+        self.close(id, window, cx);
+        if !SettingsStore::get(cx).show_panel {
+            self.toggle(|settings| settings.show_panel = true, cx);
+        }
+        self.turn_tab(PanelTab::Files, window, cx);
+        self.preview(path, window, cx);
+    }
+
+    /// Moves the preview into a tab of the selected home, and closes it.
+    fn preview_to_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = (self.preview.as_ref()).map(|doc| doc.read(cx).path().to_path_buf())
+        else {
+            return;
+        };
+        log::info!("app: the preview of {} moves into a tab", path.display());
+        self.open_doc(path, window, cx);
+        self.close_preview(cx);
     }
 
     /// Closes the preview; the tree chooses nothing, so the same file previews again.
@@ -108,12 +147,15 @@ impl Workspace {
                 .size(ControlSize::Sm)
                 .tooltip(text(cx, tip, &[]))
         };
-        let (tabbed, closed, resized) = (cx.entity(), cx.entity(), cx.entity());
+        let (tabbed, moved, closed, resized) = (cx.entity(), cx.entity(), cx.entity(), cx.entity());
         let tab = button("preview-tab", IconName::AppWindow, "et.files.open_tab").on_click(
             move |_, window, cx| {
                 let path = path.clone();
                 tabbed.update(cx, |this, cx| this.open_doc(path, window, cx))
             },
+        );
+        let to_tab = button("preview-move", IconName::MoveUpRight, "et.preview.move_tab").on_click(
+            move |_, window, cx| moved.update(cx, |this, cx| this.preview_to_tab(window, cx)),
         );
         let system_path = doc.read(cx).path().to_path_buf();
         let system = button(
@@ -142,6 +184,7 @@ impl Workspace {
             .px_1()
             .child(name)
             .child(tab)
+            .child(to_tab)
             .child(system)
             .child(close);
         let fill = StyleRefinement::default().size_full();
