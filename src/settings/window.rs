@@ -38,7 +38,7 @@ const CONTEXT: &str = "Settings";
 const SECTIONS: [(&str, &str, IconName); 3] = [
     ("appearance", "et.settings.appearance", IconName::Palette),
     ("terminal", "et.settings.terminal", IconName::Terminal),
-    ("usage", "et.settings.usage", IconName::Gauge),
+    ("agents", "et.settings.agents", IconName::Bot),
 ];
 
 /// Cmd-, opens the settings, Cmd-W closes them; off macOS Ctrl-, and Ctrl-Shift-W, as Ghostty's.
@@ -416,7 +416,7 @@ impl Render for SettingsWindow {
                 self.appearance(window, cx).into_any_element()
             }
             "terminal" => self.terminal(cx).into_any_element(),
-            "usage" => self.usage_page(cx).into_any_element(),
+            "agents" => self.agents_page(cx).into_any_element(),
             other => unreachable!("settings: no section {other}"),
         };
         let page = div()

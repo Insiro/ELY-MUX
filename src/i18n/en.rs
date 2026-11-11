@@ -420,4 +420,7 @@ pub const MESSAGES: &[(&str, &str)] = &[
         "A path not in UTF-8 cannot open as a tab",
     ),
     ("et.settings.usage", "Usage"),
+    ("et.settings.agents", "Agents"),
+    ("et.settings.agents_launch", "Launch"),
+    ("et.settings.agents_ide", "IDE"),
 ];

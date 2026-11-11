@@ -1,4 +1,4 @@
-//! Settings › Terminal's switch for the server Claude Code connects to as its IDE.
+//! Settings › Agents' switch for the server Claude Code connects to as its IDE.
 
 use ely_gpui_component::{forms::Switch, i18n::text, settings::SettingsRow};
 use gpui::{App, Entity};

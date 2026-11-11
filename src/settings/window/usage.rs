@@ -1,4 +1,4 @@
-//! Settings › Usage: Claude's wrapper, put in only on Apply in a dialog that shows the change, and Codex's switch.
+//! Settings › Agents › Usage: Claude's wrapper, put in only on Apply in a dialog that shows the change, and Codex's switch.
 
 use ely_gpui_component::{
     buttons::Button,
@@ -54,7 +54,7 @@ impl Page {
     }
 }
 
-/// Opens the settings at Usage.
+/// Opens the settings at Agents, which holds usage.
 pub fn open_usage(cx: &mut App) {
     open_window(cx);
     let open = cx
@@ -63,7 +63,7 @@ pub fn open_usage(cx: &mut App) {
         .find_map(|window| window.downcast::<SettingsWindow>());
     if let Some(window) = open {
         let shown = window.update(cx, |this, _, cx| {
-            this.section = "usage".into();
+            this.section = "agents".into();
             cx.notify();
         });
         if let Err(error) = shown {
@@ -75,7 +75,7 @@ pub fn open_usage(cx: &mut App) {
 impl SettingsWindow {
     /// Watches usage while its page shows, and reads the wrapper's status as it opens.
     pub(super) fn follow_usage(&mut self, cx: &mut Context<Self>) {
-        let shown = self.section == "usage";
+        let shown = self.section == "agents";
         if shown == self.usage.watch.is_some() {
             return;
         }

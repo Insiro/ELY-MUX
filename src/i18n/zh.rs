@@ -384,4 +384,7 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("et.preview.move_tab", "移到标签页"),
     ("et.doc.bad_path", "非 UTF-8 的路径无法在标签页中打开"),
     ("et.settings.usage", "用量"),
+    ("et.settings.agents", "智能体"),
+    ("et.settings.agents_launch", "启动"),
+    ("et.settings.agents_ide", "IDE"),
 ];
