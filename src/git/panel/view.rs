@@ -17,7 +17,7 @@ use gpui::{
     SharedString, Styled, Window, div, prelude::FluentBuilder,
 };
 
-use super::{GitPanel, State};
+use super::{GitPanel, State, split::area_header};
 use crate::git::{Change, Repo};
 
 /// The most files a section lists: Ely's list draws every row, and each row costs every frame.
@@ -299,10 +299,12 @@ impl Render for GitPanel {
                 .flex_1()
                 .min_h_0()
                 .child(recent);
-            self.split_area(true, 1.0 - share, list)
+            self.split_area(true, 1.0 - share, self.commits_heading(repo, cx), list)
         });
         let grow = if history.is_some() { share } else { 1.0 };
-        let changes_area = self.split_area(false, grow, listed);
+        let total = repo.conflicted.len() + staged + repo.unstaged.len() + repo.untracked.len();
+        let header = area_header(text(cx, "et.git.changes", &[]), Some(total), cx);
+        let changes_area = self.split_area(false, grow, header, listed);
         let divider = history.is_some().then(|| self.divider(cx));
         root.on_drag_move(cx.listener(Self::on_split_move))
             .child(branch)
@@ -312,7 +314,6 @@ impl Render for GitPanel {
             .children(divider)
             .children(self.amend_warning(repo, cx))
             .child(message)
-            .children(history.is_some().then(|| self.commits_heading(repo, cx)))
             .children(history)
             .children(self.commit_dialog(cx))
             .children(self.diff_dialog(cx))

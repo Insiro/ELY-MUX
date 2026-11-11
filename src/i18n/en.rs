@@ -367,6 +367,7 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("et.git.commit_failed", "Commit failed"),
     ("et.git.diff_failed", "Diff failed"),
     ("et.git.listed", "{listed} of {total} changes listed."),
+    ("et.git.changes", "Changes"),
     ("et.git.commits", "Commits"),
     (
         "et.git.untracked_folder",
