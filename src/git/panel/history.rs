@@ -13,9 +13,9 @@ use ely_gpui_component::{
     primitives::{IconName, Severity},
     theme::ControlSize,
 };
-use gpui::{App, AppContext, Context, Div, ParentElement, Styled, Task, Window, div};
+use gpui::{App, AppContext, Context, Div, ParentElement, Task, Window};
 
-use super::{GitPanel, view::heading};
+use super::{GitPanel, split::area_header};
 use crate::git::{self, Repo};
 
 impl GitPanel {
@@ -105,13 +105,7 @@ impl GitPanel {
                     cx.notify();
                 })
             });
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .pr_2()
-            .child(heading(text(cx, "et.git.commits", &[]), cx))
-            .child(undo)
+        area_header(text(cx, "et.git.commits", &[]), None, cx).child(undo)
     }
 
     /// Undoes HEAD, its changes staged, its message into empty fields.

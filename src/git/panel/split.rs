@@ -1,13 +1,13 @@
 use std::{cell::Cell, rc::Rc, time::Duration};
 
-use ely_gpui_component::layout::resize_handle;
+use ely_gpui_component::theme::{ActiveTheme, Radius, TextSize};
 use gpui::{
-    AnyElement, App, AppContext, Axis, Bounds, Context, DragMoveEvent, EmptyView, EntityId,
-    IntoElement, ParentElement, Pixels, StatefulInteractiveElement, Styled, Task, Window, canvas,
-    div, relative,
+    AnyElement, App, AppContext, Bounds, Context, CursorStyle, Div, DragMoveEvent, EmptyView,
+    EntityId, InteractiveElement, IntoElement, ParentElement, Pixels, SharedString,
+    StatefulInteractiveElement, Styled, Task, Window, canvas, div, relative, rems,
 };
 
-use super::GitPanel;
+use super::{GitPanel, view::heading};
 use crate::settings::{GIT_SPLIT, SettingsStore};
 
 /// How long a dragged divider rests before its share is saved.
@@ -52,17 +52,46 @@ fn measure(slot: Rc<Cell<Option<Bounds<Pixels>>>>) -> impl IntoElement {
     .inset_0()
 }
 
+/// An area's header: its name and count on a sunken ground, a line under it.
+pub(super) fn area_header(words: SharedString, count: Option<usize>, cx: &App) -> Div {
+    let theme = cx.theme();
+    let count = count.map(|count| {
+        div()
+            .text_size(theme.text_size(TextSize::Xs))
+            .text_color(theme.colors.fg_subtle)
+            .child(count.to_string())
+    });
+    div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_between()
+        .min_h(rems(1.75))
+        .pr_1()
+        .bg(theme.colors.sunken)
+        .border_b_1()
+        .border_color(theme.colors.border)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .child(heading(words, cx))
+                .children(count),
+        )
+}
+
 impl GitPanel {
     /// The changes area's share, as dragged or saved.
     pub(super) fn share(&self, cx: &App) -> f32 {
         (self.split.dragged).unwrap_or(SettingsStore::get(cx).git_split)
     }
 
-    /// `area`, the changes or the commits, growing by `grow`, its box measured.
+    /// `area`, the changes or the commits, under `header`, growing by `grow`, its box measured.
     pub(super) fn split_area(
         &self,
         commits: bool,
         grow: f32,
+        header: Div,
         area: impl IntoElement,
     ) -> AnyElement {
         let slot = match commits {
@@ -76,12 +105,13 @@ impl GitPanel {
             .min_h_0()
             .flex_basis(relative(0.0));
         cell.style().flex_grow = Some(grow);
-        cell.child(area)
+        cell.child(header)
+            .child(area)
             .child(measure(slot.clone()))
             .into_any_element()
     }
 
-    /// The divider under the changes: a drag moves it, a double press sets it back to half.
+    /// The divider under the changes, a line with a grip: a drag moves it, a double press sets it back to half.
     pub(super) fn divider(&self, cx: &mut Context<Self>) -> AnyElement {
         let drag = SplitDrag {
             owner: cx.entity_id(),
@@ -89,7 +119,40 @@ impl GitPanel {
             anchor: Rc::new(Cell::new(None)),
         };
         let reset = cx.entity();
-        resize_handle("git-split", Axis::Vertical, cx)
+        let theme = cx.theme();
+        let (lit, grip) = (theme.colors.focus, theme.grip());
+        // Lit while held, until the share saves.
+        let (line, mark) = match self.split.dragged.is_some() {
+            true => (lit, lit),
+            false => (theme.colors.border, theme.colors.border_strong),
+        };
+        let rule = || {
+            div()
+                .flex_1()
+                .h_px()
+                .bg(line)
+                .group_hover("git-split", |s| s.bg(lit))
+        };
+        let knob = div()
+            .flex_none()
+            .w(grip.width)
+            .h(grip.height)
+            .rounded(theme.radius(Radius::Sm))
+            .bg(mark)
+            .group_hover("git-split", |s| s.bg(lit));
+        div()
+            .id("git-split")
+            .group("git-split")
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap_1()
+            .w_full()
+            .h(rems(0.75))
+            .cursor(CursorStyle::ResizeUpDown)
+            .child(rule())
+            .child(knob)
+            .child(rule())
             .on_drag(drag, |_, _, _, cx| cx.new(|_| EmptyView))
             .on_click(move |event, _, cx| {
                 if event.click_count() == 2 {
