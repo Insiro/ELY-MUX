@@ -37,6 +37,23 @@ fn a_file_without_git_tree_lists_changes_flat() {
 }
 
 #[test]
+fn git_sections_start_open_and_fold_by_name() {
+    let settings: Settings = serde_json::from_str("{}").expect("every field has a default");
+    assert!(
+        settings.git_folded.is_empty(),
+        "every section opens at first"
+    );
+    let settings: Settings = serde_json::from_str(r#"{"git_folded": ["staged", "untracked"]}"#)
+        .expect("git_folded is a setting");
+    assert_eq!(
+        settings.git_folded,
+        [GitSection::Staged, GitSection::Untracked]
+    );
+    let refused = serde_json::from_str::<Settings>(r#"{"git_folded": ["ignored"]}"#);
+    assert!(refused.is_err(), "a section the panel lacks is refused");
+}
+
+#[test]
 fn the_git_split_starts_even_and_stays_in_range() {
     let settings: Settings = serde_json::from_str("{}").expect("every field has a default");
     assert_eq!(settings.git_split, 0.5, "a file from before splits it even");

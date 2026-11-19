@@ -99,6 +99,16 @@ pub enum PanelTab {
     Files,
 }
 
+/// A Git panel section folded to its heading.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GitSection {
+    Conflicted,
+    Staged,
+    Changes,
+    Untracked,
+}
+
 /// Where the background picture paints: the terminal's column or the window below the title bar.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -203,6 +213,8 @@ pub struct Settings {
     pub git_tree: bool,
     /// The Git panel's changes area's share of the height it shares with the commits.
     pub git_split: f32,
+    /// The Git panel's sections folded to their headings.
+    pub git_folded: Vec<GitSection>,
     pub show_panel: bool,
     pub panel: PanelTab,
     /// The sessions and right columns' widths, in pixels, as their borders were dragged.
@@ -281,6 +293,7 @@ impl Default for Settings {
             files_menu: false,
             git_tree: false,
             git_split: 0.5,
+            git_folded: Vec::new(),
             show_panel: true,
             panel: PanelTab::Git,
             sessions_width: 240.0,

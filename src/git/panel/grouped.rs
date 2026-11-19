@@ -15,9 +15,11 @@ use gpui::{
     prelude::FluentBuilder, rems,
 };
 
+use crate::settings::{GitSection, SettingsStore};
+
 use super::{
     Change, Discarding, GitPanel, Repo, listed,
-    tree::{Item, Row, rows},
+    tree::{Item, Row, flat, rows},
     view::{LISTED, compared, shown},
 };
 
@@ -26,6 +28,26 @@ use super::{
 enum Target {
     File(SharedString),
     Folder(PathBuf),
+}
+
+/// The settings' name of `section`, which the panel lists apart.
+fn fold_of(section: ChangeSection) -> GitSection {
+    match section {
+        ChangeSection::Conflicted => GitSection::Conflicted,
+        ChangeSection::Staged => GitSection::Staged,
+        ChangeSection::Unstaged | ChangeSection::Ignored => GitSection::Changes,
+        ChangeSection::Untracked => GitSection::Untracked,
+    }
+}
+
+/// Folds `section` in `folded`, or opens it; true when it opens.
+fn flip(folded: &mut Vec<GitSection>, section: GitSection) -> bool {
+    let open = folded.contains(&section);
+    match open {
+        true => folded.retain(|kept| *kept != section),
+        false => folded.push(section),
+    }
+    open
 }
 
 fn id_of(name: String) -> ElementId {
@@ -228,7 +250,7 @@ impl GitPanel {
                     .child(buttons(Target::Folder(path), cx))
                     .into_any_element()
             }
-            Item::File { at, name } => {
+            Item::File { at, name, folder } => {
                 let change = &changes[at];
                 let path = shown(&change.path);
                 let picked = (self.diff.as_ref()).is_some_and(|diff| {
@@ -254,11 +276,27 @@ impl GitPanel {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .text_color(colors.fg)
-                            .when(change.status == GitStatus::Deleted, |name| {
-                                name.line_through()
-                            })
-                            .child(Ellipsis::new(name)),
+                            .flex()
+                            .items_baseline()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .text_color(colors.fg)
+                                    .when(change.status == GitStatus::Deleted, |name| {
+                                        name.line_through()
+                                    })
+                                    .child(Ellipsis::new(name)),
+                            )
+                            .when(!folder.is_empty(), |line| {
+                                line.child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .text_color(colors.fg_subtle)
+                                        .child(Ellipsis::new(folder)),
+                                )
+                            }),
                     )
                     .child(buttons(Target::File(path), cx))
                     .into_any_element()
@@ -289,9 +327,30 @@ impl GitPanel {
                 .variant(ButtonVariant::Ghost)
                 .size(ControlSize::Sm)
                 .tooltip(text(cx, words, &[]))
-                .on_click(move |_, _, cx| panel.update(cx, |panel, cx| panel.all(stage, cx)))
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    panel.update(cx, |panel, cx| panel.all(stage, cx))
+                })
         });
+        let folded = fold_of(section);
+        let open = !SettingsStore::get(cx).git_folded.contains(&folded);
+        let fold = cx.entity();
         let heading = div()
+            .id(id_of(format!("head-{section:?}")))
+            .role(Role::Button)
+            .aria_expanded(open)
+            .tab_index(0)
+            .border_1()
+            .border_color(gpui::transparent_black())
+            .focus_ring(cx)
+            .rounded(theme.radius(Radius::Sm))
+            .cursor_pointer()
+            .hover(|row| row.bg(theme.colors.hover))
+            .on_click(move |_, _, cx| fold.update(cx, |panel, cx| panel.fold_section(folded, cx)))
+            .child(Disclosure::new(
+                id_of(format!("head-fold-{section:?}")),
+                open,
+            ))
             .flex()
             .items_center()
             .gap_2()
@@ -307,14 +366,34 @@ impl GitPanel {
             .child(tabular(div()).child(changes.len().to_string()))
             .children(button);
         let shut = |key: &SharedString| self.shut.contains(&(compared(section), key.clone()));
-        let rows = rows(changes, shut).into_iter();
-        let rows: Vec<AnyElement> = rows
+        let rows = match (open, self.tree) {
+            (false, _) => Vec::new(),
+            (true, true) => rows(changes, shut),
+            (true, false) => flat(changes),
+        };
+        let rows: Vec<AnyElement> = (rows.into_iter())
             .map(|row| self.tree_row(row, changes, section, cx))
             .collect();
         Some(div().flex().flex_col().child(heading).children(rows))
     }
 
-    /// The changes grouped by folder in each section.
+    /// Folds or opens `section` to its heading, and keeps the choice.
+    fn fold_section(&mut self, section: GitSection, cx: &mut Context<Self>) {
+        let mut open = false;
+        let kept = SettingsStore::update(cx, |settings| {
+            open = flip(&mut settings.git_folded, section)
+        });
+        match kept {
+            Ok(()) => log::info!(
+                "git panel: {section:?} {}",
+                if open { "opens" } else { "folds" }
+            ),
+            Err(error) => log::error!("git panel: git_folded did not save: {error:#}"),
+        }
+        cx.notify();
+    }
+
+    /// Each section's changes, flat or grouped by folder.
     pub(super) fn grouped(&self, repo: &Repo, cx: &Context<Self>) -> Div {
         let theme = cx.theme();
         let sections = [
@@ -332,5 +411,40 @@ impl GitPanel {
             .gap_2()
             .text_size(theme.text_size(TextSize::Sm))
             .children(drawn.collect::<Vec<_>>())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_section_folds_and_opens_again() {
+        let mut folded = vec![GitSection::Staged];
+        assert!(!flip(&mut folded, GitSection::Untracked), "it folds");
+        assert_eq!(folded, [GitSection::Staged, GitSection::Untracked]);
+        assert!(flip(&mut folded, GitSection::Staged), "it opens");
+        assert_eq!(folded, [GitSection::Untracked]);
+        let mut twice = vec![GitSection::Changes, GitSection::Changes];
+        assert!(flip(&mut twice, GitSection::Changes));
+        assert!(twice.is_empty(), "a name written twice opens at once");
+    }
+
+    #[test]
+    fn each_listed_section_folds_by_its_own_name() {
+        let names = [
+            ChangeSection::Conflicted,
+            ChangeSection::Staged,
+            ChangeSection::Unstaged,
+            ChangeSection::Untracked,
+        ]
+        .map(fold_of);
+        let all = [
+            GitSection::Conflicted,
+            GitSection::Staged,
+            GitSection::Changes,
+            GitSection::Untracked,
+        ];
+        assert_eq!(names, all);
     }
 }

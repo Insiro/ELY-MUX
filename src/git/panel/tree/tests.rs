@@ -15,7 +15,7 @@ fn made(paths: &[&str]) -> Vec<Change> {
 fn drawn(rows: &[Row]) -> Vec<String> {
     let line = |row: &Row| match &row.item {
         Item::Folder { name, count, .. } => format!("{} {name}/ {count}", row.depth),
-        Item::File { at, name } => format!("{} {name} @{at}", row.depth),
+        Item::File { at, name, .. } => format!("{} {name} @{at}", row.depth),
     };
     rows.iter().map(line).collect()
 }
@@ -108,4 +108,18 @@ fn a_name_not_in_utf8_keeps_its_bytes_and_shows_quoted() {
     assert!(folders.contains(&(raw(b"bad\xff"), "\"bad\\377\"".into())));
     assert!(folders.contains(&(raw(b"bad\xef\xbf\xbd"), "bad\u{FFFD}".into())));
     assert!(folders.contains(&(raw(b"line\nbreak"), "\"line\\nbreak\"".into())));
+}
+
+#[test]
+fn a_flat_list_keeps_git_order_and_splits_each_path() {
+    let changes = made(&["src/b.rs", "a.txt", "notes/"]);
+    let line = |row: &Row| match &row.item {
+        Item::File { at, name, folder } => format!("{} {name} in {folder} @{at}", row.depth),
+        Item::Folder { .. } => panic!("a flat list has no folder rows"),
+    };
+    let rows: Vec<String> = flat(&changes).iter().map(line).collect();
+    assert_eq!(
+        rows,
+        ["0 b.rs in src @0", "0 a.txt in  @1", "0 notes in  @2"]
+    );
 }

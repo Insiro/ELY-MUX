@@ -28,8 +28,12 @@ pub(super) enum Item {
         open: bool,
         count: usize,
     },
-    /// The change at `at` in the section.
-    File { at: usize, name: SharedString },
+    /// The change at `at` in the section; `folder` is shown beside its name, empty in a tree.
+    File {
+        at: usize,
+        name: SharedString,
+        folder: SharedString,
+    },
 }
 
 /// A row of the tree, `depth` folders in.
@@ -116,9 +120,29 @@ fn flatten(
         let name = shown(Path::new(name));
         out.push(Row {
             depth,
-            item: Item::File { at: *at, name },
+            item: Item::File {
+                at: *at,
+                name,
+                folder: SharedString::default(),
+            },
         });
     }
+}
+
+/// `changes` as one row each in git's order, its name and its folder, as Ely's list splits a path.
+pub(super) fn flat(changes: &[Change]) -> Vec<Row> {
+    let row = |(at, change): (usize, &Change)| {
+        let path = shown(&change.path);
+        let (folder, name) = match path.rsplit_once('/') {
+            Some((folder, name)) => (folder.to_string().into(), name.to_string().into()),
+            None => (SharedString::default(), path),
+        };
+        Row {
+            depth: 0,
+            item: Item::File { at, name, folder },
+        }
+    };
+    changes.iter().enumerate().map(row).collect()
 }
 
 #[cfg(test)]
