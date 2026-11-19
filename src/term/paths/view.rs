@@ -18,7 +18,7 @@ use gpui::Context;
 
 use super::{DEADLINE, Paths, Press, Start, is_file, link_file};
 use crate::term::{
-    links::{hit_at, link_at, may_name_file, path_at},
+    links::{hit_at, link_at, may_name_file},
     mouse::Tracking,
     view::{TerminalEvent, TerminalView},
 };
@@ -52,9 +52,12 @@ impl Paths {
         if herdr {
             return None;
         }
-        let (named, cells) = path_at(term, point)?;
-        let path = self.resolve(&named.path)?;
-        let (cells, start) = self.hover_at(path, cells, now);
+        let names = self.resolved(term, point);
+        let names = names
+            .into_iter()
+            .map(|(path, _, cells)| (path, cells))
+            .collect();
+        let (cells, start) = self.hover_at(names, now);
         if let Some(start) = start {
             check(start, self, cx);
         }

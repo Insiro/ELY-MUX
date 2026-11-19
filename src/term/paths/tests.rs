@@ -10,8 +10,15 @@ use alacritty_terminal::{
 use super::*;
 use crate::term::links::{hit_at, link_at};
 
-fn named(token: &str, at: usize) -> Option<(Range<usize>, Option<u32>, String)> {
-    parse(token, at).map(|(bytes, named)| (bytes, named.line, named.path))
+fn named(token: &str, at: usize) -> Option<(std::ops::Range<usize>, Option<u32>, String)> {
+    parse(token, at)
+        .into_iter()
+        .next()
+        .map(|(bytes, named)| (bytes, named.line, named.path))
+}
+
+fn path_at(term: &Term<VoidListener>, point: Point) -> Option<(Named, RangeInclusive<Point>)> {
+    names_at(term, point).into_iter().next()
 }
 
 #[test]
@@ -187,17 +194,17 @@ fn an_answer_redraws_only_when_it_changes_and_is_asked_again_once_stale() {
     let mut paths = fresh();
     let t0 = Instant::now();
     assert_eq!(
-        paths.hover_at("/a".into(), cells(), t0),
+        paths.hover_at(vec![("/a".into(), cells())], t0),
         (None, Some(start("/a", 1)))
     );
     assert_eq!(paths.settle(1, true, t0), (true, None));
     let half = t0 + FRESH / 2;
     assert_eq!(
-        paths.hover_at("/a".into(), cells(), half),
+        paths.hover_at(vec![("/a".into(), cells())], half),
         (Some(cells()), None)
     );
     let stale = t0 + FRESH;
-    let (shown, again) = paths.hover_at("/a".into(), cells(), stale);
+    let (shown, again) = paths.hover_at(vec![("/a".into(), cells())], stale);
     assert_eq!(
         (shown, again),
         (Some(cells()), Some(start("/a", 2))),
@@ -223,7 +230,12 @@ fn a_check_past_its_deadline_frees_the_flight_and_backs_off() {
         None,
         "backing off"
     );
-    assert_eq!(paths.hover_at("/hung".into(), cells(), t0 + FRESH).0, None);
+    assert_eq!(
+        paths
+            .hover_at(vec![("/hung".into(), cells())], t0 + FRESH)
+            .0,
+        None
+    );
     paths.settle(2, false, t0);
     assert_eq!(
         paths.request("/hung".into(), t0 + BACKOFF),
@@ -259,7 +271,7 @@ fn answers_clear_once_full() {
 #[cfg(unix)]
 #[test]
 fn a_press_opens_a_known_file_and_otherwise_goes_on_and_checks() {
-    let term = parsed("see a/b.rs:3 x");
+    let term = parsed("see c/b.rs:3 x");
     let mut paths = fresh();
     paths.report("/work".into());
     let t0 = Instant::now();
@@ -271,7 +283,7 @@ fn a_press_opens_a_known_file_and_otherwise_goes_on_and_checks() {
     let first = paths.pressed(&term, at(0, 5), t0);
     assert_eq!(
         first,
-        Press::Pass(Some(start("/work/a/b.rs", 1))),
+        Press::Pass(Some(start("/work/c/b.rs", 1))),
         "unknown"
     );
     paths.settle(1, false, t0);
@@ -283,10 +295,10 @@ fn a_press_opens_a_known_file_and_otherwise_goes_on_and_checks() {
     let stale = t0 + FRESH;
     assert_eq!(
         paths.pressed(&term, at(0, 5), stale),
-        Press::Pass(Some(start("/work/a/b.rs", 2)))
+        Press::Pass(Some(start("/work/c/b.rs", 2)))
     );
     paths.settle(2, true, stale);
-    let open = Press::Open("/work/a/b.rs".into(), Some(3));
+    let open = Press::Open("/work/c/b.rs".into(), Some(3));
     assert_eq!(
         paths.pressed(&term, at(0, 5), stale + BACKOFF),
         open,
@@ -338,3 +350,23 @@ fn only_an_osc_8_cell_or_a_file_url_is_looked_up_on_hover() {
     assert!(named("file:///tmp/a.md", at(0, 3)));
     assert!(!named("https://a.b/c", at(0, 3)));
 }
+
+#[cfg(unix)]
+#[test]
+fn a_name_no_file_holds_hands_the_check_to_the_next() {
+    let term = parsed("Read(x/a.rs)");
+    let mut paths = fresh();
+    paths.report("/w".into());
+    let t0 = Instant::now();
+    let press = |paths: &mut Paths| paths.pressed(&term, at(0, 7), t0);
+    assert_eq!(
+        press(&mut paths),
+        Press::Pass(Some(start("/w/Read(x/a.rs", 1)))
+    );
+    assert_eq!(paths.settle(1, false, t0), (true, None));
+    assert_eq!(press(&mut paths), Press::Pass(Some(start("/w/x/a.rs", 2))));
+    paths.settle(2, true, t0);
+    assert_eq!(press(&mut paths), Press::Open("/w/x/a.rs".into(), None));
+}
+
+mod agents;

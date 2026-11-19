@@ -11,10 +11,7 @@ use alacritty_terminal::{
 use ely_gpui_component::terminal::{Target, links};
 use gpui::SharedString;
 
-use super::{
-    paths::{self, Named},
-    prompts,
-};
+use super::prompts;
 
 /// Auto-detected URLs need a complete token within both budgets.
 const URL_CELLS: usize = 4096;
@@ -90,15 +87,12 @@ pub(super) fn may_name_file<T>(term: &Term<T>, point: Point, hit: &RangeInclusiv
     scheme == "file://"
 }
 
-/// A path's name and line in the token at `point`, and its cells; whether it names a file is the caller's to learn.
-pub(super) fn path_at<T>(term: &Term<T>, point: Point) -> Option<(Named, RangeInclusive<Point>)> {
-    let (text, at, start) = text_at(term, character_at(term, point))?;
-    let (bytes, named) = paths::parse(&text, at)?;
-    Some((named, cells(term, start, bytes)?))
-}
-
 /// The cells that hold `bytes` of the token text starting at `cell`.
-fn cells<T>(term: &Term<T>, mut cell: Point, bytes: Range<usize>) -> Option<RangeInclusive<Point>> {
+pub(in crate::term) fn cells<T>(
+    term: &Term<T>,
+    mut cell: Point,
+    bytes: Range<usize>,
+) -> Option<RangeInclusive<Point>> {
     let grid = term.grid();
     let (mut byte, mut first) = (0, None);
     for _ in 0..URL_CELLS {
@@ -136,10 +130,21 @@ fn spacer(cell: &Cell) -> bool {
 }
 
 fn token<T>(term: &Term<T>, point: Point) -> Option<RangeInclusive<Point>> {
+    span(term, point, |ch| {
+        ch.is_whitespace() || matches!(ch, '<' | '>' | '"' | '\'' | '`')
+    })
+}
+
+/// The cells around `point` on its wrapped line up to a character `stops` takes, within the cell budget.
+fn span<T>(
+    term: &Term<T>,
+    point: Point,
+    stops: impl Fn(char) -> bool,
+) -> Option<RangeInclusive<Point>> {
     let grid = term.grid();
     let separator = |point: Point| {
         let cell = &grid[point];
-        !spacer(cell) && (cell.c.is_whitespace() || matches!(cell.c, '<' | '>' | '"' | '\'' | '`'))
+        !spacer(cell) && stops(cell.c)
     };
     if separator(point) {
         return None;
@@ -176,11 +181,44 @@ fn token<T>(term: &Term<T>, point: Point) -> Option<RangeInclusive<Point>> {
     Some(first..=last)
 }
 
-/// The text of the token at `point`, the byte `point` starts at, and the token's first cell.
-fn text_at<T>(term: &Term<T>, point: Point) -> Option<(String, usize, Point)> {
+/// The cells inside the `"` or `` ` `` pair around `point` on its line, when they hold a space inside, not at an end.
+pub(in crate::term) fn quoted<T>(term: &Term<T>, point: Point) -> Option<RangeInclusive<Point>> {
     let grid = term.grid();
-    let token = token(term, point)?;
-    let mut cell = *token.start();
+    let inside = span(term, point, |ch| matches!(ch, '"' | '`'))?;
+    let before = inside.start().sub(term, Boundary::Grid, 1);
+    let after = inside.end().add(term, Boundary::Grid, 1);
+    let quote = grid[before].c;
+    let paired = before != *inside.start()
+        && after != *inside.end()
+        && matches!(quote, '"' | '`')
+        && grid[after].c == quote;
+    let blank = |point: Point| grid[point].c.is_whitespace();
+    if !paired || blank(*inside.start()) || blank(*inside.end()) {
+        return None;
+    }
+    let mut cell = *inside.start();
+    while cell < *inside.end() {
+        if blank(cell) {
+            return Some(inside);
+        }
+        cell = cell.add(term, Boundary::Grid, 1);
+    }
+    None
+}
+
+/// The text of the token at `point`, the byte `point` starts at, and the token's first cell.
+pub(in crate::term) fn text_at<T>(term: &Term<T>, point: Point) -> Option<(String, usize, Point)> {
+    text_of(term, token(term, point)?, point)
+}
+
+/// The text of the cells `span`, the byte `point` starts at, and the span's first cell.
+pub(in crate::term) fn text_of<T>(
+    term: &Term<T>,
+    span: RangeInclusive<Point>,
+    point: Point,
+) -> Option<(String, usize, Point)> {
+    let grid = term.grid();
+    let mut cell = *span.start();
     let (mut text, mut at) = (String::new(), 0);
     loop {
         if cell == point {
@@ -196,12 +234,12 @@ fn text_at<T>(term: &Term<T>, point: Point) -> Option<(String, usize, Point)> {
                 text.push(*ch);
             }
         }
-        if cell == *token.end() {
+        if cell == *span.end() {
             break;
         }
         cell = cell.add(term, Boundary::Grid, 1);
     }
-    Some((text, at, *token.start()))
+    Some((text, at, *span.start()))
 }
 
 fn url_at<T>(term: &Term<T>, point: Point) -> Option<(SharedString, Range<usize>, Point)> {

@@ -2,7 +2,7 @@
 
 use std::{
     collections::HashMap,
-    ops::{Range, RangeInclusive},
+    ops::RangeInclusive,
     path::{Path, PathBuf},
     sync::{
         Arc, LazyLock,
@@ -13,8 +13,11 @@ use std::{
 
 use alacritty_terminal::{index::Point, term::Term};
 
-use super::{links::path_at, tap::folder::file_uri};
+use super::tap::folder::file_uri;
 use crate::docs::kind::Kind;
+use names::names_at;
+#[cfg(test)]
+use names::parse;
 
 /// How long an answer stands before a hover asks again.
 const FRESH: Duration = Duration::from_secs(3);
@@ -36,53 +39,6 @@ const LONGEST: usize = 4096;
 pub struct Named {
     pub path: String,
     pub line: Option<u32>,
-}
-
-/// The name in `token` around byte `at`, without the punctuation around it, and its bytes, line suffix included.
-pub fn parse(token: &str, at: usize) -> Option<(Range<usize>, Named)> {
-    let start = token.len() - token.trim_start_matches(['(', '[', '{', '*']).len();
-    let end = token
-        .trim_end_matches([')', ']', '}', '*', ',', '.', ';', ':', '!', '?'])
-        .len();
-    if start >= end || !(start..end).contains(&at) {
-        return None;
-    }
-    let whole = &token[start..end];
-    let (path, line) = suffix(whole);
-    let looks = path.contains('/')
-        || (cfg!(windows) && path.contains('\\'))
-        || path
-            .rsplit_once('.')
-            .is_some_and(|(_, ext)| ext.chars().any(|ch| ch.is_alphabetic()));
-    if path.is_empty() || path.len() > LONGEST || path.contains("://") || !looks {
-        return None;
-    }
-    let named = Named {
-        path: path.to_string(),
-        line,
-    };
-    Some((start..end, named))
-}
-
-/// `name` less a `:LINE`, `:LINE:COLUMN` or `#LLINE` suffix, and the line.
-fn suffix(name: &str) -> (&str, Option<u32>) {
-    let number = |text: &str| {
-        (!text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit()))
-            .then(|| text.parse().ok())
-            .flatten()
-    };
-    if let Some((path, line)) = name.rsplit_once("#L")
-        && let Some(line) = number(line)
-    {
-        return (path, Some(line));
-    }
-    let Some((rest, last)) = name.rsplit_once(':').filter(|(_, n)| number(n).is_some()) else {
-        return (name, None);
-    };
-    match rest.rsplit_once(':').filter(|(_, n)| number(n).is_some()) {
-        Some((path, line)) => (path, number(line)),
-        None => (rest, number(last)),
-    }
 }
 
 /// Where `name` lies: `~/` under `home`, a full path as it is, else under `folder`.
@@ -263,29 +219,45 @@ impl Paths {
         self.end(serial, Answer::Late, now)
     }
 
-    /// Whether the name at `path`, in `cells`, underlines, and the check to start.
+    /// The first of `names`, each a path and its cells, known as a file, to underline, and the check to start: the first whose answer does not stand.
     pub fn hover_at(
         &mut self,
-        path: PathBuf,
-        cells: RangeInclusive<Point>,
+        names: Vec<(PathBuf, RangeInclusive<Point>)>,
         now: Instant,
     ) -> (Option<RangeInclusive<Point>>, Option<Start>) {
-        let shown = self.file(&path).then_some(cells);
-        (shown, self.request(path, now))
+        let asked = names
+            .iter()
+            .find(|(path, _)| self.answer(path, now).is_none_or(|(_, stands)| !stands))
+            .map(|(path, _)| path.clone());
+        let shown = names
+            .into_iter()
+            .find_map(|(path, cells)| self.file(&path).then_some(cells));
+        (shown, asked.and_then(|path| self.request(path, now)))
     }
 
-    /// A press at `point`: a name known as a file opens, however old the answer; else the press goes on and the name is checked.
+    /// The names at `point` resolved, each with its line and cells.
+    pub fn resolved<T>(
+        &self,
+        term: &Term<T>,
+        point: Point,
+    ) -> Vec<(PathBuf, Option<u32>, RangeInclusive<Point>)> {
+        names_at(term, point)
+            .into_iter()
+            .filter_map(|(named, cells)| Some((self.resolve(&named.path)?, named.line, cells)))
+            .collect()
+    }
+
+    /// A press at `point`: a name known as a file opens, however old the answer; else the press goes on and a name is checked.
     pub fn pressed<T>(&mut self, term: &Term<T>, point: Point, now: Instant) -> Press {
-        let Some((named, _)) = path_at(term, point) else {
-            return Press::Pass(None);
-        };
-        let Some(path) = self.resolve(&named.path) else {
-            return Press::Pass(None);
-        };
-        if self.file(&path) {
-            return Press::Open(path, named.line);
+        let names = self.resolved(term, point);
+        if let Some((path, line, _)) = names.iter().find(|(path, ..)| self.file(path)) {
+            return Press::Open(path.clone(), *line);
         }
-        Press::Pass(self.request(path, now))
+        let names = names
+            .into_iter()
+            .map(|(path, _, cells)| (path, cells))
+            .collect();
+        Press::Pass(self.hover_at(names, now).1)
     }
 
     /// The file a press on `url` opens as a document: a local one, not a page, known as a file.
@@ -294,6 +266,7 @@ impl Paths {
     }
 }
 
+mod names;
 mod view;
 
 #[cfg(test)]
