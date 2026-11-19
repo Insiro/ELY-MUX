@@ -24,6 +24,7 @@ fn tab(claude: Option<&str>) -> SavedTab {
         codex: None,
         screen: String::new(),
         screen_at: 0,
+        viewed: None,
     }
 }
 
@@ -84,6 +85,7 @@ fn a_codex_tab_round_trips_and_a_tab_without_one_writes_none() {
         codex: Some(id.into()),
         screen: String::new(),
         screen_at: 0,
+        viewed: None,
     }];
     let text = serde_json::to_string(&saved).expect("encodes");
     assert!(text.contains(&format!("\"codex\":\"{id}\"")), "{text}");
@@ -392,6 +394,24 @@ fn a_usage_tab_from_before_loads_as_git() {
     read.panels[0].tab = Some(crate::settings::PanelTab::Git);
     assert_eq!(load(&path).expect("loads"), Loaded::Ok(read));
     fs::remove_dir_all(folder).expect("cleanup");
+}
+
+#[test]
+fn a_viewed_worktree_round_trips_and_none_writes_none() {
+    assert!(!json(|_| {}).contains("viewed"), "no pick writes none");
+    let mut picked = tab(None);
+    if let SavedTab::Terminal { viewed, .. } = &mut picked {
+        *viewed = Some("/p/app-wt".into());
+    }
+    let mut saved = state(None);
+    saved.others.tabs = vec![picked];
+    let text = serde_json::to_string(&saved).expect("encodes");
+    assert!(text.contains(r#""viewed":"/p/app-wt""#), "{text}");
+    assert_eq!(
+        serde_json::from_str::<State>(&text).expect("decodes"),
+        saved
+    );
+    corrupt("ws-viewed-relative", &text.replace("/p/app-wt", "app-wt"));
 }
 
 #[test]

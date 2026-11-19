@@ -17,6 +17,11 @@ pub mod orb;
 
 use orb::Look;
 
+/// The folder a tab's panels show: `pick` while it stands, else the folder its shell reports.
+pub fn panels<'a>(pick: Option<&'a Path>, folder: &'a Path) -> &'a Path {
+    pick.filter(|pick| pick.is_dir()).unwrap_or(folder)
+}
+
 /// A program on its own terminal, as a tab shows it.
 pub struct Session {
     pub terminal: Entity<TerminalView>,
@@ -26,6 +31,8 @@ pub struct Session {
     pub name: String,
     /// The folder it reports, else the one it started in.
     pub folder: PathBuf,
+    /// The worktree the user picked for it in the sidebar, which its panels show; none follows `folder`.
+    pub viewed: Option<PathBuf>,
     /// The folder it started in, which `workspace.json` keeps; none for home.
     pub start: Option<PathBuf>,
     /// The Claude session it runs, kept as `workspace.json` gave it.
@@ -63,6 +70,11 @@ impl Session {
     /// Whether Claude or Codex runs in it.
     pub fn agent(&self) -> bool {
         self.claude.is_some() || self.codex.is_some()
+    }
+
+    /// The folder its panels show: its picked worktree while it stands, else the folder it reports.
+    pub fn viewing(&self) -> &Path {
+        panels(self.viewed.as_deref(), &self.folder)
     }
 
     /// What it is called: the user's name, else its program's title, else the app's name.

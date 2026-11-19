@@ -19,6 +19,7 @@ fn tab(folder: &str, name: &str) -> SavedTab {
         codex: None,
         screen: String::new(),
         screen_at: 0,
+        viewed: None,
     }
 }
 

@@ -20,7 +20,7 @@ use super::{
     projects::{Project, Row, Tree, Trees, children},
 };
 use crate::{
-    projects::Home,
+    projects::{Home, TabId},
     sessions::{self, Need, Session, orb::Look},
     settings::SettingsStore,
 };
@@ -108,6 +108,14 @@ impl Workspace {
         }
         let marks = div().flex().items_center().gap_1().children(saved);
         Some(marks.children(mark).into_any_element())
+    }
+
+    /// The shown terminal tab, when it lives in `project`'s homes, and the worktree it views.
+    fn viewer(&self, project: &Project) -> Option<(TabId, Option<std::path::PathBuf>)> {
+        let tab = self.current()?;
+        let ours = matches!(&tab.home, Home::Tree { project: of, .. } if *of == project.folder);
+        ours.then_some(())?;
+        Some((tab.id, tab.term()?.viewed.clone()))
     }
 
     /// The homes' rows, each with the mark of its most pressing tab.
@@ -227,10 +235,17 @@ impl Workspace {
         if let Some(description) = description {
             item = item.description(description);
         }
-        if let Some(mark) = self.marks(&row, now, cx) {
+        let viewer = self.viewer(project);
+        // The project's row is its main worktree, while git lists one there.
+        let main = project.branch().map(|_| project.folder.as_path());
+        let viewed = viewer
+            .as_ref()
+            .zip(main)
+            .map(|((id, pick), main)| (*id, pick.as_deref() == Some(main)));
+        if let Some(mark) = with_eye(viewed, self.marks(&row, now, cx), cx) {
             item = item.trailing(mark);
         }
-        let menu = menu::project(&workspace, project, cx);
+        let menu = menu::project(&workspace, project, viewed, cx);
         let head = ContextMenu::new(("project-menu", id as usize), menu).child(item);
         let head = if SettingsStore::get(cx).drag_sessions {
             self.draggable(id, project.label().into(), head, cx)
@@ -256,7 +271,10 @@ impl Workspace {
             } else {
                 sessions::shown(&tree.path, home_dir)
             });
-            if let Some(mark) = self.marks(&Row::Tree(home.clone()), now, cx) {
+            let viewed = (viewer.as_ref().filter(|_| !tree.missing))
+                .map(|(id, pick)| (*id, pick.as_deref() == Some(tree.path.as_path())));
+            let marks = self.marks(&Row::Tree(home.clone()), now, cx);
+            if let Some(mark) = with_eye(viewed, marks, cx) {
                 item = item.trailing(mark);
             }
             // git lists the main worktree first; only a linked one it lists may go.
@@ -268,7 +286,7 @@ impl Workspace {
                     .then(|| (id, tree.branch.clone())),
                 _ => None,
             };
-            let menu = menu::worktree(&workspace, (home, tree.path), removable, cx);
+            let menu = menu::worktree(&workspace, (home, tree.path), removable, viewed, cx);
             ContextMenu::new(gpui::ElementId::Name(format!("menu:{key}").into()), menu)
                 .pl_4()
                 .child(item)
@@ -312,6 +330,22 @@ fn trees_with(mut trees: Vec<Tree>, more: Vec<Tree>) -> Vec<Tree> {
         }
     }
     trees
+}
+
+/// `marks` after an eye in the accent color, while the shown tab views the row's worktree.
+fn with_eye(
+    viewed: Option<(TabId, bool)>,
+    marks: Option<AnyElement>,
+    cx: &Context<Workspace>,
+) -> Option<AnyElement> {
+    if !viewed.is_some_and(|(_, viewed)| viewed) {
+        return marks;
+    }
+    let eye = Icon::new(IconName::Eye)
+        .size(IconSize::Xs)
+        .color(cx.theme().colors.accent);
+    let row = div().flex().items_center().gap_1().child(eye);
+    Some(row.children(marks).into_any_element())
 }
 
 /// A bell, or a wait heard while hidden that its orb does not show.
