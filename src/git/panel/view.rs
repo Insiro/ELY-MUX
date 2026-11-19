@@ -3,7 +3,7 @@ use std::path::Path;
 use ely_gpui_component::{
     buttons::{Button, ButtonVariant, IconButton},
     feedback::Alert,
-    git::{ChangeSection, Changed, ChangesList, CommitInput, DiffViewer},
+    git::{ChangeSection, CommitInput, DiffViewer},
     i18n::text,
     layout::ScrollArea,
     lists::GitStatus,
@@ -14,7 +14,7 @@ use ely_gpui_component::{
 };
 use gpui::{
     App, Context, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, Render,
-    SharedString, Styled, Window, div, prelude::FluentBuilder,
+    SharedString, Styled, Window, div,
 };
 
 use super::{GitPanel, State, split::area_header};
@@ -61,16 +61,6 @@ pub(super) fn shown(path: &Path) -> SharedString {
 
 pub(super) fn is_folder(path: &Path) -> bool {
     path.as_os_str().as_encoded_bytes().ends_with(b"/")
-}
-
-/// Changes as the rows of Ely's list.
-fn rows(changes: &[Change]) -> Vec<Changed> {
-    let row = |change: &Change| Changed {
-        path: shown(&change.path),
-        status: change.status,
-        lines: None,
-    };
-    changes.iter().take(LISTED).map(row).collect()
 }
 
 /// Listed and total changes, when the list leaves some out.
@@ -251,24 +241,8 @@ impl Render for GitPanel {
                     })
                 })
         });
-        let (act, all, flip, commit) = (cx.entity(), cx.entity(), cx.entity(), cx.entity());
-        let selected = (self.diff.as_ref())
-            .filter(|diff| diff.commit.is_none())
-            .map(|diff| (diff.section, shown(&diff.change.path)));
-        let changes = match self.tree {
-            true => self.grouped(repo, cx).into_any_element(),
-            false => ChangesList::new("git-changes", rows(&repo.staged), rows(&repo.unstaged))
-                .conflicted(rows(&repo.conflicted))
-                .untracked(rows(&repo.untracked))
-                .when_some(selected, |list, (section, path)| {
-                    list.selected(section, path)
-                })
-                .on_action(move |row, section, action, _, cx| {
-                    act.update(cx, |panel, cx| panel.row_action(row, section, action, cx))
-                })
-                .on_all(move |stage, _, cx| all.update(cx, |panel, cx| panel.all(stage, cx)))
-                .into_any_element(),
-        };
+        let (flip, commit) = (cx.entity(), cx.entity());
+        let changes = self.grouped(repo, cx);
         let staged = repo.staged.len();
         let message = CommitInput::new("git-commit", &self.subject, &self.body, name, staged)
             .amend(self.amend)
@@ -401,7 +375,6 @@ mod tests {
         };
         assert_eq!(cut(&repo), None);
         repo.unstaged = changes(LISTED + 100);
-        assert_eq!(rows(&repo.unstaged).len(), LISTED);
         assert_eq!(cut(&repo), Some((LISTED + 2, LISTED + 102)));
     }
 
