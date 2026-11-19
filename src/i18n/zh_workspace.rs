@@ -159,6 +159,8 @@ pub const MESSAGES: &[(&str, &str)] = &[
         "{count} 个被忽略的条目（{names}）也会被删除，无论是否强制。",
     ),
     ("et.worktree.remove_forget", "忘记"),
+    ("et.worktree.view", "在此标签页中查看"),
+    ("et.worktree.unview", "停止在此标签页中查看"),
     (
         "et.parked.claude_folder_gone",
         "保存的文件夹已不存在，因此 Claude 的对话未能恢复；已在其工作区文件夹中打开 shell",

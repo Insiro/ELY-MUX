@@ -168,6 +168,8 @@ pub const MESSAGES: &[(&str, &str)] = &[
         "{count} ignored entries ({names}) are deleted too, force or not.",
     ),
     ("et.worktree.remove_forget", "Forget"),
+    ("et.worktree.view", "View in this tab"),
+    ("et.worktree.unview", "Stop viewing in this tab"),
     (
         "et.parked.claude_folder_gone",
         "The saved folder is gone, so Claude's conversation did not resume; a shell opened in its workspace's folder",

@@ -30,7 +30,7 @@ impl Workspace {
         log::info!("workspace: {} tabs of {home:?} wake", asleep.tabs.len());
         let (mut woken, mut failed, mut kept) = (Vec::new(), Vec::new(), Vec::new());
         for (at, tab) in asleep.tabs.into_iter().enumerate() {
-            let (name, shell, args, folder, claude, codex, screen) = match tab.clone() {
+            let (name, shell, args, folder, claude, codex, screen, viewed) = match tab.clone() {
                 SavedTab::Terminal {
                     name,
                     shell,
@@ -40,6 +40,7 @@ impl Workspace {
                     codex,
                     screen,
                     screen_at,
+                    viewed,
                 } => (
                     name,
                     shell,
@@ -48,6 +49,7 @@ impl Workspace {
                     claude,
                     codex,
                     (screen, screen_at),
+                    viewed,
                 ),
                 // A document opens though its file is gone, which its banner says.
                 SavedTab::Doc { path } => {
@@ -78,6 +80,8 @@ impl Workspace {
                     let tab = self.index(id).map(|at| &mut self.tabs[at]);
                     if let Some(session) = tab.and_then(Tab::term_mut) {
                         session.name = name;
+                        // A pick whose worktree went is dropped, since no row is left to stop it.
+                        session.viewed = viewed.filter(|pick| pick.is_dir());
                         session
                             .terminal
                             .update(cx, |view, _| view.set_front(false, window));

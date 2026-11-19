@@ -111,6 +111,9 @@ pub enum SavedTab {
         /// When that screen was saved, in seconds since the Unix epoch.
         #[serde(default, skip_serializing_if = "is_zero")]
         screen_at: u64,
+        /// The worktree the user picked for it in the sidebar, which its panels show.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        viewed: Option<PathBuf>,
     },
     /// A document tab of the file at `path`.
     Doc { path: PathBuf },
@@ -187,6 +190,7 @@ impl State {
                 codex: parked.codex.clone(),
                 screen: String::new(),
                 screen_at: 0,
+                viewed: None,
             };
             check_tabs(&[tab])?;
         }
@@ -201,9 +205,10 @@ fn check_tabs(tabs: &[SavedTab]) -> Result<(), String> {
                 folder,
                 claude,
                 codex,
+                viewed,
                 ..
             } => {
-                if let Some(folder) = folder {
+                for folder in [folder, viewed].into_iter().flatten() {
                     absolute(folder)?;
                 }
                 for (agent, id) in [("claude", claude), ("codex", codex)] {

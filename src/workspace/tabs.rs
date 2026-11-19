@@ -114,7 +114,7 @@ impl Workspace {
                     .terminal
                     .update(cx, |view, _| view.set_front(true, window));
                 window.focus(&session.terminal.focus_handle(cx), cx);
-                let folder = session.folder.clone();
+                let folder = session.viewing().to_path_buf();
                 self.follow(&folder, cx);
             }
             // The panels keep their folder while a document shows, unless the home turned.

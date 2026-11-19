@@ -38,10 +38,10 @@ impl Workspace {
             TerminalEvent::Folder(folder) => {
                 session.folder.clone_from(folder);
                 session.reports = true;
+                // A pick holds the panels; only the user's Stop viewing ends it.
+                let viewing = session.viewing().to_path_buf();
                 if shown {
-                    self.files.update(cx, |files, cx| files.show(folder, cx));
-                    self.git.update(cx, |git, cx| git.show(folder, cx));
-                    self.keep_preview(folder, cx);
+                    self.follow(&viewing, cx);
                 }
             }
             TerminalEvent::Bell if !shown => {

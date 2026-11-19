@@ -237,6 +237,7 @@ impl Workspace {
             title: String::new(),
             name: String::new(),
             folder: launch.cwd,
+            viewed: None,
             start,
             claude: None,
             codex: None,

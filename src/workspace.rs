@@ -47,6 +47,7 @@ mod strip;
 mod tabs;
 mod toggles;
 mod usage;
+mod viewed;
 mod wallpaper;
 mod widths;
 mod worktrees;
@@ -176,7 +177,7 @@ impl Workspace {
             }
             let Some(folder) = this
                 .current()
-                .and_then(|tab| Some(tab.term()?.folder.clone()))
+                .and_then(|tab| Some(tab.term()?.viewing().to_path_buf()))
             else {
                 return;
             };

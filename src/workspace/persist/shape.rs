@@ -224,6 +224,7 @@ pub(in crate::workspace) fn saved(body: &Body, cx: &App) -> Option<SavedTab> {
                 codex: session.codex.clone(),
                 screen,
                 screen_at,
+                viewed: session.viewed.clone(),
             }
         }
         Body::Doc(doc) => SavedTab::Doc {

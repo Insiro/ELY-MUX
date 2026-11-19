@@ -167,3 +167,23 @@ fn a_need_ranks_error_then_waiting_then_a_bell() {
     assert!(Need::Error > Need::Waiting && Need::Waiting > Need::Bell);
     assert!(Need::Bell > Need::Working && Need::Working > Need::Done);
 }
+
+#[test]
+fn panels_follow_each_report_unless_a_standing_pick_holds_them() {
+    let root = std::env::temp_dir().join(format!("ely-panels-{}", std::process::id()));
+    let (before, after, pick) = (root.join("a"), root.join("b"), root.join("wt"));
+    for folder in [&before, &after, &pick] {
+        std::fs::create_dir_all(folder).expect("folder");
+    }
+    assert_eq!(panels(None, &before), before.as_path());
+    assert_eq!(panels(None, &after), after.as_path(), "a cd moves them");
+    assert_eq!(panels(Some(&pick), &before), pick.as_path());
+    assert_eq!(
+        panels(Some(&pick), &after),
+        pick.as_path(),
+        "a cd keeps the pick"
+    );
+    std::fs::remove_dir_all(&pick).expect("cleanup");
+    assert_eq!(panels(Some(&pick), &after), after.as_path(), "a gone pick");
+    std::fs::remove_dir_all(&root).expect("cleanup");
+}
