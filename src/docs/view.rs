@@ -4,7 +4,6 @@ use std::{path::Path, sync::Arc};
 
 use ely_gpui_component::{
     buttons::{Button, ButtonVariant},
-    devtools::{JsonViewer, XmlViewer, YamlViewer},
     documents::MarkdownRenderer,
     feedback::{EmptyState, InlineMessage},
     i18n::text,
@@ -122,25 +121,23 @@ impl Document {
     }
 
     /// Markdown, JSON, YAML or XML drawn from `body`.
-    fn text_view(&self, body: &SharedString, cx: &mut Context<Self>) -> AnyElement {
+    fn text_view(
+        &self,
+        body: &SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         match (self.kind, &self.search) {
-            (Kind::Json, Some(search)) => {
-                let viewer = JsonViewer::new(self.id("doc-json", cx), body.clone(), search);
-                div().p_2().child(viewer).into_any_element()
+            (Kind::Json | Kind::Yaml, Some(search)) => {
+                let id = self.id("doc-tree", cx);
+                super::tree::datum(id, body, self.kind == Kind::Yaml, search, window, cx)
             }
-            (Kind::Yaml, Some(search)) => {
-                let viewer = YamlViewer::new(self.id("doc-yaml", cx), body.clone(), search);
-                div().p_2().child(viewer).into_any_element()
-            }
-            (Kind::Xml, _) => {
-                let viewer = XmlViewer::new(self.id("doc-xml", cx), body.clone());
-                div().p_2().child(viewer).into_any_element()
-            }
+            (Kind::Xml, _) => super::tree::xml(self.id("doc-xml", cx), body, window, cx),
             _ => self.markdown(body, cx),
         }
     }
 
-    fn body(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn body(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if let (Some(edit), Shown::Text(_)) = (&self.edit, &self.shown) {
             if edit.open {
                 let editor = edit.editor.clone();
@@ -148,11 +145,11 @@ impl Document {
             }
             // Unsaved edits show in the preview.
             let body: SharedString = edit.editor.read(cx).text().to_string().into();
-            return self.text_view(&body, cx);
+            return self.text_view(&body, window, cx);
         }
         match &self.shown {
             Shown::Loading => div().size_full().into_any_element(),
-            Shown::Text(body) => self.text_view(body, cx),
+            Shown::Text(body) => self.text_view(&body.clone(), window, cx),
             Shown::Code(editor) => {
                 let editor = match self.page(window, cx) {
                     Some(page) => page,

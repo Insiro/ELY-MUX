@@ -381,6 +381,7 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("et.doc.missing", "文件已不存在；显示的是最后一次读取的内容"),
     ("et.doc.code_copy", "复制代码"),
     ("et.doc.code_copied", "已复制"),
+    ("et.doc.path_copied", "已复制 {path}"),
     ("et.doc.preview", "预览"),
     ("et.doc.edit", "编辑"),
     ("et.doc.unsaved", "● 未保存"),
