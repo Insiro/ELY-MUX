@@ -23,6 +23,7 @@ pub mod links;
 pub mod read;
 #[cfg(test)]
 mod tests;
+mod tree;
 mod view;
 #[cfg(any(target_os = "macos", test))]
 mod web;

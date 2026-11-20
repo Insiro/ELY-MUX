@@ -414,6 +414,7 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("et.doc.missing", "The file is gone; this is its last read"),
     ("et.doc.code_copy", "Copy code"),
     ("et.doc.code_copied", "Copied"),
+    ("et.doc.path_copied", "Copied {path}"),
     ("et.doc.preview", "Preview"),
     ("et.doc.edit", "Edit"),
     ("et.doc.unsaved", "● Unsaved"),

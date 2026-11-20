@@ -351,3 +351,13 @@ fn a_selection_washes_over_the_code_colors_split_at_its_ends() {
         vec![(1..3, washed(HighlightStyle::default()))]
     );
 }
+
+#[test]
+fn a_tree_search_keeps_what_holds_it_and_opens_the_way() {
+    let text = "spec:\n  image: web:1.2\nkind: Deployment\n";
+    let datum = ely_gpui_component::devtools::read_yaml(text).expect("yaml");
+    let mut open = Vec::new();
+    let rows = super::tree::nodes(&datum, "$", "web", &mut open);
+    assert_eq!(rows.len(), 1, "only spec holds web");
+    assert_eq!(open, ["$.spec"]);
+}
