@@ -200,4 +200,13 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("et.ide.diff_tab", "{name}（提议）"),
     ("et.ide.accept", "接受"),
     ("et.ide.reject", "拒绝"),
+    ("et.files.move_title", "移动 {name}？"),
+    ("et.files.move_body", "{name} 将从 {from} 移到 {into}。"),
+    ("et.files.move_confirm", "移动"),
+    ("et.files.move_failed", "无法移动"),
+    ("et.files.move_refused", "无法移到那里"),
+    ("et.files.move_root", "树的根目录不能移动。"),
+    ("et.files.move_inside", "文件夹不能移到自身之内。"),
+    ("et.files.move_outside", "只能在树内移动。"),
+    ("et.files.move_exists", "{into} 中已有 {name}。"),
 ];
