@@ -11,26 +11,25 @@ use gpui::{Context, Entity, SharedString};
 
 use super::Files;
 
-/// A move the tree asks for: `from` becomes `to`, inside folder `into`.
+mod rename;
+
+/// A move the tree asks for: `from` becomes `to`, inside folder `into`, all within `root`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Moving {
+    pub root: PathBuf,
     pub from: PathBuf,
     pub into: PathBuf,
     pub to: PathBuf,
 }
 
-/// Why a move is refused before it is asked.
+/// Why a move is refused.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Refusal {
-    /// The tree's root stays where it is.
-    Root,
-    /// The node lies in that folder already.
-    Same,
     /// A folder cannot hold itself.
     Inside,
-    /// The folder lies outside the tree.
+    /// The folder lies outside the tree, through a link too.
     Outside,
-    /// A name of that name lies there already.
+    /// Something of that name lies there already.
     Exists(PathBuf),
 }
 
@@ -47,13 +46,13 @@ pub fn landing(target: &Path, folder: bool, at: DropAt) -> Option<PathBuf> {
     }
 }
 
-/// Plans moving `from` into `into`, all within `root`.
-pub fn plan(root: &Path, from: &Path, into: &Path) -> Result<Moving, Refusal> {
+/// Plans moving `from` into `into` by their names alone; none when it stays: the root, or its own folder.
+pub fn plan(root: &Path, from: &Path, into: &Path) -> Result<Option<Moving>, Refusal> {
     let (Some(parent), Some(name)) = (from.parent(), from.file_name()) else {
-        return Err(Refusal::Root);
+        return Ok(None);
     };
-    if from == root {
-        return Err(Refusal::Root);
+    if from == root || into == parent {
+        return Ok(None);
     }
     if !into.starts_with(root) {
         return Err(Refusal::Outside);
@@ -61,31 +60,43 @@ pub fn plan(root: &Path, from: &Path, into: &Path) -> Result<Moving, Refusal> {
     if into.starts_with(from) {
         return Err(Refusal::Inside);
     }
-    if into == parent {
-        return Err(Refusal::Same);
-    }
-    let to = into.join(name);
-    if taken(&to) {
-        return Err(Refusal::Exists(to));
-    }
-    Ok(Moving {
+    Ok(Some(Moving {
+        root: root.to_path_buf(),
         from: from.to_path_buf(),
         into: into.to_path_buf(),
-        to,
-    })
+        to: into.join(name),
+    }))
 }
 
-/// Whether anything, a dangling link too, lies at `path`.
-fn taken(path: &Path) -> bool {
-    !matches!(fs::symlink_metadata(path), Err(e) if e.kind() == io::ErrorKind::NotFound)
-}
-
-/// Renames `moving.from` to `moving.to`, never over a name there.
-pub fn perform(moving: &Moving) -> anyhow::Result<()> {
-    if taken(&moving.to) {
-        bail!("{} exists already", moving.to.display());
+/// Checks `moving` on disk, off the main thread: real folders, and the name free.
+pub fn check(moving: &Moving) -> anyhow::Result<Option<Refusal>> {
+    let real = |path: &Path| {
+        fs::canonicalize(path).with_context(|| format!("resolving {}", path.display()))
+    };
+    let (root, into, from) = (
+        real(&moving.root)?,
+        real(&moving.into)?,
+        real(&moving.from)?,
+    );
+    if !into.starts_with(&root) {
+        return Ok(Some(Refusal::Outside));
     }
-    fs::rename(&moving.from, &moving.to).with_context(|| {
+    if into.starts_with(&from) {
+        return Ok(Some(Refusal::Inside));
+    }
+    match fs::symlink_metadata(&moving.to) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error).with_context(|| format!("reading {}", moving.to.display())),
+        Ok(_) => Ok(Some(Refusal::Exists(moving.to.clone()))),
+    }
+}
+
+/// Checks `moving` again, then renames it, never over a name there.
+pub fn perform(moving: &Moving) -> anyhow::Result<()> {
+    if let Some(refusal) = check(moving)? {
+        bail!("{} cannot move: {refusal:?}", moving.from.display());
+    }
+    rename::fresh(&moving.from, &moving.to).with_context(|| {
         format!(
             "renaming {} to {}",
             moving.from.display(),
@@ -115,32 +126,44 @@ impl Files {
             log::warn!("files: a move of {dragged} onto {target} names what is gone");
             return;
         };
+        // Beside the root lies outside the tree.
+        if target == self.root && at != DropAt::Inside {
+            log::debug!("files: {} dropped beside the root stays", from.display());
+            return;
+        }
         let Some(into) = landing(&target, folder, at) else {
             log::warn!("files: {} has no folder to land in", target.display());
             return;
         };
-        let planned = plan(&self.root, &from, &into);
-        match &planned {
-            Err(Refusal::Same) => {
+        let planned = match plan(&self.root, &from, &into) {
+            Ok(None) => {
+                log::debug!("files: {} stays in {}", from.display(), into.display());
+                return;
+            }
+            Ok(Some(moving)) => {
                 log::info!(
-                    "files: {} lies in {} already",
+                    "files: moving {} into {} asked",
                     from.display(),
                     into.display()
                 );
-                return;
+                Ok(moving)
             }
-            Err(why) => log::info!(
-                "files: moving {} into {} refused: {why:?}",
-                from.display(),
-                into.display()
-            ),
-            Ok(_) => log::info!(
-                "files: moving {} into {} asked",
-                from.display(),
-                into.display()
-            ),
-        }
+            Err(why) => {
+                log::info!(
+                    "files: moving {} into {} refused: {why:?}",
+                    from.display(),
+                    into.display()
+                );
+                Err(why)
+            }
+        };
         cx.emit(Move(planned));
+    }
+
+    /// A tree key this tree lists, within its root, and whether a folder.
+    pub fn known(&self, of: &str) -> Option<(PathBuf, bool)> {
+        self.named(of)
+            .filter(|(path, _)| path.starts_with(&self.root))
     }
 
     /// Reads the tree and its marks again at once, as after a move.
@@ -151,76 +174,4 @@ impl Files {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A fresh tree under the temp dir, named `name`.
-    fn tree(name: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("elyterminal-move-{name}-{}", std::process::id()));
-        if dir.exists() {
-            fs::remove_dir_all(&dir).expect("a stale test folder goes");
-        }
-        let root = dir.join("root");
-        fs::create_dir_all(root.join("a/deep")).unwrap();
-        fs::create_dir_all(root.join("b")).unwrap();
-        fs::write(root.join("a/f.txt"), "f").unwrap();
-        fs::write(root.join("b/f.txt"), "other").unwrap();
-        fs::write(root.join("g.txt"), "g").unwrap();
-        root
-    }
-
-    #[test]
-    fn a_drop_lands_inside_a_folder_else_beside_its_target() {
-        let root = tree("landing");
-        let a = root.join("a");
-        assert_eq!(landing(&a, true, DropAt::Inside), Some(a.clone()));
-        assert_eq!(landing(&a, true, DropAt::Before), Some(root.clone()));
-        assert_eq!(landing(&a, true, DropAt::After), Some(root.clone()));
-        let f = a.join("f.txt");
-        assert_eq!(landing(&f, false, DropAt::Inside), Some(a.clone()));
-        assert_eq!(landing(&f, false, DropAt::After), Some(a));
-    }
-
-    #[test]
-    fn a_move_is_planned_and_done() {
-        let root = tree("planned");
-        let from = root.join("g.txt");
-        let moving = plan(&root, &from, &root.join("a")).expect("a move");
-        assert_eq!(moving.to, root.join("a/g.txt"));
-        perform(&moving).expect("renamed");
-        assert!(!from.exists());
-        assert_eq!(fs::read_to_string(root.join("a/g.txt")).unwrap(), "g");
-        let folder = plan(&root, &root.join("a"), &root.join("b")).expect("a folder moves");
-        perform(&folder).expect("renamed");
-        assert!(root.join("b/a/deep").is_dir());
-    }
-
-    #[test]
-    fn moves_that_would_break_or_overwrite_are_refused() {
-        let root = tree("refused");
-        let a = root.join("a");
-        assert_eq!(plan(&root, &root, &a), Err(Refusal::Root));
-        assert_eq!(plan(&root, &a.join("f.txt"), &a), Err(Refusal::Same));
-        assert_eq!(plan(&root, &a, &a), Err(Refusal::Inside));
-        assert_eq!(plan(&root, &a, &a.join("deep")), Err(Refusal::Inside));
-        let outside = root.parent().unwrap();
-        assert_eq!(plan(&root, &a, outside), Err(Refusal::Outside));
-        let to = root.join("b/f.txt");
-        assert_eq!(
-            plan(&root, &a.join("f.txt"), &root.join("b")),
-            Err(Refusal::Exists(to))
-        );
-        assert_eq!(fs::read_to_string(root.join("b/f.txt")).unwrap(), "other");
-    }
-
-    #[test]
-    fn a_name_taken_after_the_plan_is_not_overwritten() {
-        let root = tree("raced");
-        let moving = plan(&root, &root.join("g.txt"), &root.join("b")).expect("a move");
-        fs::write(root.join("b/g.txt"), "came").unwrap();
-        assert!(perform(&moving).is_err());
-        assert_eq!(fs::read_to_string(root.join("b/g.txt")).unwrap(), "came");
-        assert!(root.join("g.txt").exists());
-    }
-}
+mod tests;

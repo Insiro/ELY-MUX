@@ -220,11 +220,22 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("et.files.move_confirm", "Move"),
     ("et.files.move_failed", "Could not move"),
     ("et.files.move_refused", "Cannot move there"),
-    ("et.files.move_root", "The tree's root stays where it is."),
     ("et.files.move_inside", "A folder cannot move into itself."),
     (
         "et.files.move_outside",
         "A node moves only within the tree.",
     ),
     ("et.files.move_exists", "{name} already exists in {into}."),
+    (
+        "et.files.move_unsaved",
+        "{name} holds unsaved edits; save or close it first.",
+    ),
+    (
+        "et.files.move_tabs",
+        "Tabs open inside it keep the old path: {names}.",
+    ),
+    (
+        "et.files.move_project",
+        "It holds the project or worktree folder {name}, which keeps the old path.",
+    ),
 ];

@@ -27,7 +27,7 @@ mod moves;
 pub use kept::Toggled;
 use listing::{Listing, badge, key, list};
 use marks::{Marked, mark_key, remark};
-pub use moves::{Move, Moving, Refusal, perform};
+pub use moves::{Move, Moving, Refusal, check, perform};
 
 /// How often Files reads its open folders again.
 const POLL: Duration = Duration::from_secs(1);
