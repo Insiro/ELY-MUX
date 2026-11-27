@@ -212,4 +212,30 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("et.ide.diff_tab", "{name} (proposed)"),
     ("et.ide.accept", "Accept"),
     ("et.ide.reject", "Reject"),
+    ("et.files.move_title", "Move {name}?"),
+    (
+        "et.files.move_body",
+        "{name} moves from {from} into {into}.",
+    ),
+    ("et.files.move_confirm", "Move"),
+    ("et.files.move_failed", "Could not move"),
+    ("et.files.move_refused", "Cannot move there"),
+    ("et.files.move_inside", "A folder cannot move into itself."),
+    (
+        "et.files.move_outside",
+        "A node moves only within the tree.",
+    ),
+    ("et.files.move_exists", "{name} already exists in {into}."),
+    (
+        "et.files.move_unsaved",
+        "{name} holds unsaved edits; save or close it first.",
+    ),
+    (
+        "et.files.move_tabs",
+        "Tabs open inside it keep the old path: {names}.",
+    ),
+    (
+        "et.files.move_project",
+        "It holds the project or worktree folder {name}, which keeps the old path.",
+    ),
 ];

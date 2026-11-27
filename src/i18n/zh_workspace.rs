@@ -200,4 +200,24 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("et.ide.diff_tab", "{name}（提议）"),
     ("et.ide.accept", "接受"),
     ("et.ide.reject", "拒绝"),
+    ("et.files.move_title", "移动 {name}？"),
+    ("et.files.move_body", "{name} 将从 {from} 移到 {into}。"),
+    ("et.files.move_confirm", "移动"),
+    ("et.files.move_failed", "无法移动"),
+    ("et.files.move_refused", "无法移到那里"),
+    ("et.files.move_inside", "文件夹不能移到自身之内。"),
+    ("et.files.move_outside", "只能在树内移动。"),
+    ("et.files.move_exists", "{into} 中已有 {name}。"),
+    (
+        "et.files.move_unsaved",
+        "{name} 有未保存的修改，请先保存或关闭。",
+    ),
+    (
+        "et.files.move_tabs",
+        "其中打开的标签页仍用旧路径：{names}。",
+    ),
+    (
+        "et.files.move_project",
+        "其中含有项目或工作树文件夹 {name}，它仍用旧路径。",
+    ),
 ];

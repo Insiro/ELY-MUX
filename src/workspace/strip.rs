@@ -4,11 +4,12 @@ use ely_gpui_component::{
     buttons::{Button, ButtonVariant, IconButton},
     feedback::EmptyState,
     i18n::text,
+    lists::TreeDrag,
     menus::{Menu, OverflowMenu},
     primitives::IconName,
     theme::ControlSize,
 };
-use gpui::{Context, IntoElement, ParentElement, SharedString, Styled, div};
+use gpui::{Context, InteractiveElement, IntoElement, ParentElement, SharedString, Styled, div};
 
 use super::{Workspace, doctabs, tabs::Body};
 
@@ -103,12 +104,16 @@ impl Workspace {
             .current_id()
             .and_then(|id| self.tab_menu(id, cx))
             .map(|menu| OverflowMenu::new("tab-menu", menu).tooltip(text(cx, "et.tab.more", &[])));
+        let dropped = workspace.clone();
         div()
             .flex()
             .flex_none()
             .items_center()
             .gap_1()
             .pr_2()
+            .on_drop(move |drag: &TreeDrag, window, cx| {
+                dropped.update(cx, |this, cx| this.dropped_on_strip(drag, window, cx))
+            })
             .child(div().flex_1().min_w_0().child(strip))
             .child(plus)
             .child(crate::profiles::button(&workspace, &self.found, cx))

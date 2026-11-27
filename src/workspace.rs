@@ -32,6 +32,7 @@ use crate::{
 mod claude;
 mod dialogs;
 mod doctabs;
+mod drops;
 mod events;
 mod folder;
 mod panel;

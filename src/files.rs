@@ -22,10 +22,12 @@ mod kept;
 mod listing;
 mod marks;
 mod menu;
+mod moves;
 
 pub use kept::Toggled;
 use listing::{Listing, badge, key, list};
 use marks::{Marked, mark_key, remark};
+pub use moves::{Move, Moving, Refusal, check, perform};
 
 /// How often Files reads its open folders again.
 const POLL: Duration = Duration::from_secs(1);
@@ -468,6 +470,7 @@ impl Render for Files {
             }
             None => log::warn!("files: {key} to open is gone"),
         });
+        let tree = moves::hook(tree, cx.entity());
         if !SettingsStore::get(cx).files_menu {
             return tree.size_full().into_any_element();
         }

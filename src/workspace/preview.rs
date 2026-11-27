@@ -6,12 +6,13 @@ use ely_gpui_component::{
     buttons::{ButtonVariant, IconButton},
     i18n::text,
     layout::SplitPane,
+    lists::TreeDrag,
     primitives::IconName,
     theme::ControlSize,
 };
 use gpui::{
-    AnyElement, AppContext, Axis, Context, Entity, IntoElement, ParentElement, StyleRefinement,
-    Styled, Window, div, px,
+    AnyElement, AppContext, Axis, Context, Entity, InteractiveElement, IntoElement, ParentElement,
+    StyleRefinement, Styled, Window, div, px,
 };
 
 use super::{Workspace, tabs::body::doc_title};
@@ -48,6 +49,7 @@ impl Workspace {
         .detach();
         cx.subscribe(files, |this, _, _: &Toggled, cx| this.dirty(cx))
             .detach();
+        Self::hook_moves(files, window, cx);
     }
 
     /// Previews `path` under the tree, in place of what showed there.
@@ -188,8 +190,12 @@ impl Workspace {
             .child(system)
             .child(close);
         let fill = StyleRefinement::default().size_full();
+        let dropped = cx.entity();
         let shown = div()
             .size_full()
+            .on_drop(move |drag: &TreeDrag, window, cx| {
+                dropped.update(cx, |this, cx| this.dropped_on_preview(drag, window, cx))
+            })
             .flex()
             .flex_col()
             .child(header)
