@@ -56,9 +56,14 @@ impl Workspace {
 
     /// The tab of `row` that asks the most of the user, when one asks anything.
     fn loudest(&self, row: &Row) -> Option<&Session> {
+        self.loudest_where(|home| row.covers(home))
+    }
+
+    /// The tab of a home `covers` takes that asks the most of the user.
+    fn loudest_where(&self, covers: impl Fn(&Home) -> bool) -> Option<&Session> {
         self.tabs
             .iter()
-            .filter(|tab| row.covers(&tab.home))
+            .filter(|tab| covers(&tab.home))
             .filter_map(Tab::term)
             .filter(|session| session.need() > Need::Calm || session.look.is_some())
             .max_by_key(|session| session.need())
@@ -79,11 +84,6 @@ impl Workspace {
             .iter()
             .filter_map(Tab::term)
             .any(|session| !rung(session) && session.moves(now))
-    }
-
-    /// The mark of `row`'s most pressing tab: a bell or a hidden wait draws a bell.
-    fn mark(&self, row: &Row, now: Instant, cx: &Context<Self>) -> Option<AnyElement> {
-        look(self.loudest(row)?, now, cx)
     }
 
     /// A shut group's mark: its projects' most pressing tab's.
@@ -155,7 +155,17 @@ fn look(session: &Session, now: Instant, cx: &Context<Workspace>) -> Option<AnyE
 impl Workspace {
     /// `row`'s trailing marks: how many tabs it holds saved for later, then its most pressing tab's mark.
     fn marks(&self, row: &Row, now: Instant, cx: &Context<Self>) -> Option<AnyElement> {
-        let count = self.parked.iter().filter(|p| row.covers(&p.home)).count();
+        self.marks_where(|home| row.covers(home), now, cx)
+    }
+
+    /// The trailing marks of the homes `covers` takes.
+    fn marks_where(
+        &self,
+        covers: impl Fn(&Home) -> bool,
+        now: Instant,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let count = self.parked.iter().filter(|p| covers(&p.home)).count();
         let muted = cx.theme().colors.fg_muted;
         let saved = (count > 0).then(|| {
             div()
@@ -167,7 +177,7 @@ impl Workspace {
                 .child(Icon::new(IconName::Archive).size(IconSize::Xs).color(muted))
                 .child(count.to_string())
         });
-        let mark = self.mark(row, now, cx);
+        let mark = (self.loudest_where(&covers)).and_then(|session| look(session, now, cx));
         if saved.is_none() && mark.is_none() {
             return None;
         }
@@ -315,7 +325,16 @@ impl Workspace {
             .as_ref()
             .zip(main)
             .map(|((id, pick), main)| (*id, pick.as_deref() == Some(main)));
-        if let Some(mark) = with_eye(viewed, self.marks(&row, now, cx), cx) {
+        // A worktree row drawn under an open project marks for itself.
+        let drawn: Vec<&std::path::PathBuf> = match project.open {
+            true => trees.iter().map(|tree| &tree.path).collect(),
+            false => Vec::new(),
+        };
+        let covers = |home: &Home| {
+            row.covers(home)
+                && !matches!(home, Home::Tree { path, .. } if path != &project.folder && drawn.contains(&path))
+        };
+        if let Some(mark) = with_eye(viewed, self.marks_where(covers, now, cx), cx) {
             item = item.trailing(mark);
         }
         let menu = menu::project(&workspace, (project, &self.groups), viewed, cx);

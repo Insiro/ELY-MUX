@@ -97,8 +97,10 @@ pub(in crate::workspace) fn landing(
             (at, rest[at].1)
         }
         Target::Before(Spot::Group(group)) => {
-            let first = rest.iter().position(|(_, of)| *of == Some(group));
-            (first.unwrap_or(end), None)
+            // Its first project's place, counted without the held one; the held one keeps its own.
+            let first = list.iter().position(|(_, of)| *of == Some(group));
+            let at = first.map_or(end, |at| if at > from { at - 1 } else { at });
+            (at, None)
         }
         Target::Into(group) => {
             let last = rest.iter().rposition(|(_, of)| *of == Some(group));

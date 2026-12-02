@@ -187,6 +187,10 @@ impl Workspace {
     fn name_group(&mut self, naming: Naming, name: &str, cx: &mut Context<Self>) {
         let name = name.trim().to_string();
         match naming {
+            Naming::New(project) if self.project(project).is_none() => {
+                log::info!("app: project {project} is gone; no group is made");
+                return;
+            }
             Naming::New(project) => {
                 let name = if name.is_empty() {
                     self.default_group_name(cx)

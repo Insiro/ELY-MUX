@@ -15,18 +15,13 @@ use super::{
 };
 use crate::projects::{Home, TabId};
 
-/// The worktrees a tab of `home` may view: `project`'s as git lists them, the main one too, each with its label and whether it is `pick`.
-pub(super) fn view_choices(
-    project: &Project,
-    home: &Home,
-    pick: Option<&Path>,
-) -> Vec<(PathBuf, String, bool)> {
-    let ours = matches!(home, Home::Tree { project: of, .. } if *of == project.folder);
+/// The worktrees a tab of `project` may view, as git lists them, the main one too, each with its label and whether it is `pick`.
+pub(super) fn view_choices(project: &Project, pick: Option<&Path>) -> Vec<(PathBuf, String, bool)> {
     let Trees::Git(trees) = &project.trees else {
         return Vec::new();
     };
     (trees.iter())
-        .filter(|tree| ours && !tree.missing)
+        .filter(|tree| !tree.missing)
         .map(|tree| {
             let picked = pick == Some(tree.path.as_path());
             (tree.path.clone(), tree.label.clone(), picked)
@@ -65,7 +60,7 @@ impl Workspace {
             return None;
         };
         let project = self.projects.iter().find(|p| p.folder == *project)?;
-        let choices = view_choices(project, &tab.home, session.viewed.as_deref());
+        let choices = view_choices(project, session.viewed.as_deref());
         if choices.is_empty() {
             return None;
         }

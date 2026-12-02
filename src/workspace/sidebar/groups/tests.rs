@@ -95,6 +95,15 @@ fn a_drop_takes_the_group_of_the_row_it_lands_before() {
 }
 
 #[test]
+fn a_group_s_sole_project_dropped_before_its_row_stays_in_place() {
+    let list = [(1, None), (2, Some(7)), (3, None)];
+    let before = Target::Before(Spot::Group(7));
+    assert_eq!(landing(&list, 2, before), Some((1, None)));
+    assert_eq!(landing(&list, 3, before), Some((1, None)));
+    assert_eq!(landing(&list, 1, before), None, "already just before it");
+}
+
+#[test]
 fn groups_save_by_place_and_come_back_with_their_projects() {
     let groups = [group(4, true), group(9, false)];
     let (kept, places) = saved(&groups, &[Some(9), None, Some(4), Some(5)]);
@@ -205,12 +214,8 @@ fn a_deleted_group_leaves_its_projects_out_of_any_group() {
 fn a_tab_views_its_project_s_listed_worktrees_the_main_one_too() {
     use crate::workspace::viewed::view_choices;
     let mut project = app(None);
-    let home = Home::Tree {
-        project: PathBuf::from("/p/app"),
-        path: PathBuf::from("/p/app-a"),
-    };
     let picked = PathBuf::from("/p/app-b");
-    let choices = view_choices(&project, &home, Some(&picked));
+    let choices = view_choices(&project, Some(&picked));
     let shown: Vec<_> = choices
         .iter()
         .map(|(p, _, on)| (p.to_str().unwrap(), *on))
@@ -219,20 +224,16 @@ fn a_tab_views_its_project_s_listed_worktrees_the_main_one_too() {
         shown,
         [("/p/app", false), ("/p/app-a", false), ("/p/app-b", true)]
     );
-    assert!(
-        view_choices(&project, &Home::Others, None).is_empty(),
-        "Others views none"
-    );
     if let Trees::Git(trees) = &mut project.trees {
         trees[2].missing = true;
     }
     assert_eq!(
-        view_choices(&project, &home, None).len(),
+        view_choices(&project, None).len(),
         2,
         "a missing one is passed by"
     );
     project.trees = Trees::Plain;
-    assert!(view_choices(&project, &home, None).is_empty());
+    assert!(view_choices(&project, None).is_empty());
 }
 
 #[test]
