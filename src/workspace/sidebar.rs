@@ -26,9 +26,14 @@ use crate::{
 };
 
 mod drag;
+mod grouping;
+mod groups;
 mod menu;
 
 pub(super) use drag::{Hold, moved, place};
+pub(super) use grouping::{Naming, take_groups};
+pub(super) use groups::Group;
+use groups::{Entry, Spot, shown_trees};
 
 impl Workspace {
     /// Selects `home`, waking its saved tabs, showing the tab it showed last, else nothing.
@@ -51,9 +56,14 @@ impl Workspace {
 
     /// The tab of `row` that asks the most of the user, when one asks anything.
     fn loudest(&self, row: &Row) -> Option<&Session> {
+        self.loudest_where(|home| row.covers(home))
+    }
+
+    /// The tab of a home `covers` takes that asks the most of the user.
+    fn loudest_where(&self, covers: impl Fn(&Home) -> bool) -> Option<&Session> {
         self.tabs
             .iter()
-            .filter(|tab| row.covers(&tab.home))
+            .filter(|tab| covers(&tab.home))
             .filter_map(Tab::term)
             .filter(|session| session.need() > Need::Calm || session.look.is_some())
             .max_by_key(|session| session.need())
@@ -76,21 +86,86 @@ impl Workspace {
             .any(|session| !rung(session) && session.moves(now))
     }
 
-    /// The mark of `row`'s most pressing tab: a bell or a hidden wait draws a bell.
-    fn mark(&self, row: &Row, now: Instant, cx: &Context<Self>) -> Option<AnyElement> {
-        match self.loudest(row)? {
-            session if rung(session) => Some(
-                Icon::new(IconName::Bell)
-                    .color(cx.theme().colors.warning)
-                    .into_any_element(),
-            ),
-            session => sessions::mark(session, now, cx),
-        }
+    /// A shut group's mark: its projects' most pressing tab's.
+    fn group_mark(&self, group: &Group, now: Instant, cx: &Context<Self>) -> Option<AnyElement> {
+        let members = self.projects.iter().filter(|p| p.group == Some(group.id));
+        let rows = members.map(|project| Row::Project {
+            folder: project.folder.clone(),
+            open: false,
+        });
+        let loudest = rows
+            .filter_map(|row| self.loudest(&row))
+            .max_by_key(|s| s.need());
+        look(loudest?, now, cx)
     }
 
+    /// A group's row: a press opens or shuts it, a right press offers its menu.
+    fn group_row(&self, group: &Group, now: Instant, cx: &Context<Self>) -> AnyElement {
+        let workspace = cx.entity();
+        let id = group.id;
+        let disclosure = Disclosure::new(("group-open", id as usize), group.open);
+        let icon = match group.open {
+            true => IconName::FolderOpen,
+            false => IconName::Folder,
+        };
+        let leading = div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(slot(Some(disclosure), cx))
+            .child(Icon::new(icon));
+        let members = self.projects.iter().filter(|p| p.group == Some(id));
+        let holds = members.clone().any(|project| {
+            let row = Row::Project {
+                folder: project.folder.clone(),
+                open: false,
+            };
+            row.covers(&self.selected)
+        });
+        let toggle = workspace.clone();
+        let mut item = ListItem::new(("group", id as usize), group.name.clone())
+            .leading(leading)
+            .description(members.count().to_string())
+            .selected(!group.open && holds)
+            .on_click(move |_, _, cx| toggle.update(cx, |this, cx| this.toggle_group(id, cx)));
+        if !group.open
+            && let Some(mark) = self.group_mark(group, now, cx)
+        {
+            item = item.trailing(mark);
+        }
+        let menu = menu::group(&workspace, id, cx);
+        ContextMenu::new(("group-menu", id as usize), menu)
+            .child(item)
+            .into_any_element()
+    }
+}
+
+/// The mark a row shows for `session`: a bell or a hidden wait draws a bell.
+fn look(session: &Session, now: Instant, cx: &Context<Workspace>) -> Option<AnyElement> {
+    match session {
+        session if rung(session) => Some(
+            Icon::new(IconName::Bell)
+                .color(cx.theme().colors.warning)
+                .into_any_element(),
+        ),
+        session => sessions::mark(session, now, cx),
+    }
+}
+
+impl Workspace {
     /// `row`'s trailing marks: how many tabs it holds saved for later, then its most pressing tab's mark.
     fn marks(&self, row: &Row, now: Instant, cx: &Context<Self>) -> Option<AnyElement> {
-        let count = self.parked.iter().filter(|p| row.covers(&p.home)).count();
+        self.marks_where(|home| row.covers(home), now, cx)
+    }
+
+    /// The trailing marks of the homes `covers` takes.
+    fn marks_where(
+        &self,
+        covers: impl Fn(&Home) -> bool,
+        now: Instant,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let count = self.parked.iter().filter(|p| covers(&p.home)).count();
         let muted = cx.theme().colors.fg_muted;
         let saved = (count > 0).then(|| {
             div()
@@ -102,7 +177,7 @@ impl Workspace {
                 .child(Icon::new(IconName::Archive).size(IconSize::Xs).color(muted))
                 .child(count.to_string())
         });
-        let mark = self.mark(row, now, cx);
+        let mark = (self.loudest_where(&covers)).and_then(|session| look(session, now, cx));
         if saved.is_none() && mark.is_none() {
             return None;
         }
@@ -122,10 +197,6 @@ impl Workspace {
     pub(super) fn homes(&self, now: Instant, cx: &Context<Self>) -> impl IntoElement {
         let workspace = cx.entity();
         let home_dir = dirs::home_dir();
-        let blocks = self.projects.iter().map(|project| {
-            let block = self.project_block(project, now, home_dir.as_deref(), cx);
-            (project.id, block)
-        });
         let others = self.others_shown().then(|| {
             let mut row = ListItem::new("home-others", text(cx, "et.projects.others", &[]))
                 .leading(
@@ -145,23 +216,33 @@ impl Workspace {
             }
             row
         });
-        let count = self.projects.len();
         let drags = SettingsStore::get(cx).drag_sessions;
-        let projects = blocks.enumerate().map(|(ix, (id, block))| {
-            if drags {
-                self.slot(ix, id, block, count, cx)
-            } else {
-                block
-            }
-        });
+        let of: Vec<_> = self.projects.iter().map(|p| p.group).collect();
+        let entries = groups::entries(&of, &self.groups, others.is_some());
+        let last = entries.len().saturating_sub(1);
         let mut others = others.map(IntoElement::into_any_element);
-        let mut projects = projects;
-        let rows = entries(count, others.is_some())
-            .into_iter()
-            .filter_map(|entry| match entry {
-                Entry::Others => others.take(),
-                Entry::Project(_) => projects.next(),
-            });
+        let rows = entries.into_iter().enumerate().filter_map(|(ix, entry)| {
+            let (spot, row) = match entry {
+                Entry::Others => return others.take(),
+                Entry::Group(at) => {
+                    let group = &self.groups[at];
+                    (Spot::Group(group.id), self.group_row(group, now, cx))
+                }
+                Entry::Project { at, member } => {
+                    let project = &self.projects[at];
+                    let block = self.project_block(project, now, home_dir.as_deref(), cx);
+                    let block = match member {
+                        true => div().pl_3().child(block).into_any_element(),
+                        false => block,
+                    };
+                    (Spot::Project(project.id), block)
+                }
+            };
+            Some(match drags {
+                true => self.slot(spot, row, ix == last, cx),
+                false => row,
+            })
+        });
         let list = div()
             .id("homes")
             .size_full()
@@ -195,6 +276,7 @@ impl Workspace {
         let trees = children(project, homes.chain(self.dormant.keys()));
         let parked = self.parked.iter().map(|parked| &parked.home);
         let trees = trees_with(trees, children(project, parked));
+        let trees = shown_trees(project, trees, &self.selected);
         let toggle = workspace.clone();
         let disclosure = (!trees.is_empty()).then(|| {
             div()
@@ -220,9 +302,10 @@ impl Workspace {
             (None, Trees::Plain) => Some(sessions::shown(&project.folder, home_dir)),
             (None, Trees::Pending) => None,
         };
+        // Hidden worktrees mark the project's row, as a shut project's do.
         let row = Row::Project {
             folder: project.folder.clone(),
-            open: project.open,
+            open: project.open && project.show_trees,
         };
         let select = workspace.clone();
         let chosen = home.clone();
@@ -242,10 +325,19 @@ impl Workspace {
             .as_ref()
             .zip(main)
             .map(|((id, pick), main)| (*id, pick.as_deref() == Some(main)));
-        if let Some(mark) = with_eye(viewed, self.marks(&row, now, cx), cx) {
+        // A worktree row drawn under an open project marks for itself.
+        let drawn: Vec<&std::path::PathBuf> = match project.open {
+            true => trees.iter().map(|tree| &tree.path).collect(),
+            false => Vec::new(),
+        };
+        let covers = |home: &Home| {
+            row.covers(home)
+                && !matches!(home, Home::Tree { path, .. } if path != &project.folder && drawn.contains(&path))
+        };
+        if let Some(mark) = with_eye(viewed, self.marks_where(covers, now, cx), cx) {
             item = item.trailing(mark);
         }
-        let menu = menu::project(&workspace, project, viewed, cx);
+        let menu = menu::project(&workspace, (project, &self.groups), viewed, cx);
         let head = ContextMenu::new(("project-menu", id as usize), menu).child(item);
         let head = if SettingsStore::get(cx).drag_sessions {
             self.draggable(id, project.label().into(), head, cx)
@@ -300,22 +392,6 @@ impl Workspace {
     }
 }
 
-/// A row of the left column, in the order it draws.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Entry {
-    Others,
-    Project(usize),
-}
-
-/// The column's rows: Others first while shown, then the `count` projects in their order; a drag moves only projects.
-fn entries(count: usize, others: bool) -> Vec<Entry> {
-    others
-        .then_some(Entry::Others)
-        .into_iter()
-        .chain((0..count).map(Entry::Project))
-        .collect()
-}
-
 /// The chevron's fixed room, so names line up whether a row has one or not.
 fn slot(chevron: Option<impl IntoElement>, cx: &Context<Workspace>) -> gpui::Div {
     let width = cx.theme().icon_size(IconSize::Xs);
@@ -353,17 +429,4 @@ fn rung(session: &Session) -> bool {
     let need = session.need();
     need == Need::Bell
         || (need == Need::Waiting && !matches!(session.look, Some((Look::Waiting, _))))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{Entry, entries};
-
-    #[test]
-    fn others_is_pinned_first() {
-        use Entry::{Others, Project};
-        assert_eq!(entries(2, true), [Others, Project(0), Project(1)]);
-        assert_eq!(entries(2, false), [Project(0), Project(1)]);
-        assert_eq!(entries(0, true), [Others]);
-    }
 }

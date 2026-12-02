@@ -1,0 +1,183 @@
+//! Groups of projects in the left column: the rows' order, where a dropped project lands, which worktrees show, and how groups save.
+
+use gpui::Pixels;
+
+use super::super::projects::{Project, Tree};
+use crate::projects::{Home, store::SavedGroup};
+
+/// A named group of projects, one level above them.
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::workspace) struct Group {
+    pub id: u64,
+    pub name: String,
+    /// It shows its projects.
+    pub open: bool,
+}
+
+/// A row of the left column, in the order it draws.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Entry {
+    Others,
+    /// A group's row, by its place among the groups.
+    Group(usize),
+    /// A project's block, by its place among the projects, inside a group or not.
+    Project {
+        at: usize,
+        member: bool,
+    },
+}
+
+/// The rows: Others while shown, then each group at its first project's place with its projects under it while open, each project of no group, and empty groups last.
+pub(super) fn entries(of: &[Option<u64>], groups: &[Group], others: bool) -> Vec<Entry> {
+    let mut rows: Vec<Entry> = others.then_some(Entry::Others).into_iter().collect();
+    let place = |id: u64| groups.iter().position(|group| group.id == id);
+    let mut drawn = vec![false; groups.len()];
+    for (at, group) in of.iter().enumerate() {
+        match group.and_then(place) {
+            None => rows.push(Entry::Project { at, member: false }),
+            Some(g) if !drawn[g] => {
+                drawn[g] = true;
+                rows.push(Entry::Group(g));
+                if groups[g].open {
+                    let id = Some(groups[g].id);
+                    let members = (of.iter().enumerate()).filter(|(_, of)| **of == id);
+                    rows.extend(members.map(|(at, _)| Entry::Project { at, member: true }));
+                }
+            }
+            Some(_) => {}
+        }
+    }
+    rows.extend((0..groups.len()).filter(|g| !drawn[*g]).map(Entry::Group));
+    rows
+}
+
+/// A row a drag aims at, by id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(in crate::workspace) enum Spot {
+    Group(u64),
+    Project(u64),
+}
+
+/// Where a held project would land.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::workspace) enum Target {
+    Before(Spot),
+    /// Last in the group.
+    Into(u64),
+    End,
+}
+
+/// The target a pointer at `at` picks among `spots` in draw order: a group's row takes it in, else it goes before the first row whose middle lies past it, else last.
+pub(in crate::workspace) fn aim(spots: &[(Spot, (Pixels, Pixels))], at: Pixels) -> Target {
+    let inside = spots.iter().find_map(|(spot, (top, bottom))| match spot {
+        Spot::Group(id) if *top <= at && at < *bottom => Some(Target::Into(*id)),
+        _ => None,
+    });
+    let before = || {
+        spots
+            .iter()
+            .find(|(_, (top, bottom))| *top + (*bottom - *top) / 2.0 > at)
+            .map_or(Target::End, |(spot, _)| Target::Before(*spot))
+    };
+    inside.unwrap_or_else(before)
+}
+
+/// Project `id`'s new place and group among `list`, each project's id and group in order, for `target`; none when nothing changes.
+pub(in crate::workspace) fn landing(
+    list: &[(u64, Option<u64>)],
+    id: u64,
+    target: Target,
+) -> Option<(usize, Option<u64>)> {
+    let from = list.iter().position(|(project, _)| *project == id)?;
+    let rest: Vec<_> = list.iter().filter(|(project, _)| *project != id).collect();
+    let end = rest.len();
+    let landed = match target {
+        Target::Before(Spot::Project(at)) => {
+            let at = rest.iter().position(|(project, _)| *project == at)?;
+            (at, rest[at].1)
+        }
+        Target::Before(Spot::Group(group)) => {
+            // Its first project's place, counted without the held one; the held one keeps its own.
+            let first = list.iter().position(|(_, of)| *of == Some(group));
+            let at = first.map_or(end, |at| if at > from { at - 1 } else { at });
+            (at, None)
+        }
+        Target::Into(group) => {
+            let last = rest.iter().rposition(|(_, of)| *of == Some(group));
+            (last.map_or(end, |at| at + 1), Some(group))
+        }
+        Target::End => (end, None),
+    };
+    (landed != (from, list[from].1)).then_some(landed)
+}
+
+/// The worktree rows `project` shows: all while it shows worktrees, else only the selected home's, so the user keeps their place.
+pub(in crate::workspace) fn shown_trees(
+    project: &Project,
+    trees: Vec<Tree>,
+    selected: &Home,
+) -> Vec<Tree> {
+    if project.show_trees {
+        return trees;
+    }
+    let chosen = |tree: &Tree| matches!(selected, Home::Tree { project: of, path } if *of == project.folder && *path == tree.path);
+    trees.into_iter().filter(chosen).collect()
+}
+
+/// Takes group `id` out of `groups`, its projects out of it and kept; the group and how many it held.
+pub(in crate::workspace) fn delete(
+    groups: &mut Vec<Group>,
+    projects: &mut [Project],
+    id: u64,
+) -> Option<(Group, usize)> {
+    let at = groups.iter().position(|group| group.id == id)?;
+    let members = projects.iter_mut().filter(|p| p.group == Some(id));
+    let count = members.map(|project| project.group = None).count();
+    Some((groups.remove(at), count))
+}
+
+/// The groups to save, and each project's group by its place among them.
+pub(in crate::workspace) fn saved(
+    groups: &[Group],
+    of: &[Option<u64>],
+) -> (Vec<SavedGroup>, Vec<Option<usize>>) {
+    let kept = groups
+        .iter()
+        .map(|group| SavedGroup {
+            name: group.name.clone(),
+            open: group.open,
+        })
+        .collect();
+    let places = of
+        .iter()
+        .map(|of| of.and_then(|id| groups.iter().position(|group| group.id == id)))
+        .collect();
+    (kept, places)
+}
+
+/// The groups `saved` holds, ids counted from `next`, and each project's group id from its place `of`.
+pub(in crate::workspace) fn restored(
+    saved: Vec<SavedGroup>,
+    of: &[Option<usize>],
+    next: &mut u64,
+) -> (Vec<Group>, Vec<Option<u64>>) {
+    let groups: Vec<Group> = saved
+        .into_iter()
+        .map(|group| {
+            *next += 1;
+            Group {
+                id: *next - 1,
+                name: group.name,
+                open: group.open,
+            }
+        })
+        .collect();
+    let ids = of
+        .iter()
+        .map(|at| at.and_then(|at| groups.get(at)).map(|group| group.id))
+        .collect();
+    (groups, ids)
+}
+
+#[cfg(test)]
+mod tests;

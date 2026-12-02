@@ -27,6 +27,17 @@ pub struct State {
     /// Tabs saved for later, absent in files from before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub parked: Vec<Parked>,
+    /// The left column's groups, which projects name by place; absent in files from before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<SavedGroup>,
+}
+
+/// A group of projects in the left column: its name, and whether it shows its projects.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SavedGroup {
+    pub name: String,
+    pub open: bool,
 }
 
 /// A terminal tab closed to resume later: where it lived and ran, and what it last showed.
@@ -75,6 +86,12 @@ pub struct SavedProject {
     pub open: bool,
     pub worktrees: Vec<Worktree>,
     pub spaces: Vec<SavedTree>,
+    /// The place in `groups` of the group it lies in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<usize>,
+    /// Its linked worktrees have rows of their own.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub show_worktrees: bool,
 }
 
 /// The tabs of one worktree.
@@ -145,6 +162,7 @@ impl State {
             others: SavedSpace::default(),
             panels: Vec::new(),
             parked: Vec::new(),
+            groups: Vec::new(),
         }
     }
 
@@ -159,6 +177,9 @@ impl State {
         }
         for project in &self.projects {
             absolute(&project.folder)?;
+            if let Some(group) = project.group.filter(|at| *at >= self.groups.len()) {
+                return Err(format!("group {group} is not among {}", self.groups.len()));
+            }
             for tree in &project.worktrees {
                 absolute(&tree.path)?;
             }
@@ -223,6 +244,10 @@ fn check_tabs(tabs: &[SavedTab]) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+fn is_false(on: &bool) -> bool {
+    !*on
 }
 
 fn is_zero(n: &u64) -> bool {

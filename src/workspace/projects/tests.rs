@@ -27,6 +27,8 @@ fn project(trees: Trees) -> Project {
         open: true,
         trees,
         listing: Listing::default(),
+        group: None,
+        show_trees: true,
     }
 }
 

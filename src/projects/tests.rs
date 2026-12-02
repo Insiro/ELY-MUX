@@ -49,6 +49,8 @@ fn state(claude: Option<&str>) -> State {
                 shown: 0,
                 tabs: vec![tab(claude)],
             }],
+            group: None,
+            show_worktrees: false,
         }],
         others: SavedSpace::default(),
         panels: vec![SavedPanel {
@@ -58,6 +60,7 @@ fn state(claude: Option<&str>) -> State {
             open: vec!["/p/app/src".into()],
         }],
         parked: Vec::new(),
+        groups: Vec::new(),
     }
 }
 

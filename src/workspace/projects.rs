@@ -20,6 +20,10 @@ pub(super) struct Project {
     pub open: bool,
     pub trees: Trees,
     pub listing: Listing,
+    /// The group it lies in, by id.
+    pub group: Option<u64>,
+    /// Its linked worktrees have rows of their own.
+    pub show_trees: bool,
 }
 
 /// What git said of a project's folder.
@@ -294,6 +298,8 @@ impl Workspace {
                     open: true,
                     trees: Trees::Pending,
                     listing: Listing::default(),
+                    group: None,
+                    show_trees: false,
                 });
                 self.refresh(id, cx);
                 self.dirty(cx);
@@ -319,18 +325,6 @@ impl Workspace {
         if project.open {
             self.refresh(id, cx);
         }
-        self.dirty(cx);
-        cx.notify();
-    }
-
-    /// Moves project `from` to place `to`, as a drag asks.
-    pub(super) fn reorder_projects(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
-        if from == to || from >= self.projects.len() || to >= self.projects.len() {
-            return;
-        }
-        let project = self.projects.remove(from);
-        log::info!("app: project {} moves to {to}", project.folder.display());
-        self.projects.insert(to, project);
         self.dirty(cx);
         cx.notify();
     }

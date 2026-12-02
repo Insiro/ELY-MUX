@@ -26,6 +26,10 @@ pub(super) enum Asking {
     RemoveProject {
         id: u64,
     },
+    NameGroup {
+        naming: super::sidebar::Naming,
+        field: Entity<TextInput>,
+    },
     /// Closing a tab Claude still runs in.
     CloseClaude {
         id: TabId,
@@ -138,6 +142,7 @@ impl Workspace {
         Some(match self.asking.as_ref()? {
             Asking::RemoveWorktree(removal) => self.removal_dialog(removal, closed, cx)?,
             Asking::Move(moving) => self.move_dialog(moving, closed, cx),
+            Asking::NameGroup { naming, field } => self.group_dialog(*naming, field, closed, cx),
             asking @ (Asking::Park { .. }
             | Asking::DeleteParked(_)
             | Asking::ParkedScreen(_)
