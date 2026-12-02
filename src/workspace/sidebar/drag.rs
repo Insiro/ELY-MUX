@@ -1,4 +1,4 @@
-//! A project dragged in the left column: the pointer's height picks its place among projects, never above Others, a release anywhere takes it.
+//! A project dragged in the left column: the pointer picks its place among projects and groups, never above Others, a group's row takes it in, a release anywhere lands it.
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
@@ -9,7 +9,10 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, canvas, div, prelude::FluentBuilder,
 };
 
-use super::Workspace;
+use super::{
+    Workspace,
+    groups::{Spot, Target, aim, landing},
+};
 
 /// A project's row on its way, by id.
 struct ProjectDrag(u64);
@@ -33,18 +36,18 @@ impl Render for Ghost {
     }
 }
 
-/// The project held, and the place it would take: before block `target`, or last at the count.
+/// The project held, and where it would land.
 #[derive(Clone, Copy)]
 struct Held {
     id: u64,
-    target: usize,
+    target: Target,
 }
 
-/// The held project, and each block's bounds from the last paint.
+/// The held project, and each row's bounds from the last paint.
 #[derive(Default)]
 pub(in crate::workspace) struct Hold {
     held: Option<Held>,
-    bounds: Rc<RefCell<HashMap<u64, Bounds<Pixels>>>>,
+    bounds: Rc<RefCell<HashMap<Spot, Bounds<Pixels>>>>,
 }
 
 /// The place a pointer at `at` picks on one axis: before the first span whose middle lies past it, else last.
@@ -62,41 +65,44 @@ pub(in crate::workspace) fn moved(from: usize, target: usize) -> Option<usize> {
 }
 
 impl Workspace {
-    /// The place a drag would move a project to, while one would move.
-    pub(super) fn drop_place(&self, cx: &App) -> Option<usize> {
+    /// Each project's id and group, in order.
+    pub(super) fn placed(&self) -> Vec<(u64, Option<u64>)> {
+        self.projects.iter().map(|p| (p.id, p.group)).collect()
+    }
+
+    /// Where a drag would land a project, while it would move one.
+    fn drop_target(&self, cx: &App) -> Option<Target> {
         let held = self.hold.held.filter(|_| cx.has_active_drag())?;
-        let from = self.projects.iter().position(|p| p.id == held.id)?;
-        moved(from, held.target).map(|_| held.target)
+        landing(&self.placed(), held.id, held.target).map(|_| held.target)
     }
 
     fn lift(&mut self, id: u64, cx: &mut Context<Self>) {
-        let Some(from) = self.projects.iter().position(|p| p.id == id) else {
+        if self.project(id).is_none() {
             return;
-        };
-        log::info!("app: project {from} lifted");
-        self.hold.held = Some(Held { id, target: from });
+        }
+        log::info!("app: project {id} lifted");
+        let target = Target::Before(Spot::Project(id));
+        self.hold.held = Some(Held { id, target });
         cx.notify();
     }
 
     fn aim(&mut self, y: Pixels, cx: &mut Context<Self>) {
         let Some(held) = self.hold.held else { return };
         let bounds = self.hold.bounds.borrow();
-        let blocks: Option<Vec<_>> = self
-            .projects
-            .iter()
-            .map(|p| bounds.get(&p.id).map(|b| (b.top(), b.bottom())))
+        let spots: Option<Vec<_>> = (self.spots().into_iter())
+            .map(|spot| bounds.get(&spot).map(|b| (spot, (b.top(), b.bottom()))))
             .collect();
-        let Some(blocks) = blocks else { return };
-        let target = place(&blocks, y);
+        let Some(spots) = spots else { return };
+        let target = aim(&spots, y);
         drop(bounds);
         if target != held.target {
-            log::debug!("app: project drag at {y:?} aims at place {target}");
+            log::debug!("app: project drag at {y:?} aims at {target:?}");
             self.hold.held = Some(Held { target, ..held });
             cx.notify();
         }
     }
 
-    /// A release anywhere moves the held project to its shown place.
+    /// A release anywhere lands the held project where it aims.
     fn land(&mut self, cx: &mut Context<Self>) {
         let Some(held) = self.hold.held.take() else {
             return;
@@ -106,13 +112,9 @@ impl Workspace {
             log::debug!("app: a project drag ended before its release");
             return;
         }
-        let Some(from) = self.projects.iter().position(|p| p.id == held.id) else {
-            log::info!("app: the project dragged is gone");
-            return;
-        };
-        match moved(from, held.target) {
-            Some(to) => self.reorder_projects(from, to, cx),
-            None => log::info!("app: project {from} dropped in its place"),
+        match landing(&self.placed(), held.id, held.target) {
+            Some((to, group)) => self.land_project(held.id, to, group, cx),
+            None => log::info!("app: project {} dropped in its place", held.id),
         }
     }
 
@@ -155,17 +157,17 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// Block `ix` of `count`, its bounds kept, the place line drawn on it while a drag picks it.
+    /// Row `spot`, its bounds kept, the place line drawn on it while a drag picks it; `last` draws the line under it for the end.
     pub(super) fn slot(
         &self,
-        ix: usize,
-        id: u64,
+        spot: Spot,
         block: AnyElement,
-        count: usize,
+        last: bool,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let place = self.drop_place(cx);
-        let held = self.hold.held.is_some_and(|h| h.id == id) && cx.has_active_drag();
+        let target = self.drop_target(cx);
+        let held = matches!(spot, Spot::Project(id) if self.hold.held.is_some_and(|h| h.id == id))
+            && cx.has_active_drag();
         let bounds = self.hold.bounds.clone();
         let theme = cx.theme();
         let line = || {
@@ -177,13 +179,22 @@ impl Workspace {
                 .rounded_full()
                 .bg(theme.colors.accent)
         };
+        let into = matches!((spot, target), (Spot::Group(id), Some(Target::Into(to))) if id == to);
+        let ring = div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .border_1()
+            .border_color(theme.colors.accent)
+            .rounded(theme.radius(Radius::Md));
         div()
             .relative()
             .child(div().when(held, |block| block.opacity(0.5)).child(block))
             .child(
                 canvas(
                     move |b, _, _| {
-                        bounds.borrow_mut().insert(id, b);
+                        bounds.borrow_mut().insert(spot, b);
                     },
                     |_, _, _, _| {},
                 )
@@ -192,10 +203,13 @@ impl Workspace {
                 .left_0()
                 .size_full(),
             )
-            .when(place == Some(ix), |slot| slot.child(line().top_0()))
-            .when(place == Some(count) && ix + 1 == count, |slot| {
+            .when(target == Some(Target::Before(spot)), |slot| {
+                slot.child(line().top_0())
+            })
+            .when(target == Some(Target::End) && last, |slot| {
                 slot.child(line().bottom_0())
             })
+            .when(into, |slot| slot.child(ring))
             .into_any_element()
     }
 
@@ -238,14 +252,6 @@ mod tests {
         assert_eq!(place(&blocks, px(150.0)), 3);
         assert_eq!(place(&blocks, px(900.0)), 3);
         assert_eq!(place(&[], px(10.0)), 0);
-    }
-
-    #[test]
-    fn a_drop_over_others_lands_first_below_it() {
-        // Others, pinned at 0..30, has no block; the projects follow.
-        let blocks = [(px(30.0), px(60.0)), (px(60.0), px(90.0))];
-        assert_eq!(place(&blocks, px(10.0)), 0);
-        assert_eq!(moved(1, place(&blocks, px(10.0))), Some(0));
     }
 
     #[test]

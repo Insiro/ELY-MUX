@@ -9,7 +9,7 @@ use ely_gpui_component::{
 };
 use gpui::{App, ClipboardItem, Entity};
 
-use super::{super::projects::Project, Workspace};
+use super::{super::projects::Project, Group, Naming, Workspace};
 use crate::{
     agents::Agent,
     projects::{Home, TabId},
@@ -92,13 +92,46 @@ fn reveal(folder: PathBuf, cx: &App) -> MenuItem {
 
 pub(super) fn project(
     workspace: &Entity<Workspace>,
-    project: &Project,
+    (project, groups): (&Project, &[Group]),
     viewer: Viewer,
     cx: &App,
 ) -> Menu {
     let id = project.id;
     let (refresh, rename, remove) = (workspace.clone(), workspace.clone(), workspace.clone());
-    viewing(Menu::new(), workspace, viewer, project.folder.clone(), cx)
+    let (trees, grouped) = (workspace.clone(), workspace.clone());
+    let others = groups
+        .iter()
+        .filter(|group| Some(group.id) != project.group);
+    let moves = others.fold(Menu::new(), |menu, group| {
+        let (workspace, to) = (workspace.clone(), group.id);
+        menu.item(MenuItem::new(group.name.clone()).on_click(move |_, cx| {
+            workspace.update(cx, |this, cx| this.move_to_group(id, Some(to), cx))
+        }))
+    });
+    let movable = groups.iter().any(|group| Some(group.id) != project.group);
+    let out = project.group.map(|_| {
+        let workspace = workspace.clone();
+        MenuItem::new(text(cx, "et.groups.leave", &[]))
+            .icon(IconName::X)
+            .on_click(move |_, cx| {
+                workspace.update(cx, |this, cx| this.move_to_group(id, None, cx))
+            })
+    });
+    let show = MenuItem::check(
+        text(cx, "et.projects.show_worktrees", &[]),
+        project.show_trees,
+    )
+    .on_click(move |_, cx| trees.update(cx, |this, cx| this.toggle_trees(id, cx)));
+    let new = MenuItem::new(text(cx, "et.groups.new", &[]))
+        .icon(IconName::FolderPlus)
+        .on_click(move |window, cx| {
+            grouped.update(cx, |this, cx| {
+                this.ask_group_name(Naming::New(id), window, cx)
+            })
+        });
+    let moving = movable.then(|| MenuItem::submenu(text(cx, "et.groups.move", &[]), moves));
+    let grouping = [show, new].into_iter().chain(moving).chain(out);
+    let menu = viewing(Menu::new(), workspace, viewer, project.folder.clone(), cx)
         .item(new_terminal(workspace, project.home(), cx))
         .item(new_agent(workspace, Agent::Claude, project.home(), cx))
         .item(new_agent(workspace, Agent::Codex, project.home(), cx))
@@ -115,11 +148,32 @@ pub(super) fn project(
                 }),
         )
         .item(reveal(project.folder.clone(), cx))
+        .separator();
+    grouping.fold(menu, Menu::item).separator().item(
+        MenuItem::new(text(cx, "et.projects.remove", &[]))
+            .icon(IconName::Trash2)
+            .on_click(move |_, cx| remove.update(cx, |this, cx| this.ask_remove(id, cx))),
+    )
+}
+
+/// A group's menu: rename it, or delete it, its projects kept.
+pub(super) fn group(workspace: &Entity<Workspace>, id: u64, cx: &App) -> Menu {
+    let (rename, delete) = (workspace.clone(), workspace.clone());
+    Menu::new()
+        .item(
+            MenuItem::new(text(cx, "et.groups.rename", &[]))
+                .icon(IconName::Pencil)
+                .on_click(move |window, cx| {
+                    rename.update(cx, |this, cx| {
+                        this.ask_group_name(Naming::Rename(id), window, cx)
+                    })
+                }),
+        )
         .separator()
         .item(
-            MenuItem::new(text(cx, "et.projects.remove", &[]))
+            MenuItem::new(text(cx, "et.groups.delete", &[]))
                 .icon(IconName::Trash2)
-                .on_click(move |_, cx| remove.update(cx, |this, cx| this.ask_remove(id, cx))),
+                .on_click(move |_, cx| delete.update(cx, |this, cx| this.delete_group(id, cx))),
         )
 }
 

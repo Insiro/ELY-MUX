@@ -58,7 +58,6 @@ pub use persist::Boot;
 use persist::{Dormant, Persist};
 use projects::Project;
 use tabs::{Body, Tab};
-
 use toggles::column_toggle;
 use widths::{Dragged, Side};
 
@@ -122,8 +121,9 @@ pub struct Workspace {
     /// The tab each home shows.
     shown: HashMap<Home, TabId>,
     next_tab: u64,
-    /// The projects the left column lists, in order.
+    /// The projects the left column lists, in order, and their groups.
     projects: Vec<Project>,
+    groups: Vec<sidebar::Group>,
     next_project: u64,
     /// When an activation last listed every project's worktrees.
     refreshed: Option<Instant>,
@@ -202,6 +202,7 @@ impl Workspace {
             shown: HashMap::new(),
             next_tab: 0,
             projects: Vec::new(),
+            groups: Vec::new(),
             next_project: 0,
             refreshed: None,
             dormant: HashMap::new(),

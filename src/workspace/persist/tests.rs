@@ -63,6 +63,8 @@ fn saved_state() -> State {
                     tabs: vec![tab("/p/app-feat", "one"), tab("/p/app-feat/src", "claude")],
                 },
             ],
+            group: None,
+            show_worktrees: true,
         },
         SavedProject {
             folder: PathBuf::from("/p/notes"),
@@ -70,6 +72,8 @@ fn saved_state() -> State {
             open: false,
             worktrees: Vec::new(),
             spaces: Vec::new(),
+            group: None,
+            show_worktrees: false,
         },
     ];
     state.others = SavedSpace {

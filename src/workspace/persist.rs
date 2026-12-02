@@ -174,6 +174,7 @@ impl Workspace {
         let mut state = state;
         let panels = std::mem::take(&mut state.panels);
         let parked = std::mem::take(&mut state.parked);
+        let groups = super::sidebar::take_groups(&mut state);
         let (projects, dormant, selected) = parts(state, &mut self.next_project);
         self.parked = parked;
         super::parked::cap(&mut self.parked);
@@ -187,6 +188,7 @@ impl Workspace {
             dormant.len()
         );
         self.projects = projects;
+        self.restore_groups(groups);
         self.dormant = dormant;
         self.seed_panels(panels, cx);
         // The home selected first is already selected, so `enter` passes it by.
@@ -272,6 +274,7 @@ impl Workspace {
         let mut state = state(&self.projects, live, &self.dormant, &self.selected);
         state.panels = self.saved_panels(cx);
         state.parked = self.parked.clone();
+        self.save_groups(&mut state);
         state
     }
 

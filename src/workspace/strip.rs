@@ -59,7 +59,11 @@ impl Workspace {
             Body::Term(session) => {
                 let claude = session.claude.clone();
                 let full = SettingsStore::get(cx).session_menu;
-                menu::tab(&workspace, id, (full, claude), cx)
+                let menu = menu::tab(&workspace, id, (full, claude), cx);
+                match self.view_menu(id, cx) {
+                    Some(view) => menu.separator().item(view),
+                    None => menu,
+                }
             }
             Body::Doc(doc) => doctabs::menu(&workspace, id, doc.read(cx), cx),
             Body::Diff(diff) => crate::ide::diff::menu(diff.read(cx).serial, cx),

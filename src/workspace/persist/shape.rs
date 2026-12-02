@@ -120,6 +120,8 @@ pub(in crate::workspace) fn state(
             open: project.open,
             worktrees: cache(&project.trees),
             spaces: Vec::new(),
+            group: None,
+            show_worktrees: project.show_trees,
         })
         .collect();
     for (home, space) in spaces {
@@ -176,6 +178,8 @@ pub(in crate::workspace) fn parts(
             open: saved.open,
             trees: cached(saved.worktrees),
             listing: Listing::default(),
+            group: None,
+            show_trees: saved.show_worktrees,
         });
         *next += 1;
     }
