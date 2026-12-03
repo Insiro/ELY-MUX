@@ -5,7 +5,7 @@ use gpui::{AnyElement, App, AppContext, Context, Entity, IntoElement, Window};
 
 use super::{
     Workspace,
-    groups::{self, Entry, Group, Spot, Target, landing},
+    groups::{self, Entry, Group, Landed, Places, Spot, Target, landing},
 };
 use crate::projects::store::{SavedGroup, State};
 
@@ -17,11 +17,9 @@ pub(in crate::workspace) enum Naming {
     Rename(u64),
 }
 
-/// The groups `state` keeps and each project's group by place, taken before its projects become the workspace's.
-pub(in crate::workspace) fn take_groups(
-    state: &mut State,
-) -> (Vec<SavedGroup>, Vec<Option<usize>>) {
-    let places = state.projects.iter().map(|p| p.group).collect();
+/// The groups `state` keeps and each project's group and parent by place, taken before its projects become the workspace's.
+pub(in crate::workspace) fn take_groups(state: &mut State) -> (Vec<SavedGroup>, Places) {
+    let places = state.projects.iter().map(|p| (p.group, p.parent)).collect();
     (std::mem::take(&mut state.groups), places)
 }
 
@@ -32,8 +30,7 @@ impl Workspace {
 
     /// The rows a drag aims at, in draw order.
     pub(super) fn spots(&self) -> Vec<Spot> {
-        let of: Vec<_> = self.projects.iter().map(|p| p.group).collect();
-        (groups::entries(&of, &self.groups, false).into_iter())
+        (groups::entries(&self.placed(), &self.groups, false).into_iter())
             .filter_map(|entry| match entry {
                 Entry::Group(at) => Some(Spot::Group(self.groups[at].id)),
                 Entry::Project { at, .. } => Some(Spot::Project(self.projects[at].id)),
@@ -44,33 +41,38 @@ impl Workspace {
 
     /// Puts the groups into `state` as it saves.
     pub(in crate::workspace) fn save_groups(&self, state: &mut State) {
-        let of: Vec<_> = self.projects.iter().map(|p| p.group).collect();
-        let (kept, places) = groups::saved(&self.groups, &of);
+        let (kept, places) = groups::saved(&self.groups, &self.placed());
         state.groups = kept;
-        for (saved, place) in state.projects.iter_mut().zip(places) {
-            saved.group = place;
+        for (saved, (group, parent)) in state.projects.iter_mut().zip(places) {
+            saved.group = group;
+            saved.parent = parent;
         }
     }
 
     /// The groups `taken` from the state, given to the restored projects.
     pub(in crate::workspace) fn restore_groups(
         &mut self,
-        (saved, places): (Vec<SavedGroup>, Vec<Option<usize>>),
+        (saved, places): (Vec<SavedGroup>, Places),
     ) {
-        let (kept, ids) = groups::restored(saved, &places, &mut self.next_project);
-        for (project, id) in self.projects.iter_mut().zip(ids) {
-            project.group = id;
+        let ids: Vec<_> = self.projects.iter().map(|p| p.id).collect();
+        let (kept, of) = groups::restored(saved, &places, &ids, &mut self.next_project);
+        for (project, (group, parent)) in self.projects.iter_mut().zip(of) {
+            project.group = group;
+            project.parent = parent;
         }
-        log::info!("workspace: {} groups restored", kept.len());
+        let nested = self.projects.iter().filter(|p| p.parent.is_some()).count();
+        log::info!(
+            "workspace: {} groups and {nested} projects under projects restored",
+            kept.len()
+        );
         self.groups = kept;
     }
 
-    /// Moves project `id` to place `to` in group `group`, as a drop or a menu asks.
+    /// Moves project `id` to place `to` in group `group` under project `parent`, as a drop or a menu asks.
     pub(super) fn land_project(
         &mut self,
         id: u64,
-        to: usize,
-        group: Option<u64>,
+        (to, group, parent): Landed,
         cx: &mut Context<Self>,
     ) {
         let Some(from) = self.projects.iter().position(|p| p.id == id) else {
@@ -79,8 +81,9 @@ impl Workspace {
         };
         let mut project = self.projects.remove(from);
         project.group = group;
+        project.parent = parent;
         log::info!(
-            "app: project {} moves to {to} in group {group:?}",
+            "app: project {} moves to {to} in group {group:?} under project {parent:?}",
             project.folder.display()
         );
         self.projects.insert(to.min(self.projects.len()), project);
@@ -92,8 +95,10 @@ impl Workspace {
     pub(super) fn move_to_group(&mut self, id: u64, group: Option<u64>, cx: &mut Context<Self>) {
         if let Some(group) = group {
             match landing(&self.placed(), id, Target::Into(group)) {
-                Some((to, group)) => self.land_project(id, to, group, cx),
-                None => log::info!("app: project {id} is in group {group} already"),
+                Some(landed) => self.land_project(id, landed, cx),
+                None => {
+                    log::info!("app: project {id} stays out of group {group}: in it or too deep")
+                }
             }
             return;
         }
@@ -106,6 +111,30 @@ impl Workspace {
             project.group
         );
         project.group = None;
+        self.dirty(cx);
+        cx.notify();
+    }
+
+    /// Puts project `id` last under project `parent`, or out from under any.
+    pub(super) fn move_under(&mut self, id: u64, parent: Option<u64>, cx: &mut Context<Self>) {
+        if let Some(parent) = parent {
+            match landing(&self.placed(), id, Target::Under(parent)) {
+                Some(landed) => self.land_project(id, landed, cx),
+                None => log::info!(
+                    "app: project {id} stays out of project {parent}: under it or too deep"
+                ),
+            }
+            return;
+        }
+        let Some(project) = self.projects.iter_mut().find(|p| p.id == id) else {
+            return;
+        };
+        log::info!(
+            "app: project {} leaves project {:?}",
+            project.folder.display(),
+            project.parent
+        );
+        project.parent = None;
         self.dirty(cx);
         cx.notify();
     }
@@ -191,6 +220,10 @@ impl Workspace {
                 log::info!("app: project {project} is gone; no group is made");
                 return;
             }
+            Naming::New(project) if self.projects.iter().any(|p| p.parent == Some(project)) => {
+                log::info!("app: project {project} holds projects; no group is made");
+                return;
+            }
             Naming::New(project) => {
                 let name = if name.is_empty() {
                     self.default_group_name(cx)
@@ -207,6 +240,7 @@ impl Workspace {
                 });
                 if let Some(project) = self.projects.iter_mut().find(|p| p.id == project) {
                     project.group = Some(id);
+                    project.parent = None;
                 }
             }
             Naming::Rename(_) if name.is_empty() => {

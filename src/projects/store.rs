@@ -89,6 +89,9 @@ pub struct SavedProject {
     /// The place in `groups` of the group it lies in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<usize>,
+    /// The place in `projects` of the project it lies under.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<usize>,
     /// Its linked worktrees have rows of their own.
     #[serde(default, skip_serializing_if = "is_false")]
     pub show_worktrees: bool,
@@ -175,11 +178,12 @@ impl State {
             absolute(project)?;
             absolute(path)?;
         }
-        for project in &self.projects {
+        for (at, project) in self.projects.iter().enumerate() {
             absolute(&project.folder)?;
             if let Some(group) = project.group.filter(|at| *at >= self.groups.len()) {
                 return Err(format!("group {group} is not among {}", self.groups.len()));
             }
+            self.check_parent(at, project)?;
             for tree in &project.worktrees {
                 absolute(&tree.path)?;
             }
@@ -216,6 +220,22 @@ impl State {
             check_tabs(&[tab])?;
         }
         check_tabs(&self.others.tabs)
+    }
+
+    /// Project `at` lies under another project of no group and no parent, and then in no group itself.
+    fn check_parent(&self, at: usize, project: &SavedProject) -> Result<(), String> {
+        let Some(parent) = project.parent else {
+            return Ok(());
+        };
+        let Some(held) = self.projects.get(parent).filter(|_| parent != at) else {
+            return Err(format!(
+                "project {at}'s parent {parent} is no other project"
+            ));
+        };
+        if held.parent.is_some() || held.group.is_some() || project.group.is_some() {
+            return Err(format!("project {at} lies too deep under project {parent}"));
+        }
+        Ok(())
     }
 }
 

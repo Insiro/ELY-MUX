@@ -64,6 +64,7 @@ fn saved_state() -> State {
                 },
             ],
             group: None,
+            parent: None,
             show_worktrees: true,
         },
         SavedProject {
@@ -73,6 +74,7 @@ fn saved_state() -> State {
             worktrees: Vec::new(),
             spaces: Vec::new(),
             group: None,
+            parent: None,
             show_worktrees: false,
         },
     ];

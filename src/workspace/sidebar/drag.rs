@@ -1,4 +1,4 @@
-//! A project dragged in the left column: the pointer picks its place among projects and groups, never above Others, a group's row takes it in, a release anywhere lands it.
+//! A project dragged in the left column: the pointer picks its place among projects and groups, never above Others, a group's row or a project's middle takes it in, a release anywhere lands it.
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
@@ -11,7 +11,7 @@ use gpui::{
 
 use super::{
     Workspace,
-    groups::{Spot, Target, aim, landing},
+    groups::{Placed, Spot, Target, aim, landing},
 };
 
 /// A project's row on its way, by id.
@@ -65,9 +65,15 @@ pub(in crate::workspace) fn moved(from: usize, target: usize) -> Option<usize> {
 }
 
 impl Workspace {
-    /// Each project's id and group, in order.
-    pub(super) fn placed(&self) -> Vec<(u64, Option<u64>)> {
-        self.projects.iter().map(|p| (p.id, p.group)).collect()
+    /// Each project's id, group, parent and openness, in order.
+    pub(super) fn placed(&self) -> Vec<Placed> {
+        let placed = |p: &super::super::projects::Project| Placed {
+            id: p.id,
+            group: p.group,
+            parent: p.parent,
+            open: p.open,
+        };
+        self.projects.iter().map(placed).collect()
     }
 
     /// Where a drag would land a project, while it would move one.
@@ -93,7 +99,9 @@ impl Workspace {
             .map(|spot| bounds.get(&spot).map(|b| (spot, (b.top(), b.bottom()))))
             .collect();
         let Some(spots) = spots else { return };
-        let target = aim(&spots, y);
+        let placed = self.placed();
+        let nests = |to| landing(&placed, held.id, Target::Under(to)).is_some();
+        let target = aim(&spots, y, nests);
         drop(bounds);
         if target != held.target {
             log::debug!("app: project drag at {y:?} aims at {target:?}");
@@ -113,8 +121,11 @@ impl Workspace {
             return;
         }
         match landing(&self.placed(), held.id, held.target) {
-            Some((to, group)) => self.land_project(held.id, to, group, cx),
-            None => log::info!("app: project {} dropped in its place", held.id),
+            Some(landed) => self.land_project(held.id, landed, cx),
+            None => log::info!(
+                "app: project {} stays: dropped in its place or too deep there",
+                held.id
+            ),
         }
     }
 
@@ -179,7 +190,7 @@ impl Workspace {
                 .rounded_full()
                 .bg(theme.colors.accent)
         };
-        let into = matches!((spot, target), (Spot::Group(id), Some(Target::Into(to))) if id == to);
+        let into = matches!((spot, target), (Spot::Group(id), Some(Target::Into(to))) | (Spot::Project(id), Some(Target::Under(to))) if id == to);
         let ring = div()
             .absolute()
             .top_0()

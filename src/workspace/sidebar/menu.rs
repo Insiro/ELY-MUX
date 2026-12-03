@@ -90,9 +90,41 @@ fn reveal(folder: PathBuf, cx: &App) -> MenuItem {
         })
 }
 
+/// Whether a project holds others, and the projects it may move under.
+pub(super) struct Nesting {
+    pub holds: bool,
+    pub hosts: Vec<(u64, String)>,
+}
+
+/// Move into project ▸ its hosts, and Remove from project while it lies under one.
+fn nesting(
+    workspace: &Entity<Workspace>,
+    project: &Project,
+    hosts: Vec<(u64, String)>,
+    cx: &App,
+) -> impl Iterator<Item = MenuItem> {
+    let id = project.id;
+    let moving = (!hosts.is_empty()).then(|| {
+        let menu = hosts.into_iter().fold(Menu::new(), |menu, (to, label)| {
+            let workspace = workspace.clone();
+            menu.item(MenuItem::new(label).on_click(move |_, cx| {
+                workspace.update(cx, |this, cx| this.move_under(id, Some(to), cx))
+            }))
+        });
+        MenuItem::submenu(text(cx, "et.projects.nest", &[]), menu)
+    });
+    let out = project.parent.map(|_| {
+        let workspace = workspace.clone();
+        MenuItem::new(text(cx, "et.projects.unnest", &[]))
+            .icon(IconName::X)
+            .on_click(move |_, cx| workspace.update(cx, |this, cx| this.move_under(id, None, cx)))
+    });
+    moving.into_iter().chain(out)
+}
+
 pub(super) fn project(
     workspace: &Entity<Workspace>,
-    (project, groups): (&Project, &[Group]),
+    (project, groups, nested): (&Project, &[Group], Nesting),
     viewer: Viewer,
     cx: &App,
 ) -> Menu {
@@ -108,7 +140,8 @@ pub(super) fn project(
             workspace.update(cx, |this, cx| this.move_to_group(id, Some(to), cx))
         }))
     });
-    let movable = groups.iter().any(|group| Some(group.id) != project.group);
+    // A project holding others stays out of any group.
+    let movable = !nested.holds && groups.iter().any(|group| Some(group.id) != project.group);
     let out = project.group.map(|_| {
         let workspace = workspace.clone();
         MenuItem::new(text(cx, "et.groups.leave", &[]))
@@ -129,8 +162,15 @@ pub(super) fn project(
                 this.ask_group_name(Naming::New(id), window, cx)
             })
         });
+    let new = (!nested.holds).then_some(new);
     let moving = movable.then(|| MenuItem::submenu(text(cx, "et.groups.move", &[]), moves));
-    let grouping = [show, new].into_iter().chain(moving).chain(out);
+    let nests = nesting(workspace, project, nested.hosts, cx);
+    let grouping = [show]
+        .into_iter()
+        .chain(new)
+        .chain(moving)
+        .chain(out)
+        .chain(nests);
     let menu = viewing(Menu::new(), workspace, viewer, project.folder.clone(), cx)
         .item(new_terminal(workspace, project.home(), cx))
         .item(new_agent(workspace, Agent::Claude, project.home(), cx))

@@ -22,6 +22,8 @@ pub(super) struct Project {
     pub listing: Listing,
     /// The group it lies in, by id.
     pub group: Option<u64>,
+    /// The project it lies under, by id.
+    pub parent: Option<u64>,
     /// Its linked worktrees have rows of their own.
     pub show_trees: bool,
 }
@@ -299,6 +301,7 @@ impl Workspace {
                     trees: Trees::Pending,
                     listing: Listing::default(),
                     group: None,
+                    parent: None,
                     show_trees: false,
                 });
                 self.refresh(id, cx);
@@ -398,6 +401,13 @@ impl Workspace {
         }
         self.forget_panels(inside, roots, cx);
         self.projects.remove(at);
+        let freed = super::sidebar::orphan(&mut self.projects, id);
+        if freed > 0 {
+            log::info!(
+                "app: {freed} projects under {} stand alone",
+                folder.display()
+            );
+        }
         self.shown.retain(|home, _| !inside(home));
         self.dormant.retain(|home, _| !inside(home));
         self.drop_parked(inside);

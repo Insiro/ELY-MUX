@@ -230,5 +230,7 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("et.groups.move", "移到分组"),
     ("et.groups.leave", "移出分组"),
     ("et.projects.show_worktrees", "显示工作树"),
+    ("et.projects.nest", "移入项目"),
+    ("et.projects.unnest", "移出项目"),
     ("et.tab.view_tree", "查看工作树"),
 ];
