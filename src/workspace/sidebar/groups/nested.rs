@@ -114,23 +114,91 @@ fn a_project_s_middle_takes_a_drop_in_only_where_it_may() {
         (Spot::Project(1), (px(0.0), px(40.0))),
         (Spot::Project(2), (px(40.0), px(80.0))),
     ];
-    let nests = |id| id == 1;
+    let takes = |spot| spot == Spot::Project(1);
+    let aim = |at| aim(&spots, px(at), takes, |_| None);
+    assert_eq!(aim(5.0), Target::Before(Spot::Project(1)));
+    assert_eq!(aim(15.0), Target::Under(1));
+    assert_eq!(aim(25.0), Target::Under(1));
+    assert_eq!(aim(35.0), Target::Before(Spot::Project(2)));
     assert_eq!(
-        aim(&spots, px(5.0), nests),
-        Target::Before(Spot::Project(1))
-    );
-    assert_eq!(aim(&spots, px(15.0), nests), Target::Under(1));
-    assert_eq!(aim(&spots, px(25.0), nests), Target::Under(1));
-    assert_eq!(
-        aim(&spots, px(35.0), nests),
-        Target::Before(Spot::Project(2))
-    );
-    assert_eq!(
-        aim(&spots, px(55.0), nests),
+        aim(55.0),
         Target::Before(Spot::Project(2)),
         "a project that may not nest it takes no drop in"
     );
-    assert_eq!(aim(&spots, px(75.0), nests), Target::End);
+    assert_eq!(aim(75.0), Target::End);
+}
+
+#[test]
+fn a_tall_block_takes_a_drop_in_from_its_head_row_s_middle_down() {
+    // A head row of 20 over four worktree rows of 20.
+    let spots = [
+        (Spot::Project(1), (px(0.0), px(100.0))),
+        (Spot::Project(2), (px(100.0), px(120.0))),
+    ];
+    let aim = |at| aim(&spots, px(at), |_| true, |id| (id == 1).then_some(px(20.0)));
+    assert_eq!(aim(3.0), Target::Before(Spot::Project(1)));
+    assert_eq!(aim(8.0), Target::Under(1), "the head row's middle");
+    assert_eq!(aim(60.0), Target::Under(1), "its worktree rows");
+    assert_eq!(aim(97.0), Target::Before(Spot::Project(2)));
+}
+
+#[test]
+fn a_group_that_may_not_take_it_draws_a_place_line_instead() {
+    let spots = [
+        (Spot::Project(1), (px(0.0), px(30.0))),
+        (Spot::Group(7), (px(30.0), px(60.0))),
+    ];
+    let aim = |at| aim(&spots, px(at), |_| false, |_| None);
+    assert_eq!(aim(35.0), Target::Before(Spot::Group(7)));
+    assert_eq!(aim(50.0), Target::End);
+}
+
+#[test]
+fn a_child_dropped_before_a_group_stands_alone_and_a_member_goes_under_a_project() {
+    let list = [
+        at(1, None, None),
+        at(2, None, Some(1)),
+        at(3, Some(7), None),
+    ];
+    assert_eq!(
+        landing(&list, 2, Target::Before(Spot::Group(7))),
+        Some((1, None, None)),
+        "it keeps its place, its parent gone"
+    );
+    assert_eq!(
+        landing(&list, 3, Target::Under(1)),
+        Some((2, None, Some(1))),
+        "a member leaves its group"
+    );
+}
+
+#[test]
+fn a_child_listed_before_its_parent_lands_after_the_parent() {
+    let list = [at(2, None, Some(3)), at(1, None, None), at(3, None, None)];
+    assert_eq!(
+        landing(&list, 1, Target::Under(3)),
+        Some((2, None, Some(3)))
+    );
+}
+
+#[test]
+fn a_freed_child_lands_after_its_former_parent_s_block() {
+    let list = [
+        at(1, None, None),
+        at(2, None, Some(1)),
+        at(3, None, Some(1)),
+        at(4, None, None),
+    ];
+    assert_eq!(freed(&list, 2), Some((2, None, None)));
+    assert_eq!(freed(&list, 4), None, "under none, nothing moves");
+    assert_eq!(freed(&list, 9), None);
+}
+
+#[test]
+fn a_project_holding_others_makes_no_group() {
+    let list = [at(1, None, None), at(2, None, Some(1))];
+    assert!(!groupable(&list, 1));
+    assert!(groupable(&list, 2));
 }
 
 #[test]

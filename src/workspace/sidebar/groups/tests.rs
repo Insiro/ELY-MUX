@@ -60,19 +60,22 @@ fn a_group_s_row_takes_a_drop_in_and_middles_pick_the_rest() {
         (Spot::Project(2), (px(60.0), px(90.0))),
     ];
     assert_eq!(
-        aim(&spots, px(-20.0), |_| false),
+        aim(&spots, px(-20.0), groups_take, |_| None),
         Target::Before(Spot::Project(1))
     );
     assert_eq!(
-        aim(&spots, px(20.0), |_| false),
+        aim(&spots, px(20.0), groups_take, |_| None),
         Target::Before(Spot::Group(7))
     );
-    assert_eq!(aim(&spots, px(31.0), |_| false), Target::Into(7));
     assert_eq!(
-        aim(&spots, px(70.0), |_| false),
+        aim(&spots, px(31.0), groups_take, |_| None),
+        Target::Into(7)
+    );
+    assert_eq!(
+        aim(&spots, px(70.0), groups_take, |_| None),
         Target::Before(Spot::Project(2))
     );
-    assert_eq!(aim(&spots, px(80.0), |_| false), Target::End);
+    assert_eq!(aim(&spots, px(80.0), groups_take, |_| None), Target::End);
 }
 
 #[test]
@@ -324,4 +327,9 @@ pub(super) fn placed(list: &[(u64, Option<u64>)]) -> Vec<Placed> {
         open: true,
     };
     list.iter().map(place).collect()
+}
+
+/// Groups take the held project in, projects not.
+fn groups_take(spot: Spot) -> bool {
+    matches!(spot, Spot::Group(_))
 }

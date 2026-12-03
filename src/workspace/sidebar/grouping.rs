@@ -87,6 +87,17 @@ impl Workspace {
             project.folder.display()
         );
         self.projects.insert(to.min(self.projects.len()), project);
+        // A shut parent opens, so the project it takes stays in sight.
+        let host = parent.and_then(|of| self.projects.iter_mut().find(|p| p.id == of));
+        if let Some(host) = host.filter(|host| !host.open) {
+            host.open = true;
+            log::info!(
+                "app: project {} opens for the project put under it",
+                host.folder.display()
+            );
+            let host = host.id;
+            self.refresh(host, cx);
+        }
         self.dirty(cx);
         cx.notify();
     }
@@ -126,17 +137,10 @@ impl Workspace {
             }
             return;
         }
-        let Some(project) = self.projects.iter_mut().find(|p| p.id == id) else {
-            return;
-        };
-        log::info!(
-            "app: project {} leaves project {:?}",
-            project.folder.display(),
-            project.parent
-        );
-        project.parent = None;
-        self.dirty(cx);
-        cx.notify();
+        match groups::freed(&self.placed(), id) {
+            Some(landed) => self.land_project(id, landed, cx),
+            None => log::debug!("app: project {id} lies under no project"),
+        }
     }
 
     /// Opens or shuts group `id`'s projects.
@@ -220,7 +224,7 @@ impl Workspace {
                 log::info!("app: project {project} is gone; no group is made");
                 return;
             }
-            Naming::New(project) if self.projects.iter().any(|p| p.parent == Some(project)) => {
+            Naming::New(project) if !groups::groupable(&self.placed(), project) => {
                 log::info!("app: project {project} holds projects; no group is made");
                 return;
             }

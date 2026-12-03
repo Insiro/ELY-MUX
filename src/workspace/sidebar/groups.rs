@@ -89,20 +89,26 @@ pub(in crate::workspace) enum Target {
     End,
 }
 
-/// The target a pointer at `at` picks among `spots` in draw order: a group's row takes it in, so does the middle half of a project's block that `nests`, else it goes before the first row whose middle lies past it, else last.
+/// The target a pointer at `at` picks among `spots` in draw order: a row that `takes` the held project takes it in, a group's whole row, a project's block past its head row's first quarter and short of its last quarter-row, the head `head` measures, else the block; else it goes before the first row whose middle lies past it, else last.
 pub(in crate::workspace) fn aim(
     spots: &[(Spot, (Pixels, Pixels))],
     at: Pixels,
-    nests: impl Fn(u64) -> bool,
+    takes: impl Fn(Spot) -> bool,
+    head: impl Fn(u64) -> Option<Pixels>,
 ) -> Target {
-    let inside = spots.iter().find_map(|(spot, (top, bottom))| match spot {
-        Spot::Group(id) if *top <= at && at < *bottom => Some(Target::Into(*id)),
-        Spot::Project(id) => {
-            let quarter = (*bottom - *top) / 4.0;
-            let middle = *top + quarter <= at && at < *bottom - quarter;
-            (middle && nests(*id)).then_some(Target::Under(*id))
-        }
-        Spot::Group(_) => None,
+    let inside = spots.iter().find_map(|(spot, (top, bottom))| {
+        let zone = match spot {
+            Spot::Group(_) => (*top, *bottom),
+            Spot::Project(id) => {
+                let quarter = head(*id).unwrap_or(*bottom - *top) / 4.0;
+                (*top + quarter, *bottom - quarter)
+            }
+        };
+        let target = match spot {
+            Spot::Group(id) => Target::Into(*id),
+            Spot::Project(id) => Target::Under(*id),
+        };
+        (zone.0 <= at && at < zone.1 && takes(*spot)).then_some(target)
     });
     let before = || {
         spots
@@ -142,7 +148,7 @@ pub(in crate::workspace) fn landing(list: &[Placed], id: u64, target: Target) ->
                 return None;
             }
             let last = rest.iter().rposition(|p| p.parent == Some(parent));
-            (last.unwrap_or(at) + 1, None, Some(parent))
+            (last.map_or(at, |last| last.max(at)) + 1, None, Some(parent))
         }
         Target::End => (end, None, None),
     };
@@ -152,6 +158,20 @@ pub(in crate::workspace) fn landing(list: &[Placed], id: u64, target: Target) ->
     }
     let held = list[from];
     (landed != (from, held.group, held.parent)).then_some(landed)
+}
+
+/// Project `id` out from under its parent, right after the parent's block; none while it lies under none.
+pub(in crate::workspace) fn freed(list: &[Placed], id: u64) -> Option<Landed> {
+    let parent = list.iter().find(|p| p.id == id)?.parent?;
+    let rest: Vec<_> = list.iter().filter(|p| p.id != id).collect();
+    let at = rest.iter().position(|p| p.id == parent)?;
+    let last = rest.iter().rposition(|p| p.parent == Some(parent));
+    Some((last.map_or(at, |last| last.max(at)) + 1, None, None))
+}
+
+/// Project `id` may join a group: it holds no project.
+pub(in crate::workspace) fn groupable(list: &[Placed], id: u64) -> bool {
+    !list.iter().any(|p| p.parent == Some(id))
 }
 
 /// The worktree rows `project` shows: all while it shows worktrees, else only the selected home's, so the user keeps their place.

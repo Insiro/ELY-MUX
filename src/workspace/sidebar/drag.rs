@@ -43,11 +43,25 @@ struct Held {
     target: Target,
 }
 
-/// The held project, and each row's bounds from the last paint.
+/// The held project, and each row's bounds and each project's head row's height from the last paint.
 #[derive(Default)]
 pub(in crate::workspace) struct Hold {
     held: Option<Held>,
     bounds: Rc<RefCell<HashMap<Spot, Bounds<Pixels>>>>,
+    heads: Rc<RefCell<HashMap<u64, Pixels>>>,
+}
+
+/// The accent ring around a row that would take the held project in.
+fn ring(cx: &App) -> Div {
+    let theme = cx.theme();
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .border_1()
+        .border_color(theme.colors.accent)
+        .rounded(theme.radius(Radius::Md))
 }
 
 /// The place a pointer at `at` picks on one axis: before the first span whose middle lies past it, else last.
@@ -100,9 +114,16 @@ impl Workspace {
             .collect();
         let Some(spots) = spots else { return };
         let placed = self.placed();
-        let nests = |to| landing(&placed, held.id, Target::Under(to)).is_some();
-        let target = aim(&spots, y, nests);
-        drop(bounds);
+        let takes = |spot| {
+            let target = match spot {
+                Spot::Group(id) => Target::Into(id),
+                Spot::Project(id) => Target::Under(id),
+            };
+            landing(&placed, held.id, target).is_some()
+        };
+        let heads = self.hold.heads.borrow();
+        let target = aim(&spots, y, takes, |id| heads.get(&id).copied());
+        drop((bounds, heads));
         if target != held.target {
             log::debug!("app: project drag at {y:?} aims at {target:?}");
             self.hold.held = Some(Held { target, ..held });
@@ -158,9 +179,20 @@ impl Workspace {
         cx: &Context<Self>,
     ) -> AnyElement {
         let workspace = cx.entity();
+        let heads = self.hold.heads.clone();
+        let into = self.drop_target(cx) == Some(Target::Under(id));
+        let measure = canvas(
+            move |b, _, _| {
+                heads.borrow_mut().insert(id, b.size.height);
+            },
+            |_, _, _, _| {},
+        );
         div()
             .id(("project-drag", id as usize))
+            .relative()
             .child(head)
+            .child(measure.absolute().top_0().left_0().size_full())
+            .when(into, |head| head.child(ring(cx)))
             .on_drag(ProjectDrag(id), move |drag, _, _, cx| {
                 workspace.update(cx, |this, cx| this.lift(drag.0, cx));
                 cx.new(|_| Ghost(label.clone()))
@@ -190,15 +222,7 @@ impl Workspace {
                 .rounded_full()
                 .bg(theme.colors.accent)
         };
-        let into = matches!((spot, target), (Spot::Group(id), Some(Target::Into(to))) | (Spot::Project(id), Some(Target::Under(to))) if id == to);
-        let ring = div()
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .border_1()
-            .border_color(theme.colors.accent)
-            .rounded(theme.radius(Radius::Md));
+        let into = matches!((spot, target), (Spot::Group(id), Some(Target::Into(to))) if id == to);
         div()
             .relative()
             .child(div().when(held, |block| block.opacity(0.5)).child(block))
@@ -220,7 +244,7 @@ impl Workspace {
             .when(target == Some(Target::End) && last, |slot| {
                 slot.child(line().bottom_0())
             })
-            .when(into, |slot| slot.child(ring))
+            .when(into, |slot| slot.child(ring(cx)))
             .into_any_element()
     }
 

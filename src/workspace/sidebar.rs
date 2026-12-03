@@ -32,7 +32,7 @@ mod menu;
 
 pub(super) use drag::{Hold, moved, place};
 pub(super) use grouping::{Naming, take_groups};
-use groups::{Entry, Spot, Target, beneath, landing, shown_trees};
+use groups::{Entry, Spot, beneath, shown_trees};
 pub(super) use groups::{Group, orphan};
 
 impl Workspace {
@@ -193,12 +193,14 @@ impl Workspace {
         Some((tab.id, tab.term()?.viewed.clone()))
     }
 
-    /// The projects `project` may move under, each id and label.
-    fn hosts(&self, project: &Project) -> Vec<(u64, String)> {
-        let placed = self.placed();
+    /// The projects `project`, holding others or not, may move under, each id and label: those of no group and no parent, as `landing` allows.
+    fn hosts(&self, project: &Project, holds: bool) -> Vec<(u64, String)> {
+        if holds {
+            return Vec::new();
+        }
         (self.projects.iter())
-            .filter(|p| Some(p.id) != project.parent)
-            .filter(|p| landing(&placed, project.id, Target::Under(p.id)).is_some())
+            .filter(|p| p.id != project.id && Some(p.id) != project.parent)
+            .filter(|p| p.parent.is_none() && p.group.is_none())
             .map(|p| (p.id, p.label()))
             .collect()
     }
@@ -355,7 +357,7 @@ impl Workspace {
         }
         let nesting = menu::Nesting {
             holds,
-            hosts: self.hosts(project),
+            hosts: self.hosts(project, holds),
         };
         let menu = menu::project(&workspace, (project, &self.groups, nesting), viewed, cx);
         let head = ContextMenu::new(("project-menu", id as usize), menu).child(item);

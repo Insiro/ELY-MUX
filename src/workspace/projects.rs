@@ -320,7 +320,7 @@ impl Workspace {
             return;
         };
         project.open = !project.open;
-        log::debug!(
+        log::info!(
             "app: project {} open: {}",
             project.folder.display(),
             project.open
