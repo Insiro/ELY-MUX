@@ -1,4 +1,4 @@
-//! Groups of projects in the left column: the rows' order, where a dropped project lands, which worktrees show, and how groups save.
+//! Groups of projects, and projects under projects, in the left column: the rows' order, where a dropped project lands, which worktrees show, and how both save.
 
 use gpui::Pixels;
 
@@ -20,28 +20,48 @@ pub(super) enum Entry {
     Others,
     /// A group's row, by its place among the groups.
     Group(usize),
-    /// A project's block, by its place among the projects, inside a group or not.
+    /// A project's block, by its place among the projects, under a group's or a project's row or not.
     Project {
         at: usize,
         member: bool,
     },
 }
 
-/// The rows: Others while shown, then each group at its first project's place with its projects under it while open, each project of no group, and empty groups last.
-pub(super) fn entries(of: &[Option<u64>], groups: &[Group], others: bool) -> Vec<Entry> {
+/// A project's id, group and parent project, and whether it shows what lies under it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::workspace) struct Placed {
+    pub id: u64,
+    pub group: Option<u64>,
+    pub parent: Option<u64>,
+    pub open: bool,
+}
+
+/// The rows: Others while shown, then each group at its first project's place with its projects under it while open, each project of no group, each open project's children under it, and empty groups last.
+pub(super) fn entries(list: &[Placed], groups: &[Group], others: bool) -> Vec<Entry> {
     let mut rows: Vec<Entry> = others.then_some(Entry::Others).into_iter().collect();
     let place = |id: u64| groups.iter().position(|group| group.id == id);
+    let nested = |p: &Placed| p.parent.is_some_and(|of| list.iter().any(|q| q.id == of));
+    let with_children = |rows: &mut Vec<Entry>, at: usize, member: bool| {
+        rows.push(Entry::Project { at, member });
+        if list[at].open {
+            let id = Some(list[at].id);
+            let children = (list.iter().enumerate()).filter(|(_, p)| p.parent == id);
+            rows.extend(children.map(|(at, _)| Entry::Project { at, member: true }));
+        }
+    };
     let mut drawn = vec![false; groups.len()];
-    for (at, group) in of.iter().enumerate() {
-        match group.and_then(place) {
-            None => rows.push(Entry::Project { at, member: false }),
+    for (at, project) in list.iter().enumerate().filter(|(_, p)| !nested(p)) {
+        match project.group.and_then(place) {
+            None => with_children(&mut rows, at, false),
             Some(g) if !drawn[g] => {
                 drawn[g] = true;
                 rows.push(Entry::Group(g));
                 if groups[g].open {
                     let id = Some(groups[g].id);
-                    let members = (of.iter().enumerate()).filter(|(_, of)| **of == id);
-                    rows.extend(members.map(|(at, _)| Entry::Project { at, member: true }));
+                    let members = (list.iter().enumerate()).filter(|(_, p)| p.group == id);
+                    for (at, _) in members.filter(|(_, p)| !nested(p)) {
+                        with_children(&mut rows, at, true);
+                    }
                 }
             }
             Some(_) => {}
@@ -64,14 +84,31 @@ pub(in crate::workspace) enum Target {
     Before(Spot),
     /// Last in the group.
     Into(u64),
+    /// Last among the project's children.
+    Under(u64),
     End,
 }
 
-/// The target a pointer at `at` picks among `spots` in draw order: a group's row takes it in, else it goes before the first row whose middle lies past it, else last.
-pub(in crate::workspace) fn aim(spots: &[(Spot, (Pixels, Pixels))], at: Pixels) -> Target {
-    let inside = spots.iter().find_map(|(spot, (top, bottom))| match spot {
-        Spot::Group(id) if *top <= at && at < *bottom => Some(Target::Into(*id)),
-        _ => None,
+/// The target a pointer at `at` picks among `spots` in draw order: a row that `takes` the held project takes it in, a group's whole row, a project's block past its head row's first quarter and short of its last quarter-row, the head `head` measures, else the block; else it goes before the first row whose middle lies past it, else last.
+pub(in crate::workspace) fn aim(
+    spots: &[(Spot, (Pixels, Pixels))],
+    at: Pixels,
+    takes: impl Fn(Spot) -> bool,
+    head: impl Fn(u64) -> Option<Pixels>,
+) -> Target {
+    let inside = spots.iter().find_map(|(spot, (top, bottom))| {
+        let zone = match spot {
+            Spot::Group(_) => (*top, *bottom),
+            Spot::Project(id) => {
+                let quarter = head(*id).unwrap_or(*bottom - *top) / 4.0;
+                (*top + quarter, *bottom - quarter)
+            }
+        };
+        let target = match spot {
+            Spot::Group(id) => Target::Into(*id),
+            Spot::Project(id) => Target::Under(*id),
+        };
+        (zone.0 <= at && at < zone.1 && takes(*spot)).then_some(target)
     });
     let before = || {
         spots
@@ -82,33 +119,59 @@ pub(in crate::workspace) fn aim(spots: &[(Spot, (Pixels, Pixels))], at: Pixels) 
     inside.unwrap_or_else(before)
 }
 
-/// Project `id`'s new place and group among `list`, each project's id and group in order, for `target`; none when nothing changes.
-pub(in crate::workspace) fn landing(
-    list: &[(u64, Option<u64>)],
-    id: u64,
-    target: Target,
-) -> Option<(usize, Option<u64>)> {
-    let from = list.iter().position(|(project, _)| *project == id)?;
-    let rest: Vec<_> = list.iter().filter(|(project, _)| *project != id).collect();
+/// Where a project lands: its place, group and parent project.
+pub(in crate::workspace) type Landed = (usize, Option<u64>, Option<u64>);
+
+/// Project `id`'s new place, group and parent among `list` for `target`; none when nothing changes or it would lie too deep: a project holding others sits in no group and under no project, and one under a project holds none.
+pub(in crate::workspace) fn landing(list: &[Placed], id: u64, target: Target) -> Option<Landed> {
+    let from = list.iter().position(|p| p.id == id)?;
+    let rest: Vec<_> = list.iter().filter(|p| p.id != id).collect();
     let end = rest.len();
     let landed = match target {
         Target::Before(Spot::Project(at)) => {
-            let at = rest.iter().position(|(project, _)| *project == at)?;
-            (at, rest[at].1)
+            let at = rest.iter().position(|p| p.id == at)?;
+            (at, rest[at].group, rest[at].parent)
         }
         Target::Before(Spot::Group(group)) => {
             // Its first project's place, counted without the held one; the held one keeps its own.
-            let first = list.iter().position(|(_, of)| *of == Some(group));
+            let first = list.iter().position(|p| p.group == Some(group));
             let at = first.map_or(end, |at| if at > from { at - 1 } else { at });
-            (at, None)
+            (at, None, None)
         }
         Target::Into(group) => {
-            let last = rest.iter().rposition(|(_, of)| *of == Some(group));
-            (last.map_or(end, |at| at + 1), Some(group))
+            let last = rest.iter().rposition(|p| p.group == Some(group));
+            (last.map_or(end, |at| at + 1), Some(group), None)
         }
-        Target::End => (end, None),
+        Target::Under(parent) => {
+            let at = rest.iter().position(|p| p.id == parent)?;
+            if rest[at].parent.is_some() || rest[at].group.is_some() {
+                return None;
+            }
+            let last = rest.iter().rposition(|p| p.parent == Some(parent));
+            (last.map_or(at, |last| last.max(at)) + 1, None, Some(parent))
+        }
+        Target::End => (end, None, None),
     };
-    (landed != (from, list[from].1)).then_some(landed)
+    let holds = list.iter().any(|p| p.parent == Some(id));
+    if holds && (landed.1.is_some() || landed.2.is_some()) {
+        return None;
+    }
+    let held = list[from];
+    (landed != (from, held.group, held.parent)).then_some(landed)
+}
+
+/// Project `id` out from under its parent, right after the parent's block; none while it lies under none.
+pub(in crate::workspace) fn freed(list: &[Placed], id: u64) -> Option<Landed> {
+    let parent = list.iter().find(|p| p.id == id)?.parent?;
+    let rest: Vec<_> = list.iter().filter(|p| p.id != id).collect();
+    let at = rest.iter().position(|p| p.id == parent)?;
+    let last = rest.iter().rposition(|p| p.parent == Some(parent));
+    Some((last.map_or(at, |last| last.max(at)) + 1, None, None))
+}
+
+/// Project `id` may join a group: it holds no project.
+pub(in crate::workspace) fn groupable(list: &[Placed], id: u64) -> bool {
+    !list.iter().any(|p| p.parent == Some(id))
 }
 
 /// The worktree rows `project` shows: all while it shows worktrees, else only the selected home's, so the user keeps their place.
@@ -124,6 +187,14 @@ pub(in crate::workspace) fn shown_trees(
     trees.into_iter().filter(chosen).collect()
 }
 
+/// `home` lies in a project under `project` while it is shut, so its row marks for it, as a shut group's does.
+pub(in crate::workspace) fn beneath(project: &Project, projects: &[Project], home: &Home) -> bool {
+    let Home::Tree { project: of, .. } = home else {
+        return false;
+    };
+    !project.open && (projects.iter()).any(|p| p.parent == Some(project.id) && p.folder == *of)
+}
+
 /// Takes group `id` out of `groups`, its projects out of it and kept; the group and how many it held.
 pub(in crate::workspace) fn delete(
     groups: &mut Vec<Group>,
@@ -136,11 +207,17 @@ pub(in crate::workspace) fn delete(
     Some((groups.remove(at), count))
 }
 
-/// The groups to save, and each project's group by its place among them.
-pub(in crate::workspace) fn saved(
-    groups: &[Group],
-    of: &[Option<u64>],
-) -> (Vec<SavedGroup>, Vec<Option<usize>>) {
+/// Project `id`'s children out from under it, kept in place; how many.
+pub(in crate::workspace) fn orphan(projects: &mut [Project], id: u64) -> usize {
+    let children = projects.iter_mut().filter(|p| p.parent == Some(id));
+    children.map(|project| project.parent = None).count()
+}
+
+/// Each project's group and parent, by place.
+pub(in crate::workspace) type Places = Vec<(Option<usize>, Option<usize>)>;
+
+/// The groups to save, and each project's group by its place among them and parent by its place among the projects.
+pub(in crate::workspace) fn saved(groups: &[Group], list: &[Placed]) -> (Vec<SavedGroup>, Places) {
     let kept = groups
         .iter()
         .map(|group| SavedGroup {
@@ -148,19 +225,29 @@ pub(in crate::workspace) fn saved(
             open: group.open,
         })
         .collect();
-    let places = of
+    let places = list
         .iter()
-        .map(|of| of.and_then(|id| groups.iter().position(|group| group.id == id)))
+        .map(|p| {
+            let group = p
+                .group
+                .and_then(|id| groups.iter().position(|g| g.id == id));
+            let parent = p.parent.and_then(|id| list.iter().position(|q| q.id == id));
+            (group, parent)
+        })
         .collect();
     (kept, places)
 }
 
-/// The groups `saved` holds, ids counted from `next`, and each project's group id from its place `of`.
+/// A project's group and parent project, by id.
+pub(in crate::workspace) type Ids = (Option<u64>, Option<u64>);
+
+/// The groups `saved` holds, ids counted from `next`, and each project's group and parent by id from its places, the projects' ids `ids`.
 pub(in crate::workspace) fn restored(
     saved: Vec<SavedGroup>,
-    of: &[Option<usize>],
+    places: &Places,
+    ids: &[u64],
     next: &mut u64,
-) -> (Vec<Group>, Vec<Option<u64>>) {
+) -> (Vec<Group>, Vec<Ids>) {
     let groups: Vec<Group> = saved
         .into_iter()
         .map(|group| {
@@ -172,12 +259,17 @@ pub(in crate::workspace) fn restored(
             }
         })
         .collect();
-    let ids = of
+    let of = places
         .iter()
-        .map(|at| at.and_then(|at| groups.get(at)).map(|group| group.id))
+        .map(|(group, parent)| {
+            let group = group.and_then(|at| groups.get(at)).map(|group| group.id);
+            (group, parent.and_then(|at| ids.get(at).copied()))
+        })
         .collect();
-    (groups, ids)
+    (groups, of)
 }
 
+#[cfg(test)]
+mod nested;
 #[cfg(test)]
 mod tests;

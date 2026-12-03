@@ -21,7 +21,7 @@ fn others_is_pinned_first_then_groups_at_their_first_project() {
     use Entry::{Group as G, Others};
     let p = |at, member| Entry::Project { at, member };
     assert_eq!(
-        entries(&[None, None], &[], true),
+        entries(&grouped(&[None, None]), &[], true),
         [Others, p(0, false), p(1, false)]
     );
     assert_eq!(entries(&[], &[], true), [Others]);
@@ -29,7 +29,7 @@ fn others_is_pinned_first_then_groups_at_their_first_project() {
     let of = [Some(7), None, Some(7)];
     let groups = [group(7, true), group(8, true)];
     assert_eq!(
-        entries(&of, &groups, false),
+        entries(&grouped(&of), &groups, false),
         [G(0), p(0, true), p(2, true), p(1, false), G(1)],
         "an empty group draws last"
     );
@@ -40,7 +40,7 @@ fn a_shut_group_hides_its_projects() {
     use Entry::{Group as G, Others};
     let of = [None, Some(7), Some(7)];
     assert_eq!(
-        entries(&of, &[group(7, false)], true),
+        entries(&grouped(&of), &[group(7, false)], true),
         [
             Others,
             Entry::Project {
@@ -59,11 +59,23 @@ fn a_group_s_row_takes_a_drop_in_and_middles_pick_the_rest() {
         (Spot::Group(7), (px(30.0), px(60.0))),
         (Spot::Project(2), (px(60.0), px(90.0))),
     ];
-    assert_eq!(aim(&spots, px(-20.0)), Target::Before(Spot::Project(1)));
-    assert_eq!(aim(&spots, px(20.0)), Target::Before(Spot::Group(7)));
-    assert_eq!(aim(&spots, px(31.0)), Target::Into(7));
-    assert_eq!(aim(&spots, px(70.0)), Target::Before(Spot::Project(2)));
-    assert_eq!(aim(&spots, px(80.0)), Target::End);
+    assert_eq!(
+        aim(&spots, px(-20.0), groups_take, |_| None),
+        Target::Before(Spot::Project(1))
+    );
+    assert_eq!(
+        aim(&spots, px(20.0), groups_take, |_| None),
+        Target::Before(Spot::Group(7))
+    );
+    assert_eq!(
+        aim(&spots, px(31.0), groups_take, |_| None),
+        Target::Into(7)
+    );
+    assert_eq!(
+        aim(&spots, px(70.0), groups_take, |_| None),
+        Target::Before(Spot::Project(2))
+    );
+    assert_eq!(aim(&spots, px(80.0), groups_take, |_| None), Target::End);
 }
 
 #[test]
@@ -71,25 +83,41 @@ fn a_drop_takes_the_group_of_the_row_it_lands_before() {
     // Projects 1 and 3 in group 7, then 2 alone.
     let list = [(1, Some(7)), (3, Some(7)), (2, None)];
     let before = |id| Target::Before(Spot::Project(id));
-    assert_eq!(landing(&list, 2, before(3)), Some((1, Some(7))));
     assert_eq!(
-        landing(&list, 1, Target::Before(Spot::Group(7))),
-        Some((0, None))
+        landing(&placed(&list), 2, before(3)),
+        Some((1, Some(7), None))
     );
     assert_eq!(
-        landing(&list, 3, Target::Into(7)),
+        landing(&placed(&list), 1, Target::Before(Spot::Group(7))),
+        Some((0, None, None))
+    );
+    assert_eq!(
+        landing(&placed(&list), 3, Target::Into(7)),
         None,
         "already last in it"
     );
-    assert_eq!(landing(&list, 2, Target::Into(7)), Some((2, Some(7))));
-    assert_eq!(landing(&list, 1, Target::Into(7)), Some((1, Some(7))));
-    assert_eq!(landing(&list, 1, Target::End), Some((2, None)));
-    assert_eq!(landing(&list, 2, Target::End), None);
-    assert_eq!(landing(&list, 1, before(1)), None);
-    assert_eq!(landing(&list, 9, Target::End), None, "a gone project");
     assert_eq!(
-        landing(&list, 2, Target::Into(8)),
-        Some((2, Some(8))),
+        landing(&placed(&list), 2, Target::Into(7)),
+        Some((2, Some(7), None))
+    );
+    assert_eq!(
+        landing(&placed(&list), 1, Target::Into(7)),
+        Some((1, Some(7), None))
+    );
+    assert_eq!(
+        landing(&placed(&list), 1, Target::End),
+        Some((2, None, None))
+    );
+    assert_eq!(landing(&placed(&list), 2, Target::End), None);
+    assert_eq!(landing(&placed(&list), 1, before(1)), None);
+    assert_eq!(
+        landing(&placed(&list), 9, Target::End),
+        None,
+        "a gone project"
+    );
+    assert_eq!(
+        landing(&placed(&list), 2, Target::Into(8)),
+        Some((2, Some(8), None)),
         "an empty group takes it last"
     );
 }
@@ -98,23 +126,27 @@ fn a_drop_takes_the_group_of_the_row_it_lands_before() {
 fn a_group_s_sole_project_dropped_before_its_row_stays_in_place() {
     let list = [(1, None), (2, Some(7)), (3, None)];
     let before = Target::Before(Spot::Group(7));
-    assert_eq!(landing(&list, 2, before), Some((1, None)));
-    assert_eq!(landing(&list, 3, before), Some((1, None)));
-    assert_eq!(landing(&list, 1, before), None, "already just before it");
+    assert_eq!(landing(&placed(&list), 2, before), Some((1, None, None)));
+    assert_eq!(landing(&placed(&list), 3, before), Some((1, None, None)));
+    assert_eq!(
+        landing(&placed(&list), 1, before),
+        None,
+        "already just before it"
+    );
 }
 
 #[test]
 fn groups_save_by_place_and_come_back_with_their_projects() {
     let groups = [group(4, true), group(9, false)];
-    let (kept, places) = saved(&groups, &[Some(9), None, Some(4), Some(5)]);
+    let (kept, places) = saved(&groups, &grouped(&[Some(9), None, Some(4), Some(5)]));
     assert_eq!(kept.len(), 2);
     assert_eq!(
         places,
-        [Some(1), None, Some(0), None],
+        [(Some(1), None), (None, None), (Some(0), None), (None, None)],
         "a gone group is none"
     );
     let mut next = 10;
-    let (back, ids) = restored(kept, &places, &mut next);
+    let (back, ids) = restored(kept, &places, &[100, 101, 102, 103], &mut next);
     assert_eq!(next, 12);
     assert_eq!(
         back[1],
@@ -123,7 +155,15 @@ fn groups_save_by_place_and_come_back_with_their_projects() {
             ..group(9, false)
         }
     );
-    assert_eq!(ids, [Some(11), None, Some(10), None]);
+    assert_eq!(
+        ids,
+        [
+            (Some(11), None),
+            (None, None),
+            (Some(10), None),
+            (None, None)
+        ]
+    );
 }
 
 fn folder() -> PathBuf {
@@ -194,6 +234,7 @@ fn app(group: Option<u64>) -> Project {
         trees: Trees::Git(vec![tree("/p/app"), tree("/p/app-a"), tree("/p/app-b")]),
         listing: Listing::default(),
         group,
+        parent: None,
         show_trees: false,
     }
 }
@@ -246,6 +287,7 @@ fn hidden_worktrees_keep_only_the_selected_one() {
         trees: Trees::Git(vec![tree("/p/app"), tree("/p/app-a"), tree("/p/app-b")]),
         listing: Listing::default(),
         group: None,
+        parent: None,
         show_trees: false,
     };
     let home = |path: &str| Home::Tree {
@@ -268,4 +310,26 @@ fn hidden_worktrees_keep_only_the_selected_one() {
         2,
         "on shows every linked one"
     );
+}
+
+/// Projects of ids 100 on in groups `of`, none under another, all open.
+pub(super) fn grouped(of: &[Option<u64>]) -> Vec<Placed> {
+    let list: Vec<_> = (100..).zip(of.iter().copied()).collect();
+    placed(&list)
+}
+
+/// Projects of the ids and groups `list` names, none under another, all open.
+pub(super) fn placed(list: &[(u64, Option<u64>)]) -> Vec<Placed> {
+    let place = |(id, group): &(u64, Option<u64>)| Placed {
+        id: *id,
+        group: *group,
+        parent: None,
+        open: true,
+    };
+    list.iter().map(place).collect()
+}
+
+/// Groups take the held project in, projects not.
+fn groups_take(spot: Spot) -> bool {
+    matches!(spot, Spot::Group(_))
 }

@@ -248,5 +248,7 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("et.groups.move", "Move to group"),
     ("et.groups.leave", "Remove from group"),
     ("et.projects.show_worktrees", "Show worktrees"),
+    ("et.projects.nest", "Move into project"),
+    ("et.projects.unnest", "Remove from project"),
     ("et.tab.view_tree", "View worktree"),
 ];

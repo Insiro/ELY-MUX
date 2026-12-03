@@ -1,4 +1,4 @@
-//! The left column's rows: Others pinned first, then each project and its linked worktrees.
+//! The left column's rows: Others pinned first, then each project, its linked worktrees and the projects under it.
 
 use std::{path::Path, time::Instant};
 
@@ -32,8 +32,8 @@ mod menu;
 
 pub(super) use drag::{Hold, moved, place};
 pub(super) use grouping::{Naming, take_groups};
-pub(super) use groups::Group;
-use groups::{Entry, Spot, shown_trees};
+use groups::{Entry, Spot, beneath, shown_trees};
+pub(super) use groups::{Group, orphan};
 
 impl Workspace {
     /// Selects `home`, waking its saved tabs, showing the tab it showed last, else nothing.
@@ -193,6 +193,18 @@ impl Workspace {
         Some((tab.id, tab.term()?.viewed.clone()))
     }
 
+    /// The projects `project`, holding others or not, may move under, each id and label: those of no group and no parent, as `landing` allows.
+    fn hosts(&self, project: &Project, holds: bool) -> Vec<(u64, String)> {
+        if holds {
+            return Vec::new();
+        }
+        (self.projects.iter())
+            .filter(|p| p.id != project.id && Some(p.id) != project.parent)
+            .filter(|p| p.parent.is_none() && p.group.is_none())
+            .map(|p| (p.id, p.label()))
+            .collect()
+    }
+
     /// The homes' rows, each with the mark of its most pressing tab.
     pub(super) fn homes(&self, now: Instant, cx: &Context<Self>) -> impl IntoElement {
         let workspace = cx.entity();
@@ -217,8 +229,7 @@ impl Workspace {
             row
         });
         let drags = SettingsStore::get(cx).drag_sessions;
-        let of: Vec<_> = self.projects.iter().map(|p| p.group).collect();
-        let entries = groups::entries(&of, &self.groups, others.is_some());
+        let entries = groups::entries(&self.placed(), &self.groups, others.is_some());
         let last = entries.len().saturating_sub(1);
         let mut others = others.map(IntoElement::into_any_element);
         let rows = entries.into_iter().enumerate().filter_map(|(ix, entry)| {
@@ -277,8 +288,10 @@ impl Workspace {
         let parked = self.parked.iter().map(|parked| &parked.home);
         let trees = trees_with(trees, children(project, parked));
         let trees = shown_trees(project, trees, &self.selected);
+        let holds = self.projects.iter().any(|p| p.parent == Some(id));
+        let under = |home: &Home| beneath(project, &self.projects, home);
         let toggle = workspace.clone();
-        let disclosure = (!trees.is_empty()).then(|| {
+        let disclosure = (!trees.is_empty() || holds).then(|| {
             div()
                 .id(("project-disclose", id as usize))
                 .on_click(move |_, _, cx| {
@@ -311,7 +324,11 @@ impl Workspace {
         let chosen = home.clone();
         let mut item = ListItem::new(("project", id as usize), project.label())
             .leading(leading)
-            .selected(self.selected == home || (!project.open && row.covers(&self.selected)))
+            .selected(
+                self.selected == home
+                    || (!project.open && row.covers(&self.selected))
+                    || under(&self.selected),
+            )
             .on_click(move |_, window, cx| {
                 select.update(cx, |this, cx| this.select_home(chosen.clone(), window, cx))
             });
@@ -331,13 +348,18 @@ impl Workspace {
             false => Vec::new(),
         };
         let covers = |home: &Home| {
-            row.covers(home)
-                && !matches!(home, Home::Tree { path, .. } if path != &project.folder && drawn.contains(&path))
+            (row.covers(home)
+                && !matches!(home, Home::Tree { path, .. } if path != &project.folder && drawn.contains(&path)))
+                || under(home)
         };
         if let Some(mark) = with_eye(viewed, self.marks_where(covers, now, cx), cx) {
             item = item.trailing(mark);
         }
-        let menu = menu::project(&workspace, (project, &self.groups), viewed, cx);
+        let nesting = menu::Nesting {
+            holds,
+            hosts: self.hosts(project, holds),
+        };
+        let menu = menu::project(&workspace, (project, &self.groups, nesting), viewed, cx);
         let head = ContextMenu::new(("project-menu", id as usize), menu).child(item);
         let head = if SettingsStore::get(cx).drag_sessions {
             self.draggable(id, project.label().into(), head, cx)

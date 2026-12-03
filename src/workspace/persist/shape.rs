@@ -121,6 +121,7 @@ pub(in crate::workspace) fn state(
             worktrees: cache(&project.trees),
             spaces: Vec::new(),
             group: None,
+            parent: None,
             show_worktrees: project.show_trees,
         })
         .collect();
@@ -179,6 +180,7 @@ pub(in crate::workspace) fn parts(
             trees: cached(saved.worktrees),
             listing: Listing::default(),
             group: None,
+            parent: None,
             show_trees: saved.show_worktrees,
         });
         *next += 1;

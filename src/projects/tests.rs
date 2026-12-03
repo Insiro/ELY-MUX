@@ -50,6 +50,7 @@ fn state(claude: Option<&str>) -> State {
                 tabs: vec![tab(claude)],
             }],
             group: None,
+            parent: None,
             show_worktrees: false,
         }],
         others: SavedSpace::default(),
