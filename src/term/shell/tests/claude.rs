@@ -43,7 +43,21 @@ fn start(shell: &str, ask: &str, files: &[(&str, &str)]) -> (Run, PathBuf, PathB
         ("ELY_CLAUDE_PRELUDE".into(), "claude-pre".into()),
         ("ELY_MUX_AGENT".into(), "codex".into()),
     ];
-    (Run::with(shell, files, env), bin, log)
+    // macOS's /etc/profile runs path_helper, which puts the system's folders, Homebrew's among them, ahead of PATH: a bash login sets the fakes first again.
+    let mut files: Vec<(String, String)> = files
+        .iter()
+        .map(|(name, text)| (name.to_string(), text.to_string()))
+        .collect();
+    let fix = format!("\nPATH='{}':$PATH\n", bin.display());
+    match files.iter_mut().find(|(name, _)| name == ".bash_profile") {
+        Some((_, text)) => text.push_str(&fix),
+        None => files.push((".bash_profile".into(), fix)),
+    }
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(n, t)| (n.as_str(), t.as_str()))
+        .collect();
+    (Run::with(shell, &files, env), bin, log)
 }
 
 /// What the watch makes of `marks`, and the mark that ended it.
