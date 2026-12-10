@@ -1,12 +1,21 @@
 //! An extension's view in a tab: opened when first shown, its fields kept across trees, its actions sent.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use ely_gpui_component::{forms::InputEvent, forms::TextInput, primitives::Severity};
+use ely_gpui_component::{
+    forms::{InputEvent, TextInput},
+    i18n::text,
+    primitives::Severity,
+};
 use gpui::{AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable, Window};
 use serde_json::{Map, Value, json};
 
-use super::tree::{self, Kind, Node};
+use super::{
+    heard::{Reply, short},
+    index::Index,
+    json::JsonPane,
+    tree::{Kind, Node},
+};
 
 /// Where the view stands.
 pub enum Phase {
@@ -14,7 +23,8 @@ pub enum Phase {
     Idle,
     Loading,
     Shown(Node),
-    Failed(String),
+    /// Why it failed, and whether Retry may help.
+    Failed(String, bool),
 }
 
 /// What the view tells its tab.
@@ -36,15 +46,14 @@ pub struct ExtView {
     serial: u64,
     /// The tree was replaced, so its values go into the fields at the next draw.
     fresh: bool,
-    pub(super) inputs: HashMap<String, Entity<TextInput>>,
-    pub(super) searches: HashMap<String, Entity<TextInput>>,
+    index: Index,
+    pub(super) inputs: HashMap<String, (Kind, Entity<TextInput>)>,
+    pub(super) panes: HashMap<String, Entity<JsonPane>>,
     pub(super) selects: HashMap<String, String>,
     pub(super) tables: HashMap<String, String>,
-    submits: HashMap<String, String>,
     /// A button's question waiting, and the button.
     pub(super) confirm: Option<(String, Pressed)>,
     pub(super) banner: Option<(Severity, String)>,
-    visible: bool,
     focus: FocusHandle,
 }
 
@@ -61,7 +70,7 @@ impl ExtView {
     pub fn new(ext: String, view: String, label: String, cx: &mut Context<Self>) -> Self {
         cx.on_release(|this, cx| {
             if let Some(instance) = this.instance.take() {
-                super::close(&instance, cx);
+                super::close(&instance, true, cx);
             }
         })
         .detach();
@@ -74,41 +83,46 @@ impl ExtView {
             busy: 0,
             serial: 0,
             fresh: false,
+            index: Index::default(),
             inputs: HashMap::new(),
-            searches: HashMap::new(),
+            panes: HashMap::new(),
             selects: HashMap::new(),
             tables: HashMap::new(),
-            submits: HashMap::new(),
             confirm: None,
             banner: None,
-            visible: false,
             focus: cx.focus_handle(),
         }
     }
 
     /// Shown, an idle view opens; hidden, it keeps what it shows.
     pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
-        self.visible = visible;
         if visible && matches!(self.phase, Phase::Idle) {
             self.open(cx);
         }
     }
 
     pub fn failed(&self) -> bool {
-        matches!(self.phase, Phase::Failed(_))
+        matches!(self.phase, Phase::Failed(..))
     }
 
-    /// Asks the extension for the view, starting it if it does not run.
+    /// Asks the extension for the view, starting it if it does not run; before the manifests are read, it waits for them.
     pub fn open(&mut self, cx: &mut Context<Self>) {
+        self.busy = 0;
+        self.banner = None;
+        if !super::discovered(cx) {
+            self.phase = Phase::Loading;
+            super::wait_for_list(cx.entity().downgrade(), cx);
+            return cx.notify();
+        }
         if super::find(&self.ext, cx).is_none() {
             log::warn!(
                 "ext: {} is not installed; view {} stays shut",
                 self.ext,
                 self.view
             );
-            self.phase = Phase::Failed(
-                ely_gpui_component::i18n::text(cx, "et.ext.missing", &[("id", &self.ext)]).into(),
-            );
+            let why = text(cx, "et.ext.missing", &[("id", &self.ext)]).to_string();
+            self.phase = Phase::Failed(why, false);
+            cx.emit(ExtEvent::Changed);
             return cx.notify();
         }
         let instance = match self.instance.clone() {
@@ -121,15 +135,10 @@ impl ExtView {
         };
         log::info!("ext: {} opens view {} as {instance}", self.ext, self.view);
         self.phase = Phase::Loading;
-        self.banner = None;
         self.serial += 1;
         let serial = self.serial;
-        let asked = super::call(
-            &self.ext,
-            "view/open",
-            &json!({"view": self.view, "instance": instance}),
-            cx,
-        );
+        let params = json!({"view": self.view, "instance": instance});
+        let asked = super::call(&self.ext, "view/open", &params, cx);
         cx.spawn(async move |this, cx| {
             let answer = asked
                 .await
@@ -139,8 +148,10 @@ impl ExtView {
                     return;
                 }
                 match answer {
-                    Ok(Value::Null) => this.fail("its view/open gave no tree".into(), cx),
-                    Ok(tree) => this.replace(&tree, cx),
+                    Ok(Reply {
+                        tree: Some(tree), ..
+                    }) => this.replace(tree, cx),
+                    Ok(_) => this.fail("its view/open gave no tree".into(), cx),
                     Err(why) => this.fail(why, cx),
                 }
             });
@@ -153,14 +164,19 @@ impl ExtView {
     /// Closes the instance and opens the view afresh.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         if let Some(instance) = self.instance.take() {
-            super::close(&instance, cx);
+            super::close(&instance, false, cx);
         }
         self.open(cx);
     }
 
     fn fail(&mut self, why: String, cx: &mut Context<Self>) {
-        log::warn!("ext: {}'s view {} failed: {why}", self.ext, self.view);
-        self.phase = Phase::Failed(why);
+        log::warn!(
+            "ext: {}'s view {} failed: {}",
+            self.ext,
+            self.view,
+            short(&why)
+        );
+        self.phase = Phase::Failed(why, true);
         self.busy = 0;
         cx.emit(ExtEvent::Changed);
         cx.notify();
@@ -189,39 +205,29 @@ impl ExtView {
         cx.notify();
     }
 
-    /// Shows `tree` in place of what showed.
-    pub fn replace(&mut self, tree: &Value, cx: &mut Context<Self>) {
-        let node = tree::parse(tree);
-        self.submits.clear();
-        let mut seen = Vec::new();
-        walk(&node, "r".into(), &mut seen);
-        for (_, node) in seen {
-            match node {
-                Node::Input {
-                    id,
-                    submit: Some(action),
-                    ..
-                } => {
-                    self.submits.insert(id.clone(), action.clone());
-                }
-                Node::Select {
-                    id,
-                    value: Some(value),
-                    ..
-                } => {
-                    self.selects.insert(id.clone(), value.clone());
-                }
-                Node::Table(table) => match &table.selected {
-                    Some(key) => {
-                        self.tables.insert(table.id.clone(), key.clone());
-                    }
-                    None => {
-                        self.tables.remove(&table.id);
-                    }
-                },
-                _ => {}
+    /// Shows `node` in place of what showed; fields gone from it are dropped.
+    pub fn replace(&mut self, node: Node, cx: &mut Context<Self>) {
+        let index = Index::of(&node);
+        for (id, value) in &index.selects {
+            if let Some(value) = value {
+                self.selects.insert(id.clone(), value.clone());
             }
         }
+        for (id, selected) in &index.tables {
+            match selected {
+                Some(key) => self.tables.insert(id.clone(), key.clone()),
+                None => self.tables.remove(id),
+            };
+        }
+        let inputs: HashSet<&str> = index.inputs.iter().map(|field| field.id.as_str()).collect();
+        self.inputs.retain(|id, _| inputs.contains(id.as_str()));
+        let selects: HashSet<&str> = index.selects.iter().map(|(id, _)| id.as_str()).collect();
+        self.selects.retain(|id, _| selects.contains(id.as_str()));
+        let tables: HashSet<&str> = index.tables.iter().map(|(id, _)| id.as_str()).collect();
+        self.tables.retain(|id, _| tables.contains(id.as_str()));
+        let jsons: HashSet<&str> = index.jsons.iter().map(|(path, _)| path.as_str()).collect();
+        self.panes.retain(|path, _| jsons.contains(path.as_str()));
+        self.index = index;
         self.phase = Phase::Shown(node);
         self.fresh = true;
         cx.emit(ExtEvent::Changed);
@@ -230,56 +236,55 @@ impl ExtView {
 
     /// Makes the fields the tree holds, and gives them the tree's values once after each replace.
     pub(super) fn fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Phase::Shown(node) = &self.phase else {
+        if !self.fresh {
             return;
-        };
-        let mut seen = Vec::new();
-        walk(node, "r".into(), &mut seen);
-        let mut made = Vec::new();
-        for (path, node) in seen {
-            match node {
-                Node::Input {
-                    id,
-                    value,
-                    placeholder,
-                    kind,
-                    ..
-                } => {
-                    let input = self.inputs.entry(id.clone()).or_insert_with(|| {
-                        made.push(id.clone());
-                        cx.new(|cx| match kind {
-                            Kind::Number => TextInput::new(window, cx)
-                                .filter(|c| c.is_ascii_digit() || matches!(c, '-' | '.')),
-                            _ => TextInput::new(window, cx),
-                        })
-                    });
-                    let hint = placeholder
-                        .clone()
-                        .unwrap_or_else(|| hint(*kind).to_string());
-                    let value = value.clone().filter(|_| self.fresh);
-                    input.update(cx, |input, cx| {
-                        if input.placeholder_text().as_ref() != hint {
-                            input.set_placeholder(hint, cx);
-                        }
-                        if let Some(value) = value.filter(|value| value != input.text()) {
-                            input.set_text(value, cx);
-                        }
-                    });
-                }
-                Node::Json(_) if !self.searches.contains_key(&path) => {
-                    let search = cx.new(|cx| TextInput::new(window, cx));
-                    cx.observe(&search, |_, _, cx| cx.notify()).detach();
-                    self.searches.insert(path, search);
-                }
-                _ => {}
-            }
         }
         self.fresh = false;
-        for id in made {
-            let input = self.inputs[&id].clone();
+        let mut made = Vec::new();
+        for field in &self.index.inputs {
+            let kept = self
+                .inputs
+                .get(&field.id)
+                .filter(|(kind, _)| *kind == field.kind);
+            let input = match kept {
+                Some((_, input)) => input.clone(),
+                None => {
+                    let input = cx.new(|cx| match field.kind {
+                        Kind::Number => TextInput::new(window, cx)
+                            .filter(|c| c.is_ascii_digit() || matches!(c, '-' | '.')),
+                        _ => TextInput::new(window, cx),
+                    });
+                    made.push((field.id.clone(), input.clone()));
+                    self.inputs
+                        .insert(field.id.clone(), (field.kind, input.clone()));
+                    input
+                }
+            };
+            let hint = (field.placeholder.clone()).unwrap_or_else(|| hint(field.kind).to_string());
+            let value = field.value.clone();
+            input.update(cx, |input, cx| {
+                if input.placeholder_text().as_ref() != hint {
+                    input.set_placeholder(hint, cx);
+                }
+                if let Some(value) = value.filter(|value| value != input.text()) {
+                    input.set_text(value, cx);
+                }
+            });
+        }
+        for (path, json) in &self.index.jsons {
+            match self.panes.get(path) {
+                Some(pane) => pane.update(cx, |pane, cx| pane.set(json.clone(), cx)),
+                None => {
+                    let pane = cx.new(|cx| JsonPane::new(json.clone(), window, cx));
+                    self.panes.insert(path.clone(), pane);
+                }
+            }
+        }
+        for (id, input) in made {
             cx.subscribe(&input, move |this, _, event: &InputEvent, cx| {
+                let submit = this.index.inputs.iter().find(|field| field.id == id);
                 if *event == InputEvent::Submit
-                    && let Some(action) = this.submits.get(&id).cloned()
+                    && let Some(action) = submit.and_then(|field| field.submit.clone())
                 {
                     this.act(&action, Vec::new(), cx);
                 }
@@ -291,52 +296,44 @@ impl ExtView {
     /// Every field's value by its id: inputs' text, selects' choice, tables' selected row.
     fn values(&self, cx: &gpui::App) -> Map<String, Value> {
         let mut values = Map::new();
-        let Phase::Shown(node) = &self.phase else {
-            return values;
-        };
-        let mut seen = Vec::new();
-        walk(node, "r".into(), &mut seen);
-        for (_, node) in seen {
-            match node {
-                Node::Input { id, value, .. } => {
-                    let text = match self.inputs.get(id) {
-                        Some(input) => input.read(cx).text().to_string(),
-                        None => value.clone().unwrap_or_default(),
-                    };
-                    values.insert(id.clone(), Value::String(text));
-                }
-                Node::Select { id, value, .. } => {
-                    let chosen = self.selects.get(id).or(value.as_ref());
-                    values.insert(
-                        id.clone(),
-                        chosen.map_or(Value::Null, |c| Value::String(c.clone())),
-                    );
-                }
-                Node::Table(table) => {
-                    let selected = self.tables.get(&table.id);
-                    values.insert(
-                        table.id.clone(),
-                        selected.map_or(Value::Null, |key| Value::String(key.clone())),
-                    );
-                }
-                _ => {}
-            }
+        for field in &self.index.inputs {
+            let text = match self.inputs.get(&field.id) {
+                Some((_, input)) => input.read(cx).text().to_string(),
+                None => field.value.clone().unwrap_or_default(),
+            };
+            values.insert(field.id.clone(), Value::String(text));
+        }
+        for (id, value) in &self.index.selects {
+            let chosen = self.selects.get(id).or(value.as_ref());
+            values.insert(
+                id.clone(),
+                chosen.map_or(Value::Null, |c| Value::String(c.clone())),
+            );
+        }
+        for (id, _) in &self.index.tables {
+            let selected = self.tables.get(id);
+            values.insert(
+                id.clone(),
+                selected.map_or(Value::Null, |key| Value::String(key.clone())),
+            );
         }
         values
     }
 
     /// Sends `action` with every value, `extra` over them; a tree answered replaces the view, answers applied as they arrive.
     pub fn act(&mut self, action: &str, extra: Vec<(String, Value)>, cx: &mut Context<Self>) {
-        let Some(instance) = self
-            .instance
-            .clone()
-            .filter(|_| matches!(self.phase, Phase::Shown(_)))
-        else {
-            return log::debug!("ext: action {action} waits for no shown view");
+        let shown = matches!(self.phase, Phase::Shown(_));
+        let Some(instance) = self.instance.clone().filter(|_| shown) else {
+            return log::debug!("ext: an action waits for no shown view");
         };
         let mut values = self.values(cx);
         values.extend(extra);
-        log::info!("ext: {}'s view {} acts: {action}", self.ext, self.view);
+        log::info!(
+            "ext: {}'s view {} acts, {} characters named",
+            self.ext,
+            self.view,
+            action.chars().count()
+        );
         self.busy += 1;
         let serial = self.serial;
         let params = json!({"instance": instance, "action": action, "values": values});
@@ -351,10 +348,15 @@ impl ExtView {
                 }
                 this.busy = this.busy.saturating_sub(1);
                 match answer {
-                    Ok(Value::Null) => cx.notify(),
-                    Ok(tree) => this.replace(&tree, cx),
+                    Ok(Reply {
+                        tree: Some(tree), ..
+                    }) => this.replace(tree, cx),
+                    Ok(Reply {
+                        value: Value::Null, ..
+                    }) => cx.notify(),
+                    Ok(_) => this.tell("error", "the action's answer is no tree", cx),
                     Err(why) => {
-                        log::warn!("ext: {}'s action failed: {why}", this.ext);
+                        log::warn!("ext: {}'s action failed: {}", this.ext, short(&why));
                         this.tell("error", &why, cx);
                     }
                 }
@@ -389,11 +391,10 @@ impl ExtView {
     ) {
         self.tables.insert(table.to_string(), key.to_string());
         match action {
-            Some(action) => self.act(
-                action,
-                vec![(table.to_string(), Value::String(key.to_string()))],
-                cx,
-            ),
+            Some(action) => {
+                let pressed = (table.to_string(), Value::String(key.to_string()));
+                self.act(action, vec![pressed], cx)
+            }
             None => cx.notify(),
         }
     }
@@ -434,22 +435,5 @@ fn hint(kind: Kind) -> &'static str {
         Kind::Text | Kind::Number => "",
         Kind::Date => "YYYY-MM-DD",
         Kind::DateTime => "YYYY-MM-DD HH:MM:SS",
-    }
-}
-
-/// Every node under `node` with its path, in drawing order, itself first.
-pub fn walk<'a>(node: &'a Node, path: String, seen: &mut Vec<(String, &'a Node)>) {
-    seen.push((path.clone(), node));
-    match node {
-        Node::Column(children) | Node::Row(children) => {
-            for (at, child) in children.iter().enumerate() {
-                walk(child, format!("{path}.{at}"), seen);
-            }
-        }
-        Node::Split { left, right, .. } => {
-            walk(left, format!("{path}.l"), seen);
-            walk(right, format!("{path}.r"), seen);
-        }
-        _ => {}
     }
 }

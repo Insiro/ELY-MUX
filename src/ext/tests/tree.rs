@@ -3,8 +3,8 @@
 use serde_json::json;
 
 use crate::ext::{
+    index::walk,
     tree::{Kind, Node, Pager, Style, Variant, parse},
-    view::walk,
 };
 
 #[test]
@@ -58,7 +58,10 @@ fn every_widget_reads() {
     );
     assert_eq!(table.rows[0].cells["m"], json!(3));
     assert_eq!(table.action.as_deref(), Some("open"));
-    assert_eq!(**right, Node::Json(json!({"a": [1, 2]})));
+    assert_eq!(
+        **right,
+        Node::Json(crate::ext::tree::Json::new(&json!({"a": [1, 2]})))
+    );
     assert_eq!(
         parts[3],
         Node::Pager(Pager {

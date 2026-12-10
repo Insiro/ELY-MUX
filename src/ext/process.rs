@@ -1,10 +1,11 @@
 //! An extension's process: started off the main thread, a writer, a reader and a stderr thread, stopped without a wait.
 
 use std::{
+    collections::HashMap,
     ffi::OsString,
     io::{BufReader, Write},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
     sync::{Arc, Mutex, OnceLock, mpsc},
     thread,
     time::{Duration, Instant},
@@ -13,39 +14,41 @@ use std::{
 use anyhow::{Context as _, ensure};
 
 use super::{
+    heard::{Heard, Updates, digest},
     manifest::Manifest,
     rpc::{self, Line},
+    tree::Node,
 };
 
-/// How long a stopped extension has to leave once its input closes.
+/// How long a stopped extension has to leave before each harder signal.
 pub const GRACE: Duration = Duration::from_secs(2);
-/// The most stderr lines logged in each window of `QUIET`.
+/// The most stderr lines logged in each window of `QUIET`, and the most of each.
 const SPOKEN: usize = 50;
 const QUIET: Duration = Duration::from_secs(10);
+const STDERR: usize = 1024;
 
-/// What a process tells the host.
-#[derive(Debug, PartialEq)]
-pub enum Heard {
-    Line(Line),
-    /// It ended, or never started, and why.
-    Gone(String),
-}
-
-/// Where its threads send what they hear.
+/// Where its threads send what they hear; a send may wait while the host is behind.
 pub type Sink = Arc<dyn Fn(Heard) + Send + Sync>;
 
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 enum Pid {
     Starting,
     Running(u32),
+    /// Asked to stop before it started.
     Stopped,
-    Ended,
+    /// Its leader is reaped; its group may live on.
+    Ended(u32),
 }
 
 /// A started extension; a send only queues for its writer thread, `None` closing its input.
 pub struct Process {
     out: mpsc::Sender<Option<String>>,
     pid: Arc<Mutex<Pid>>,
+    updates: Updates,
+}
+
+fn locked(pid: &Mutex<Pid>) -> std::sync::MutexGuard<'_, Pid> {
+    pid.lock().unwrap_or_else(|poison| poison.into_inner())
 }
 
 impl Process {
@@ -57,15 +60,17 @@ impl Process {
     ) -> Self {
         let (out, queue) = mpsc::channel::<Option<String>>();
         let pid = Arc::new(Mutex::new(Pid::Starting));
-        let (manifest, held) = (manifest.clone(), pid.clone());
-        let id = manifest.id.clone();
+        let updates = Updates::default();
+        let (manifest, held, kept) = (manifest.clone(), pid.clone(), updates.clone());
+        let (id, told) = (manifest.id.clone(), sink.clone());
         let started = thread::Builder::new()
             .name(format!("ext-{id}"))
-            .spawn(move || run(&manifest, search(), queue, &held, &sink));
+            .spawn(move || run(&manifest, search(), queue, (&held, &kept), &sink));
         if let Err(error) = started {
             log::error!("ext: {id}'s thread did not start: {error}");
+            told(Heard::Gone(format!("its thread did not start: {error}")));
         }
-        Self { out, pid }
+        Self { out, pid, updates }
     }
 
     /// Queues `line`; false once the writer stopped.
@@ -73,30 +78,65 @@ impl Process {
         self.out.send(Some(line)).is_ok()
     }
 
-    /// Closes its input, then terminates it and what it started after `grace` if it still runs; never waits on the caller's thread.
+    /// The trees sent since last taken, the latest per instance.
+    pub fn updates(&self) -> HashMap<String, Node> {
+        std::mem::take(&mut *self.updates.lock().unwrap_or_else(|p| p.into_inner()))
+    }
+
+    /// Closes its input, then terminates its group after `grace` and kills it after another, while any of it runs; never waits on the caller's thread.
     pub fn stop(&self, grace: Duration) {
         let _ = self.out.send(None);
         let pid = self.pid.clone();
-        let spawned = thread::Builder::new()
-            .name("ext-stop".into())
-            .spawn(move || {
+        later(move || {
+            thread::sleep(grace);
+            if let Some(group) = alive(&pid) {
+                log::info!("ext: pid {group} outlived its closed input; it is terminated");
+                signal(group, Signal::Term);
                 thread::sleep(grace);
-                let mut pid = pid.lock().unwrap_or_else(|poison| poison.into_inner());
-                if let Pid::Running(running) = *pid {
-                    log::info!("ext: pid {running} outlived its closed input; it is terminated");
-                    terminate(running);
+                if let Some(group) = alive(&pid) {
+                    signal(group, Signal::Kill);
                 }
-                if !matches!(*pid, Pid::Ended) {
-                    *pid = Pid::Stopped;
-                }
-            });
-        if let Err(error) = spawned {
-            log::error!("ext: no thread to stop pid {:?}: {error}", self.pid);
+            }
+        });
+        let mut held = locked(&self.pid);
+        if matches!(*held, Pid::Starting) {
+            *held = Pid::Stopped;
         }
+    }
+
+    /// As the app quits: its input closes and its group is terminated at once, killed after `grace` if the app still runs.
+    pub fn quit(&self, grace: Duration) {
+        let _ = self.out.send(None);
+        if let Some(group) = alive(&self.pid) {
+            signal(group, Signal::Term);
+        }
+        let pid = self.pid.clone();
+        later(move || {
+            thread::sleep(grace);
+            if let Some(group) = alive(&pid) {
+                signal(group, Signal::Kill);
+            }
+        });
     }
 }
 
-/// The program `program` names: a full path, a path in `folder`, or the first file of that name in `search`'s full folders.
+/// Runs `work` on a thread of its own; a thread that does not start is logged.
+fn later(work: impl FnOnce() + Send + 'static) {
+    if let Err(error) = thread::Builder::new().name("ext-stop".into()).spawn(work) {
+        log::error!("ext: no thread to stop a process: {error}");
+    }
+}
+
+/// The process group still running under `pid`, if any.
+fn alive(pid: &Mutex<Pid>) -> Option<u32> {
+    match *locked(pid) {
+        Pid::Running(group) => Some(group),
+        Pid::Ended(group) if group_lives(group) => Some(group),
+        _ => None,
+    }
+}
+
+/// The program `program` names: a full path, a path in `folder`, or the first file of that name in `search`'s full folders; one the user may run.
 pub fn resolve(program: &str, folder: &Path, search: &OsString) -> anyhow::Result<PathBuf> {
     let path = Path::new(program);
     let found = if path.is_absolute() {
@@ -113,11 +153,27 @@ pub fn resolve(program: &str, folder: &Path, search: &OsString) -> anyhow::Resul
         std::env::split_paths(search)
             .filter(|folder| folder.is_absolute())
             .flat_map(|folder| names.iter().map(move |name| folder.join(name)))
-            .find(|file| file.is_file())
+            .find(|file| runnable(file))
     };
     let found = found.with_context(|| format!("{program:?} is on no folder of PATH"))?;
-    ensure!(found.is_file(), "{} is no file", found.display());
+    ensure!(
+        runnable(&found),
+        "{} is no file the user may run",
+        found.display()
+    );
     Ok(found)
+}
+
+#[cfg(unix)]
+fn runnable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path)
+        .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+}
+
+#[cfg(not(unix))]
+fn runnable(path: &Path) -> bool {
+    path.is_file()
 }
 
 /// The login shell's `PATH`, asked once a run, else this process's.
@@ -165,7 +221,7 @@ fn run(
     manifest: &Manifest,
     search: OsString,
     queue: mpsc::Receiver<Option<String>>,
-    pid: &Mutex<Pid>,
+    (pid, updates): (&Mutex<Pid>, &Updates),
     sink: &Sink,
 ) {
     let id = manifest.id.as_str();
@@ -173,23 +229,58 @@ fn run(
         Ok(child) => child,
         Err(error) => {
             log::error!("ext: {id} did not start: {error:#}");
-            sink(Heard::Gone(format!("{error:#}")));
-            return;
+            return sink(Heard::Gone(format!("{error:#}")));
         }
     };
     {
-        let mut held = pid.lock().unwrap_or_else(|poison| poison.into_inner());
+        let mut held = locked(pid);
         if matches!(*held, Pid::Stopped) {
-            terminate(child.id());
-        } else {
-            *held = Pid::Running(child.id());
+            signal(child.id(), Signal::Term);
         }
+        *held = Pid::Running(child.id());
     }
     log::info!("ext: {id} started, pid {}", child.id());
-    let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
-    if let Some(mut stdin) = stdin {
+    if let Err(error) = pipes(id, &mut child, queue) {
+        log::error!("ext: {id}'s threads did not start: {error}");
+        signal(child.id(), Signal::Kill);
+    }
+    if let Some(stdout) = child.stdout.take() {
+        rpc::lines(BufReader::new(stdout), rpc::LINE, |line| {
+            if let Some(heard) = digest(line, updates) {
+                sink(heard);
+            }
+            true
+        });
+    }
+    let why = reap(&mut child, pid);
+    log::info!("ext: {id} ended; {why}");
+    if let Some(group) = alive_group(pid) {
+        log::info!("ext: {id}'s group {group} outlived it; it is terminated");
+        signal(group, Signal::Term);
+        thread::sleep(GRACE);
+        if alive_group(pid).is_some() {
+            signal(group, Signal::Kill);
+        }
+    }
+    sink(Heard::Gone(why));
+}
+
+fn alive_group(pid: &Mutex<Pid>) -> Option<u32> {
+    match *locked(pid) {
+        Pid::Ended(group) if group_lives(group) => Some(group),
+        _ => None,
+    }
+}
+
+/// The writer and stderr threads.
+fn pipes(
+    id: &str,
+    child: &mut Child,
+    queue: mpsc::Receiver<Option<String>>,
+) -> std::io::Result<()> {
+    if let Some(mut stdin) = child.stdin.take() {
         let named = id.to_string();
-        let _ = thread::Builder::new()
+        thread::Builder::new()
             .name(format!("ext-{id}-write"))
             .spawn(move || {
                 while let Ok(Some(line)) = queue.recv() {
@@ -197,35 +288,41 @@ fn run(
                         .and_then(|()| stdin.flush())
                         .is_err()
                     {
-                        log::info!("ext: {named} closed its input");
-                        return;
+                        return log::info!("ext: {named} closed its input");
                     }
                 }
-            });
+            })?;
     }
-    if let Some(stderr) = stderr {
+    if let Some(stderr) = child.stderr.take() {
         let named = id.to_string();
-        let _ = thread::Builder::new()
+        thread::Builder::new()
             .name(format!("ext-{id}-stderr"))
-            .spawn(move || said(&named, stderr));
+            .spawn(move || said(&named, stderr))?;
     }
-    if let Some(stdout) = stdout {
-        rpc::lines(BufReader::new(stdout), rpc::LINE, |line| {
-            sink(Heard::Line(line));
-            true
-        });
-    }
-    let ended = child.wait();
-    *pid.lock().unwrap_or_else(|poison| poison.into_inner()) = Pid::Ended;
-    let why = match ended {
-        Ok(status) => format!("it exited: {status}"),
-        Err(error) => format!("its end did not read: {error}"),
-    };
-    log::info!("ext: {id} ended; {why}");
-    sink(Heard::Gone(why));
+    Ok(())
 }
 
-fn spawn(manifest: &Manifest, search: &OsString) -> anyhow::Result<std::process::Child> {
+/// Waits for the leader's end, marks it ended while it is not yet reaped, then reaps it, so no signal finds its id reused.
+fn reap(child: &mut Child, pid: &Mutex<Pid>) -> String {
+    #[cfg(unix)]
+    {
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        let id = child.id() as libc::id_t;
+        // SAFETY: waits on our own child without reaping it.
+        while unsafe { libc::waitid(libc::P_PID, id, &mut info, libc::WEXITED | libc::WNOWAIT) }
+            == -1
+            && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted
+        {}
+    }
+    let mut held = locked(pid);
+    *held = Pid::Ended(child.id());
+    match child.wait() {
+        Ok(status) => format!("it exited: {status}"),
+        Err(error) => format!("its end did not read: {error}"),
+    }
+}
+
+fn spawn(manifest: &Manifest, search: &OsString) -> anyhow::Result<Child> {
     let program = resolve(&manifest.command[0], &manifest.folder, search)?;
     ensure!(
         manifest.cwd.is_dir(),
@@ -240,6 +337,14 @@ fn spawn(manifest: &Manifest, search: &OsString) -> anyhow::Result<std::process:
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    crate::term::scrub_env(&mut command);
+    for (name, _) in std::env::vars_os() {
+        let text = name.to_string_lossy();
+        if text.starts_with("ELY_") || text.starts_with("HERDR_") || text == "CLAUDE_CODE_SSE_PORT"
+        {
+            command.env_remove(&name);
+        }
+    }
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
     #[cfg(windows)]
@@ -252,10 +357,10 @@ fn spawn(manifest: &Manifest, search: &OsString) -> anyhow::Result<std::process:
         .with_context(|| format!("{} did not start", program.display()))
 }
 
-/// Logs what the extension says on stderr, `SPOKEN` lines a window at most.
+/// Logs what the extension says on stderr, `SPOKEN` lines a window at most, each at most `STDERR` bytes.
 fn said(id: &str, stderr: impl std::io::Read) {
     let (mut since, mut spoken, mut dropped) = (Instant::now(), 0, 0);
-    rpc::lines(BufReader::new(stderr), 1 << 16, |line| {
+    rpc::lines(BufReader::new(stderr), STDERR, |line| {
         if since.elapsed() >= QUIET {
             if dropped > 0 {
                 log::info!("ext {id}: {dropped} stderr lines were not logged");
@@ -272,16 +377,37 @@ fn said(id: &str, stderr: impl std::io::Read) {
     });
 }
 
+#[derive(Clone, Copy)]
+enum Signal {
+    Term,
+    Kill,
+}
+
 #[cfg(unix)]
-fn terminate(pid: u32) {
-    if let Ok(pid) = libc::pid_t::try_from(pid) {
-        // SAFETY: a plain signal to the group the child leads, before its reap.
-        unsafe { libc::kill(-pid, libc::SIGTERM) };
+fn signal(group: u32, signal: Signal) {
+    let number = match signal {
+        Signal::Term => libc::SIGTERM,
+        Signal::Kill => libc::SIGKILL,
+    };
+    if let Ok(group) = libc::pid_t::try_from(group) {
+        // SAFETY: a plain signal to the group the child leads.
+        unsafe { libc::kill(-group, number) };
     }
 }
 
+#[cfg(unix)]
+fn group_lives(group: u32) -> bool {
+    // SAFETY: signal 0 only asks whether the group exists.
+    libc::pid_t::try_from(group).is_ok_and(|group| unsafe { libc::kill(-group, 0) } == 0)
+}
+
 #[cfg(windows)]
-fn terminate(pid: u32) {
+fn group_lives(_: u32) -> bool {
+    false
+}
+
+#[cfg(windows)]
+fn signal(pid: u32, _: Signal) {
     use windows_sys::Win32::{
         Foundation::CloseHandle,
         System::Threading::{OpenProcess, PROCESS_TERMINATE, TerminateProcess},

@@ -14,6 +14,8 @@ use serde::Deserialize;
 pub const PROTOCOL: u64 = 1;
 /// The most a manifest file may hold.
 const MOST: u64 = 1 << 20;
+/// The most extension folders read.
+const FOLDERS: usize = 64;
 /// The file each extension folder holds.
 pub const FILE: &str = "extension.json";
 
@@ -128,6 +130,10 @@ pub fn parse(text: &str, folder: &Path) -> anyhow::Result<Manifest> {
         let mut items = Vec::new();
         for item in section.items {
             ensure!(sound_id(&item.view), "view {:?} is no sound id", item.view);
+            let twice = (sections.iter().flat_map(|s: &Section| &s.items))
+                .chain(&items)
+                .any(|kept: &Item| kept.view == item.view);
+            ensure!(!twice, "view {} is listed twice", item.view);
             ensure!(
                 !item.label.trim().is_empty(),
                 "view {} has no label",
@@ -189,6 +195,14 @@ pub fn discover(root: &Path) -> (Vec<Manifest>, Vec<String>) {
         .filter(|path| path.is_dir())
         .collect();
     folders.sort();
+    if folders.len() > FOLDERS {
+        log::warn!(
+            "ext: {} folders lie in {}; the first {FOLDERS} are read",
+            folders.len(),
+            root.display()
+        );
+        folders.truncate(FOLDERS);
+    }
     let (mut found, mut problems) = (Vec::new(), Vec::new());
     for folder in folders {
         let path = folder.join(FILE);

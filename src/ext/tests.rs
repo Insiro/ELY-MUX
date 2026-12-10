@@ -81,6 +81,8 @@ fn a_bad_manifest_says_why() {
     assert!(
         broken(&|m| m["sections"][0]["items"][0]["view"] = json!("../x")).contains("no sound id")
     );
+    let twice = broken(&|m| m["sections"][0]["items"][1]["view"] = json!("app-log"));
+    assert!(twice.contains("twice"), "{twice}");
     assert!(parse("{", folder).is_err());
 }
 
@@ -175,4 +177,34 @@ fn messages_are_told_apart() {
     assert!(told.get("id").is_none());
     let refusal: Value = serde_json::from_str(&rpc::refusal(&json!("q"), "x")).expect("JSON");
     assert_eq!(refusal["error"]["code"], -32601);
+}
+
+#[test]
+fn a_reader_reads_trees_and_cuts_what_it_logs() {
+    use super::heard::{Heard, Updates, digest, short};
+    let updates = Updates::default();
+    let line = |text: &str| Line::Text(text.into());
+    let answer = digest(
+        line(r#"{"jsonrpc":"2.0","id":2,"result":{"type":"loading"}}"#),
+        &updates,
+    );
+    assert!(
+        matches!(answer, Some(Heard::Answer { id: 2, result: Ok(reply) }) if reply.tree.is_some())
+    );
+    let plain = digest(
+        line(r#"{"jsonrpc":"2.0","id":0,"result":{"protocol":1}}"#),
+        &updates,
+    );
+    assert!(matches!(plain, Some(Heard::Answer { result: Ok(reply), .. }) if reply.tree.is_none()));
+    let update = r#"{"jsonrpc":"2.0","method":"view/update","params":{"instance":"v1","tree":{"type":"loading"}}}"#;
+    assert_eq!(digest(line(update), &updates), Some(Heard::Updated));
+    assert_eq!(
+        digest(line(update), &updates),
+        None,
+        "a second waits with the first"
+    );
+    assert_eq!(digest(Line::TooLong(9), &updates), Some(Heard::TooLong(9)));
+    let long = "x".repeat(500);
+    assert_eq!(short(&long).chars().count(), 121);
+    assert_eq!(short("short"), "short");
 }

@@ -1,5 +1,8 @@
 //! A view's tree as an extension sends it, read into widgets; a widget that does not read becomes an error in its place.
 
+use std::sync::Arc;
+
+use ely_gpui_component::devtools::Datum;
 use serde_json::{Map, Value};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -61,6 +64,21 @@ pub struct Pager {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct Json {
+    pub pretty: String,
+    pub datum: Arc<Datum>,
+}
+
+impl Json {
+    pub fn new(value: &Value) -> Self {
+        Self {
+            pretty: serde_json::to_string_pretty(value).unwrap_or_default(),
+            datum: Arc::new(Datum::from(value)),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub enum Node {
     Column(Vec<Node>),
     Row(Vec<Node>),
@@ -92,7 +110,8 @@ pub enum Node {
     },
     Table(Table),
     Pager(Pager),
-    Json(Value),
+    /// Any JSON, pretty-printed for its copy and read for its tree.
+    Json(Json),
     Split {
         left: Box<Node>,
         right: Box<Node>,
@@ -273,7 +292,7 @@ fn widget(kind: &str, object: &Map<String, Value>, depth: usize) -> Result<Node,
                 action: action(object, "action")?.ok_or("action is missing")?,
             })
         }
-        "json" => Node::Json(object.get("value").cloned().unwrap_or(Value::Null)),
+        "json" => Node::Json(Json::new(object.get("value").unwrap_or(&Value::Null))),
         "split" => {
             let part = |key: &str| {
                 object

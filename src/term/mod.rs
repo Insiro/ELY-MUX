@@ -47,3 +47,10 @@ pub use status::{Kind, Record, Records, State};
 pub use view::{BLINK, TerminalEvent, TerminalView};
 #[cfg(windows)]
 pub use wheel::keep as keep_wheel;
+
+/// Drops what belongs to this app's own start from a child's variables: an activation token, and the variant named.
+pub fn scrub_env(command: &mut std::process::Command) {
+    command.env_remove("XDG_ACTIVATION_TOKEN");
+    command.env_remove("DESKTOP_STARTUP_ID");
+    command.env_remove(crate::identity::OVERRIDE);
+}

@@ -1,7 +1,7 @@
 //! How an extension's view draws: its tree through Ely's components, its loading, failure and questions.
 
 use ely_gpui_component::{
-    buttons::{Button, ButtonVariant, CopyButton, IconButton},
+    buttons::{Button, ButtonVariant, IconButton},
     feedback::{EmptyState, InlineMessage},
     forms::{Choice, Input, Select},
     i18n::text,
@@ -60,7 +60,7 @@ impl Paint<'_> {
             }
             Node::Text { text, style } => said(text, *style, cx),
             Node::Input { id, label, .. } => {
-                let Some(input) = self.view.inputs.get(id) else {
+                let Some((_, input)) = self.view.inputs.get(id) else {
                     return div().into_any_element();
                 };
                 let field = div()
@@ -123,7 +123,7 @@ impl Paint<'_> {
             }
             Node::Table(table) => table::draw(self, table, path, cx),
             Node::Pager(pager) => self.pager(pager, path, cx),
-            Node::Json(value) => self.json(value, path, window, cx),
+            Node::Json(_) => self.json(path),
             Node::Split { left, right, ratio } => {
                 let left = pane(
                     self.id(&format!("{path}.lp")),
@@ -211,22 +211,16 @@ impl Paint<'_> {
             .into_any_element()
     }
 
-    /// JSON as Files' documents show it, with a copy of the whole.
-    fn json(&self, value: &Value, path: &str, window: &mut Window, cx: &mut App) -> AnyElement {
-        let pretty = serde_json::to_string_pretty(value).unwrap_or_default();
-        let Some(search) = self.view.searches.get(path) else {
+    /// JSON in its own entity, so its search draws it alone.
+    fn json(&self, path: &str) -> AnyElement {
+        let Some(pane) = self.view.panes.get(path) else {
             return div().into_any_element();
         };
-        let tree = crate::docs::tree::datum(self.id(path), &pretty, false, search, window, cx);
-        let copy = CopyButton::new(self.id(&format!("{path}.copy")), pretty);
         div()
             .flex_1()
             .min_h(rems(16.))
             .h_full()
-            .flex()
-            .flex_col()
-            .child(div().flex().justify_end().child(copy))
-            .child(div().flex_1().min_h_0().child(tree))
+            .child(pane.clone())
             .into_any_element()
     }
 }
@@ -311,7 +305,7 @@ impl Render for ExtView {
                     .child(loading("ext-loading".into(), words, cx))
                     .into_any_element()
             }
-            Phase::Failed(why) => {
+            Phase::Failed(why, retries) => {
                 let retry = entity.clone();
                 let button = Button::new("ext-retry", text(cx, "et.ext.retry", &[]))
                     .icon(IconName::RotateCw)
@@ -321,8 +315,12 @@ impl Render for ExtView {
                     IconName::CircleX,
                     text(cx, "et.ext.failed", &[]),
                 )
-                .body(why.clone())
-                .action(button);
+                .body(why.clone());
+                let state = if *retries {
+                    state.action(button)
+                } else {
+                    state
+                };
                 div()
                     .size_full()
                     .flex()
