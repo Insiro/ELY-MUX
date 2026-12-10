@@ -5,6 +5,7 @@ pub mod blur;
 pub mod docs;
 #[cfg(windows)]
 pub mod explorer;
+pub mod ext;
 pub mod files;
 pub mod git;
 pub mod i18n;

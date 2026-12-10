@@ -9,9 +9,11 @@ use crate::{
 };
 
 mod en;
+mod en_ext;
 mod en_git;
 mod en_workspace;
 mod zh;
+mod zh_ext;
 mod zh_git;
 mod zh_workspace;
 
@@ -19,12 +21,22 @@ type Messages = Vec<(&'static str, &'static str)>;
 
 /// English's messages, each file's in turn.
 fn english() -> Messages {
-    let parts = [en::MESSAGES, en_workspace::MESSAGES, en_git::MESSAGES];
+    let parts = [
+        en::MESSAGES,
+        en_workspace::MESSAGES,
+        en_git::MESSAGES,
+        en_ext::MESSAGES,
+    ];
     parts.into_iter().flatten().copied().collect()
 }
 
 fn chinese() -> Messages {
-    let parts = [zh::MESSAGES, zh_workspace::MESSAGES, zh_git::MESSAGES];
+    let parts = [
+        zh::MESSAGES,
+        zh_workspace::MESSAGES,
+        zh_git::MESSAGES,
+        zh_ext::MESSAGES,
+    ];
     parts.into_iter().flatten().copied().collect()
 }
 

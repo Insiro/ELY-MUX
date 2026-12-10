@@ -1,0 +1,216 @@
+//! `extension.json`: what an extension is called, how it starts, and the views the sidebar lists.
+
+use std::{
+    fs,
+    io::{ErrorKind, Read},
+    path::{Path, PathBuf},
+};
+
+use anyhow::{Context as _, bail, ensure};
+use ely_gpui_component::primitives::IconName;
+use serde::Deserialize;
+
+/// The protocol this host speaks.
+pub const PROTOCOL: u64 = 1;
+/// The most a manifest file may hold.
+const MOST: u64 = 1 << 20;
+/// The file each extension folder holds.
+pub const FILE: &str = "extension.json";
+
+/// An extension as its manifest describes it, with the folder it lies in.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Manifest {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub command: Vec<String>,
+    /// The folder it runs in, inside or beside its own.
+    pub cwd: PathBuf,
+    pub folder: PathBuf,
+    pub sections: Vec<Section>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Section {
+    pub title: String,
+    pub items: Vec<Item>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Item {
+    pub view: String,
+    pub label: String,
+    pub icon: IconName,
+}
+
+/// The file as written; unknown keys pass by, so later versions may add some.
+#[derive(Deserialize)]
+struct Raw {
+    id: String,
+    name: String,
+    version: String,
+    protocol: u64,
+    command: Vec<String>,
+    #[serde(default)]
+    cwd: Option<String>,
+    #[serde(default)]
+    sections: Vec<RawSection>,
+}
+
+#[derive(Deserialize)]
+struct RawSection {
+    title: String,
+    items: Vec<RawItem>,
+}
+
+#[derive(Deserialize)]
+struct RawItem {
+    view: String,
+    label: String,
+    #[serde(default)]
+    icon: Option<String>,
+}
+
+/// Whether `id` is a sound extension or view id: 1 to 64 of ASCII letters, digits, `-`, `_` and `.`, not starting with `.`.
+pub fn sound_id(id: &str) -> bool {
+    (1..=64).contains(&id.len())
+        && !id.starts_with('.')
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
+/// The Lucide icon `name` names among Ely's, else a puzzle piece, logged.
+pub fn icon(name: Option<&str>) -> IconName {
+    let Some(name) = name else {
+        return IconName::Puzzle;
+    };
+    match IconName::ALL.iter().find(|icon| icon.name() == name) {
+        Some(icon) => *icon,
+        None => {
+            log::warn!("ext: no icon is named {name:?}; a puzzle piece stands in");
+            IconName::Puzzle
+        }
+    }
+}
+
+/// Reads `text`, the manifest in `folder`, whose name must be its id.
+pub fn parse(text: &str, folder: &Path) -> anyhow::Result<Manifest> {
+    let raw: Raw = serde_json::from_str(text).context("it is no manifest JSON")?;
+    ensure!(sound_id(&raw.id), "id {:?} is no sound id", raw.id);
+    let named = folder.file_name().and_then(|name| name.to_str());
+    ensure!(
+        named == Some(raw.id.as_str()),
+        "id {:?} is not its folder's name {:?}",
+        raw.id,
+        named.unwrap_or_default()
+    );
+    ensure!(!raw.name.trim().is_empty(), "its name is empty");
+    ensure!(
+        raw.protocol == PROTOCOL,
+        "it speaks protocol {}; this host speaks {PROTOCOL}",
+        raw.protocol
+    );
+    ensure!(
+        raw.command
+            .first()
+            .is_some_and(|program| !program.is_empty()),
+        "its command names no program"
+    );
+    let cwd = folder.join(raw.cwd.as_deref().unwrap_or("."));
+    let mut sections = Vec::new();
+    for (at, section) in raw.sections.into_iter().enumerate() {
+        ensure!(
+            !section.title.trim().is_empty(),
+            "section {at} has no title"
+        );
+        ensure!(!section.items.is_empty(), "section {at} lists no item");
+        let mut items = Vec::new();
+        for item in section.items {
+            ensure!(sound_id(&item.view), "view {:?} is no sound id", item.view);
+            ensure!(
+                !item.label.trim().is_empty(),
+                "view {} has no label",
+                item.view
+            );
+            items.push(Item {
+                icon: icon(item.icon.as_deref()),
+                view: item.view,
+                label: item.label,
+            });
+        }
+        sections.push(Section {
+            title: section.title,
+            items,
+        });
+    }
+    Ok(Manifest {
+        id: raw.id,
+        name: raw.name,
+        version: raw.version,
+        command: raw.command,
+        cwd,
+        folder: folder.to_path_buf(),
+        sections,
+    })
+}
+
+/// Reads one folder's manifest, bounded.
+fn read(folder: &Path) -> anyhow::Result<Manifest> {
+    let path = folder.join(FILE);
+    let file = fs::File::open(&path).context("it does not open")?;
+    let mut text = String::new();
+    file.take(MOST + 1)
+        .read_to_string(&mut text)
+        .context("it does not read as UTF-8")?;
+    if text.len() as u64 > MOST {
+        bail!("it holds more than {MOST} bytes");
+    }
+    parse(&text, folder)
+}
+
+/// Every extension under `root`, by folder name, and a line for each manifest skipped; no folder means none.
+pub fn discover(root: &Path) -> (Vec<Manifest>, Vec<String>) {
+    let entries = match fs::read_dir(root) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            log::info!("ext: no extensions folder at {}", root.display());
+            return (Vec::new(), Vec::new());
+        }
+        Err(error) => {
+            let problem = format!("{}: {error}", root.display());
+            log::error!("ext: the extensions folder does not read: {problem}");
+            return (Vec::new(), vec![problem]);
+        }
+    };
+    let mut folders: Vec<PathBuf> = entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir())
+        .collect();
+    folders.sort();
+    let (mut found, mut problems) = (Vec::new(), Vec::new());
+    for folder in folders {
+        let path = folder.join(FILE);
+        if !path.is_file() {
+            log::debug!("ext: {} holds no manifest", folder.display());
+            continue;
+        }
+        match read(&folder) {
+            Ok(manifest) => {
+                log::info!(
+                    "ext: {} {} loaded from {}",
+                    manifest.id,
+                    manifest.version,
+                    path.display()
+                );
+                found.push(manifest);
+            }
+            Err(error) => {
+                log::error!("ext: {} is skipped: {error:#}", path.display());
+                problems.push(format!("{}: {error:#}", path.display()));
+            }
+        }
+    }
+    (found, problems)
+}
