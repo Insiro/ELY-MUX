@@ -93,9 +93,7 @@ pub(crate) fn spawn(
     command.stdout(slave.try_clone()?);
     command.env("USER", &user.name).env("HOME", &user.home);
     command.envs(env);
-    command.env_remove("XDG_ACTIVATION_TOKEN");
-    command.env_remove("DESKTOP_STARTUP_ID");
-    command.env_remove(crate::identity::OVERRIDE);
+    super::scrub_env(&mut command);
     let folder = CString::new(cwd.as_os_str().as_bytes())?;
     let (master_fd, slave_fd) = (master.as_raw_fd(), slave.as_raw_fd());
     // SAFETY: the hook calls only async-signal-safe libc functions.

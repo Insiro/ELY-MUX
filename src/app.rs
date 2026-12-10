@@ -64,6 +64,7 @@ pub fn start(cx: &mut App) -> anyhow::Result<()> {
     ShellIntegration::init(cx)?;
     crate::agents::Hooks::init(cx)?;
     crate::ide::init(cx);
+    crate::ext::init(cx);
     input::bind_keys(cx);
     workspace::bind_keys(cx);
     crate::docs::edit::bind_keys(cx);

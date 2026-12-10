@@ -195,15 +195,30 @@ pub fn datum(
     } else {
         read_json(body)
     };
-    let tree = read.map(|datum| {
-        let mut open = vec![SharedString::from("$")];
-        let rows = nodes(&datum, "$", &query, &mut open);
-        (
-            TreeNode::new("$", "$").note(preview(&datum)).children(rows),
-            open,
-        )
-    });
+    let tree = read.map(|datum| rooted(&datum, &query));
     column(id, Some(search), tree, window, cx)
+}
+
+/// The root of `datum`'s tree, with the rows that hold `query` open.
+fn rooted(datum: &Datum, query: &str) -> (TreeNode, Vec<SharedString>) {
+    let mut open = vec![SharedString::from("$")];
+    let rows = nodes(datum, "$", query, &mut open);
+    (
+        TreeNode::new("$", "$").note(preview(datum)).children(rows),
+        open,
+    )
+}
+
+/// A datum read already, as `datum` draws one.
+pub fn read(
+    id: ElementId,
+    datum: &Datum,
+    search: &Entity<TextInput>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let query = search.read(cx).text().trim().to_lowercase();
+    column(id, Some(search), Ok(rooted(datum, &query)), window, cx)
 }
 
 /// XML read into a tree of its elements, every one open.

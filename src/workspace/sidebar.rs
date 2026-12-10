@@ -245,6 +245,12 @@ impl Workspace {
                 false => row,
             })
         });
+        let rows = div()
+            .id("home-rows")
+            .flex()
+            .flex_col()
+            .children(rows.collect::<Vec<_>>());
+        let rows = if drags { self.track(rows, cx) } else { rows };
         let list = div()
             .id("homes")
             .size_full()
@@ -252,8 +258,8 @@ impl Workspace {
             .p_2()
             .flex()
             .flex_col()
-            .children(rows.collect::<Vec<_>>());
-        let list = if drags { self.track(list, cx) } else { list };
+            .child(rows)
+            .children(self.ext_sections(cx));
         let summary = SettingsStore::get(cx).usage_summary;
         let summary = summary.then(|| crate::usage::summary::element(self.usage.view.clone(), cx));
         div()

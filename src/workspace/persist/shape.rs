@@ -236,6 +236,14 @@ pub(in crate::workspace) fn saved(body: &Body, cx: &App) -> Option<SavedTab> {
         Body::Doc(doc) => SavedTab::Doc {
             path: doc.read(cx).path().to_path_buf(),
         },
+        Body::Ext(view) => {
+            let view = view.read(cx);
+            SavedTab::Ext {
+                extension: view.ext.clone(),
+                view: view.view.clone(),
+                label: view.label.clone(),
+            }
+        }
         Body::Diff(_) => return None,
     })
 }

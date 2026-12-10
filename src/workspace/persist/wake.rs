@@ -29,6 +29,7 @@ impl Workspace {
         }
         log::info!("workspace: {} tabs of {home:?} wake", asleep.tabs.len());
         let (mut woken, mut failed, mut kept) = (Vec::new(), Vec::new(), Vec::new());
+        let mut views = std::collections::HashSet::new();
         for (at, tab) in asleep.tabs.into_iter().enumerate() {
             let (name, shell, args, folder, claude, codex, screen, viewed) = match tab.clone() {
                 SavedTab::Terminal {
@@ -54,6 +55,22 @@ impl Workspace {
                 // A document opens though its file is gone, which its banner says.
                 SavedTab::Doc { path } => {
                     woken.push((at, self.add_doc(path, home.clone(), window, cx)));
+                    continue;
+                }
+                // An extension's view opens once shown, once a home.
+                SavedTab::Ext {
+                    extension,
+                    view,
+                    label,
+                } => {
+                    if views.insert((extension.clone(), view.clone())) {
+                        let id = self.add_ext((extension, view, label), home.clone(), cx);
+                        woken.push((at, id));
+                    } else {
+                        log::warn!(
+                            "workspace: view {view} of {extension} was kept twice in {home:?}; once wakes"
+                        );
+                    }
                     continue;
                 }
             };

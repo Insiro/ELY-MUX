@@ -125,6 +125,13 @@ impl Workspace {
                     self.follow_home(&home, cx);
                 }
             }
+            Body::Ext(view) => {
+                view.update(cx, |view, cx| view.set_visible(true, cx));
+                window.focus(&view.focus_handle(cx), cx);
+                if turned {
+                    self.follow_home(&home, cx);
+                }
+            }
             // A diff takes no keys, so Escape or typing never answers it.
             Body::Diff(diff) => {
                 diff.update(cx, |diff, _| {

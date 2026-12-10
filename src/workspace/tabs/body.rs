@@ -1,15 +1,16 @@
-//! What a tab shows: a terminal, a document, or a diff Claude Code proposes.
+//! What a tab shows: a terminal, a document, a diff Claude Code proposes, or an extension's view.
 
 use gpui::{AnyElement, App, Entity, Focusable, IntoElement, StyleRefinement, Styled as _, Window};
 
 use super::Tab;
-use crate::{docs::Document, ide::diff::DiffTab, sessions::Session};
+use crate::{docs::Document, ext::view::ExtView, ide::diff::DiffTab, sessions::Session};
 
 pub enum Body {
     Term(Box<Session>),
     Doc(Entity<Document>),
     /// Never saved: a proposal lives as long as its client waits.
     Diff(Entity<DiffTab>),
+    Ext(Entity<ExtView>),
 }
 
 impl Body {
@@ -22,6 +23,9 @@ impl Body {
                 .cached(StyleRefinement::default().size_full())
                 .into_any_element(),
             Body::Diff(diff) => diff.clone().into_any_element(),
+            Body::Ext(view) => (view.clone())
+                .cached(StyleRefinement::default().size_full())
+                .into_any_element(),
         }
     }
 }
@@ -74,6 +78,7 @@ impl Tab {
             Body::Doc(doc) if doc.read(cx).dirty() => format!("● {}", doc_title(doc.read(cx))),
             Body::Doc(doc) => doc_title(doc.read(cx)),
             Body::Diff(diff) => diff.read(cx).title(cx),
+            Body::Ext(view) => view.read(cx).label.clone(),
         }
     }
 
@@ -83,6 +88,7 @@ impl Tab {
             Body::Term(session) => session.terminal.focus_handle(cx),
             Body::Doc(doc) => doc.focus_handle(cx),
             Body::Diff(diff) => diff.focus_handle(cx),
+            Body::Ext(view) => view.focus_handle(cx),
         };
         window.focus(&handle, cx);
     }
@@ -95,6 +101,7 @@ impl Tab {
                 view.set_front(false, window);
             }),
             Body::Doc(doc) => doc.update(cx, |doc, cx| doc.set_visible(false, window, cx)),
+            Body::Ext(view) => view.update(cx, |view, cx| view.set_visible(false, cx)),
             Body::Diff(_) => {}
         }
     }

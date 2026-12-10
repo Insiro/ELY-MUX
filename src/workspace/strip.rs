@@ -67,6 +67,7 @@ impl Workspace {
             }
             Body::Doc(doc) => doctabs::menu(&workspace, id, doc.read(cx), cx),
             Body::Diff(diff) => crate::ide::diff::menu(diff.read(cx).serial, cx),
+            Body::Ext(view) => super::exttabs::menu(&workspace, id, view, cx),
         })
     }
 
@@ -84,6 +85,7 @@ impl Workspace {
                 Body::Doc(doc) => doc.read(cx).kind().icon(),
                 Body::Diff(diff) if !diff.read(cx).seen => IconName::Bell,
                 Body::Diff(_) => IconName::GitPullRequest,
+                Body::Ext(view) => super::exttabs::icon(view.read(cx), cx),
             };
             Some(row::Shown {
                 id,

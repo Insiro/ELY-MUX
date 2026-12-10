@@ -14,8 +14,8 @@ use ely_gpui_component::{
 };
 use gpui::{
     Action, App, AppContext, Context, Entity, FocusHandle, InteractiveElement, IntoElement,
-    KeyBinding, ParentElement, Render, StyleRefinement, Styled, Subscription, Task, Window,
-    actions, div, prelude::FluentBuilder,
+    ParentElement, Render, StyleRefinement, Styled, Subscription, Task, Window, actions, div,
+    prelude::FluentBuilder,
 };
 
 use crate::{
@@ -34,7 +34,9 @@ mod dialogs;
 mod doctabs;
 mod drops;
 mod events;
+mod exttabs;
 mod folder;
+mod keys;
 mod panel;
 mod panels;
 mod parked;
@@ -54,6 +56,8 @@ mod widths;
 mod worktrees;
 
 use dialogs::Asking;
+pub use exttabs::show_ext_problems;
+pub use keys::bind_keys;
 pub use persist::Boot;
 use persist::{Dormant, Persist};
 use projects::Project;
@@ -84,34 +88,6 @@ pub struct SelectSession(pub usize);
 /// The key context of the main window's content.
 pub const CONTEXT: &str = "Workspace";
 
-/// Ghostty's keys: Cmd on macOS; off it, Ctrl-Shift for keys a terminal takes, Alt for digits.
-pub fn bind_keys(cx: &mut App) {
-    let (sessions, panel, new, close, digit) = if cfg!(target_os = "macos") {
-        ("cmd-b", "cmd-alt-b", "cmd-t", "cmd-w", "cmd")
-    } else {
-        (
-            "ctrl-shift-b",
-            "ctrl-shift-alt-b",
-            "ctrl-shift-t",
-            "ctrl-shift-w",
-            "alt",
-        )
-    };
-    let context = Some(CONTEXT);
-    cx.bind_keys([
-        KeyBinding::new(sessions, ToggleSessions, context),
-        KeyBinding::new(panel, TogglePanel, context),
-        KeyBinding::new(new, NewSession, context),
-        KeyBinding::new(close, CloseSession, context),
-        KeyBinding::new("ctrl-tab", NextSession, context),
-        KeyBinding::new("ctrl-shift-tab", PreviousSession, context),
-        KeyBinding::new(&format!("{digit}-9"), LastSession, context),
-    ]);
-    cx.bind_keys(
-        (1..=8).map(|n| KeyBinding::new(&format!("{digit}-{n}"), SelectSession(n - 1), context)),
-    );
-}
-
 /// The main window's content: homes, the tabs over the terminal, and Git or Files, in Ely's columns.
 pub struct Workspace {
     focus: FocusHandle,
@@ -124,6 +100,8 @@ pub struct Workspace {
     /// The projects the left column lists, in order, and their groups.
     projects: Vec<Project>,
     groups: Vec<sidebar::Group>,
+    /// The extension sections the left column shuts, each `id#place`.
+    shut: std::collections::HashSet<String>,
     next_project: u64,
     /// When an activation last listed every project's worktrees.
     refreshed: Option<Instant>,
@@ -203,6 +181,7 @@ impl Workspace {
             next_tab: 0,
             projects: Vec::new(),
             groups: Vec::new(),
+            shut: Default::default(),
             next_project: 0,
             refreshed: None,
             dormant: HashMap::new(),
