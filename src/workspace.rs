@@ -56,6 +56,7 @@ mod widths;
 mod worktrees;
 
 use dialogs::Asking;
+pub use exttabs::show_ext_problems;
 pub use keys::bind_keys;
 pub use persist::Boot;
 use persist::{Dormant, Persist};

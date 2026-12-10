@@ -174,7 +174,24 @@ impl Workspace {
     }
 }
 
-/// Shows once the manifests skipped at start.
+/// Shows the manifests skipped in the front window, once its workspace is restored; else `restore` shows them.
+pub fn show_ext_problems(cx: &mut App) {
+    let order = cx.window_stack().unwrap_or_else(|| cx.windows());
+    let Some(main) = order
+        .into_iter()
+        .find_map(|window| window.downcast::<Workspace>())
+    else {
+        return;
+    };
+    let restored = main
+        .read(cx)
+        .is_ok_and(|workspace| workspace.persist.is_some());
+    if restored {
+        let _ = main.update(cx, |_, window, cx| tell_problems(window, cx));
+    }
+}
+
+/// Shows once the manifests skipped.
 pub(super) fn tell_problems(window: &mut Window, cx: &mut App) {
     let problems = crate::ext::take_problems(cx);
     if !problems.is_empty() {
