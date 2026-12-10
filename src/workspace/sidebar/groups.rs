@@ -36,9 +36,9 @@ pub(in crate::workspace) struct Placed {
     pub open: bool,
 }
 
-/// The rows: Others while shown, then each group at its first project's place with its projects under it while open, each project of no group, each open project's children under it, and empty groups last.
-pub(super) fn entries(list: &[Placed], groups: &[Group], others: bool) -> Vec<Entry> {
-    let mut rows: Vec<Entry> = others.then_some(Entry::Others).into_iter().collect();
+/// The rows: Others first, then each group at its first project's place with its projects under it while open, each project of no group, each open project's children under it, and empty groups last.
+pub(super) fn entries(list: &[Placed], groups: &[Group]) -> Vec<Entry> {
+    let mut rows = vec![Entry::Others];
     let place = |id: u64| groups.iter().position(|group| group.id == id);
     let nested = |p: &Placed| p.parent.is_some_and(|of| list.iter().any(|q| q.id == of));
     let with_children = |rows: &mut Vec<Entry>, at: usize, member: bool| {

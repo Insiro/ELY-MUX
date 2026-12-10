@@ -69,15 +69,6 @@ impl Workspace {
             .max_by_key(|session| session.need())
     }
 
-    /// Others shows while it holds tabs, is selected, or no project is listed.
-    fn others_shown(&self) -> bool {
-        self.projects.is_empty()
-            || self.selected == Home::Others
-            || self.tabs.iter().any(|tab| tab.home == Home::Others)
-            || self.dormant.contains_key(&Home::Others)
-            || self.parked.iter().any(|parked| parked.home == Home::Others)
-    }
-
     /// Some tab's orb moves `now`, so a row may draw it.
     pub(super) fn marks_move(&self, now: Instant) -> bool {
         self.tabs
@@ -209,7 +200,7 @@ impl Workspace {
     pub(super) fn homes(&self, now: Instant, cx: &Context<Self>) -> impl IntoElement {
         let workspace = cx.entity();
         let home_dir = dirs::home_dir();
-        let others = self.others_shown().then(|| {
+        let others = {
             let mut row = ListItem::new("home-others", text(cx, "et.projects.others", &[]))
                 .leading(
                     div()
@@ -227,11 +218,11 @@ impl Workspace {
                 row = row.trailing(mark);
             }
             row
-        });
+        };
         let drags = SettingsStore::get(cx).drag_sessions;
-        let entries = groups::entries(&self.placed(), &self.groups, others.is_some());
+        let entries = groups::entries(&self.placed(), &self.groups);
         let last = entries.len().saturating_sub(1);
-        let mut others = others.map(IntoElement::into_any_element);
+        let mut others = Some(others.into_any_element());
         let rows = entries.into_iter().enumerate().filter_map(|(ix, entry)| {
             let (spot, row) = match entry {
                 Entry::Others => return others.take(),

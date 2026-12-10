@@ -21,16 +21,16 @@ fn others_is_pinned_first_then_groups_at_their_first_project() {
     use Entry::{Group as G, Others};
     let p = |at, member| Entry::Project { at, member };
     assert_eq!(
-        entries(&grouped(&[None, None]), &[], true),
+        entries(&grouped(&[None, None]), &[]),
         [Others, p(0, false), p(1, false)]
     );
-    assert_eq!(entries(&[], &[], true), [Others]);
+    assert_eq!(entries(&[], &[]), [Others]);
     // Projects 0 and 2 lie in group 7, which draws where project 0 stands.
     let of = [Some(7), None, Some(7)];
     let groups = [group(7, true), group(8, true)];
     assert_eq!(
-        entries(&grouped(&of), &groups, false),
-        [G(0), p(0, true), p(2, true), p(1, false), G(1)],
+        entries(&grouped(&of), &groups),
+        [Others, G(0), p(0, true), p(2, true), p(1, false), G(1)],
         "an empty group draws last"
     );
 }
@@ -40,7 +40,7 @@ fn a_shut_group_hides_its_projects() {
     use Entry::{Group as G, Others};
     let of = [None, Some(7), Some(7)];
     assert_eq!(
-        entries(&grouped(&of), &[group(7, false)], true),
+        entries(&grouped(&of), &[group(7, false)]),
         [
             Others,
             Entry::Project {

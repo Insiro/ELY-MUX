@@ -38,14 +38,17 @@ fn an_open_project_draws_its_children_under_it_and_a_shut_one_hides_them() {
     // Project 2 lies under 1, though it stands last.
     let mut list = [at(1, None, None), at(3, None, None), at(2, None, Some(1))];
     assert_eq!(
-        entries(&list, &[], false),
-        [p(0, false), p(2, true), p(1, false)]
+        entries(&list, &[]),
+        [Entry::Others, p(0, false), p(2, true), p(1, false)]
     );
     list[0].open = false;
-    assert_eq!(entries(&list, &[], false), [p(0, false), p(1, false)]);
+    assert_eq!(
+        entries(&list, &[]),
+        [Entry::Others, p(0, false), p(1, false)]
+    );
     // A parent the list lacks leaves its child standing alone.
     let lost = [at(2, None, Some(9))];
-    assert_eq!(entries(&lost, &[], false), [p(0, false)]);
+    assert_eq!(entries(&lost, &[]), [Entry::Others, p(0, false)]);
 }
 
 #[test]

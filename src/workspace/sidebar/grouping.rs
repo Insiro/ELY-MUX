@@ -30,7 +30,7 @@ impl Workspace {
 
     /// The rows a drag aims at, in draw order.
     pub(super) fn spots(&self) -> Vec<Spot> {
-        (groups::entries(&self.placed(), &self.groups, false).into_iter())
+        (groups::entries(&self.placed(), &self.groups).into_iter())
             .filter_map(|entry| match entry {
                 Entry::Group(at) => Some(Spot::Group(self.groups[at].id)),
                 Entry::Project { at, .. } => Some(Spot::Project(self.projects[at].id)),
