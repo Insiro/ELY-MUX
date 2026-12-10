@@ -62,6 +62,7 @@ fn state(claude: Option<&str>) -> State {
         }],
         parked: Vec::new(),
         groups: Vec::new(),
+        shut_sections: Vec::new(),
     }
 }
 

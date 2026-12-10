@@ -252,7 +252,8 @@ impl Workspace {
             .p_2()
             .flex()
             .flex_col()
-            .children(rows.collect::<Vec<_>>());
+            .children(rows.collect::<Vec<_>>())
+            .children(self.ext_sections(cx));
         let list = if drags { self.track(list, cx) } else { list };
         let summary = SettingsStore::get(cx).usage_summary;
         let summary = summary.then(|| crate::usage::summary::element(self.usage.view.clone(), cx));

@@ -56,6 +56,15 @@ impl Workspace {
                     woken.push((at, self.add_doc(path, home.clone(), window, cx)));
                     continue;
                 }
+                // An extension's view opens once shown.
+                SavedTab::Ext {
+                    extension,
+                    view,
+                    label,
+                } => {
+                    woken.push((at, self.add_ext((extension, view, label), home.clone(), cx)));
+                    continue;
+                }
             };
             let start = folder.clone().map_or(Start::Home, Start::In);
             let place = (home.clone(), None);

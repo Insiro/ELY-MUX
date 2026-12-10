@@ -132,7 +132,7 @@ fn claude_ids(state: &State) -> Vec<String> {
     let tabs = trees.flat_map(|tree| &tree.tabs).chain(&state.others.tabs);
     tabs.filter_map(|tab| match tab {
         SavedTab::Terminal { claude, .. } => claude.clone(),
-        SavedTab::Doc { .. } => None,
+        SavedTab::Doc { .. } | SavedTab::Ext { .. } => None,
     })
     .collect()
 }
@@ -175,6 +175,9 @@ impl Workspace {
         let panels = std::mem::take(&mut state.panels);
         let parked = std::mem::take(&mut state.parked);
         let groups = super::sidebar::take_groups(&mut state);
+        self.shut = std::mem::take(&mut state.shut_sections)
+            .into_iter()
+            .collect();
         let (projects, dormant, selected) = parts(state, &mut self.next_project);
         self.parked = parked;
         super::parked::cap(&mut self.parked);
@@ -249,6 +252,7 @@ impl Workspace {
             );
             notice("et.store.corrupt", anyhow::anyhow!("{body}"), window, cx);
         }
+        super::exttabs::tell_problems(window, cx);
         self.refresh_all(cx);
         Ok(())
     }
@@ -275,6 +279,7 @@ impl Workspace {
         state.panels = self.saved_panels(cx);
         state.parked = self.parked.clone();
         self.save_groups(&mut state);
+        self.save_sections(&mut state);
         state
     }
 

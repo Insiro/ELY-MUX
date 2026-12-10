@@ -30,6 +30,9 @@ pub struct State {
     /// The left column's groups, which projects name by place; absent in files from before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub groups: Vec<SavedGroup>,
+    /// The extension sections shut in the left column, each `id#place`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shut_sections: Vec<String>,
 }
 
 /// A group of projects in the left column: its name, and whether it shows its projects.
@@ -137,6 +140,12 @@ pub enum SavedTab {
     },
     /// A document tab of the file at `path`.
     Doc { path: PathBuf },
+    /// View `view` of extension `extension`, under the label its item had.
+    Ext {
+        extension: String,
+        view: String,
+        label: String,
+    },
 }
 
 /// What the file gave.
@@ -166,6 +175,7 @@ impl State {
             panels: Vec::new(),
             parked: Vec::new(),
             groups: Vec::new(),
+            shut_sections: Vec::new(),
         }
     }
 
@@ -261,6 +271,15 @@ fn check_tabs(tabs: &[SavedTab]) -> Result<(), String> {
                 }
             }
             SavedTab::Doc { path } => absolute(path)?,
+            SavedTab::Ext {
+                extension, view, ..
+            } => {
+                for id in [extension, view] {
+                    if !crate::ext::manifest::sound_id(id) {
+                        return Err(format!("extension tab id `{id}` is no sound id"));
+                    }
+                }
+            }
         }
     }
     Ok(())

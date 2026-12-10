@@ -38,7 +38,7 @@ fn names(live: &[(Home, SavedTab, bool)]) -> Vec<String> {
     live.iter()
         .map(|(_, tab, shown)| match tab {
             SavedTab::Terminal { name, .. } => format!("{name}{}", if *shown { "*" } else { "" }),
-            SavedTab::Doc { .. } => "doc".into(),
+            SavedTab::Doc { .. } | SavedTab::Ext { .. } => "doc".into(),
         })
         .collect()
 }
