@@ -15,7 +15,7 @@ use gpui::{
     StyleRefinement, Styled, Window, div, px,
 };
 
-use super::{Workspace, tabs::body::doc_title};
+use super::{Workspace, panel::panel_shows, tabs::body::doc_title};
 use crate::{
     docs::{Document, Place},
     files::{Files, OpenTab, Preview, Toggled},
@@ -83,6 +83,10 @@ impl Workspace {
             id.0,
             path.display()
         );
+        // An extension's home has no right column to hold it.
+        if !panel_shows(&self.selected, true) {
+            return log::info!("app: no preview in an extension's home");
+        }
         // Closed first, so the folder its neighbor shows cannot close the new preview.
         self.close(id, window, cx);
         if !SettingsStore::get(cx).show_panel {
@@ -118,8 +122,7 @@ impl Workspace {
 
     /// Whether the right column shows Files.
     fn preview_visible(&self, cx: &Context<Self>) -> bool {
-        let settings = SettingsStore::get(cx);
-        settings.show_panel && self.shown_tab() == PanelTab::Files
+        self.panel_shown(cx) && self.tab == PanelTab::Files
     }
 
     /// The preview polls only while the right column shows Files.

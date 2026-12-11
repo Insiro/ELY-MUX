@@ -60,6 +60,7 @@ use dialogs::Asking;
 pub use entries::{drop_entry, lingering};
 pub use exttabs::show_ext_problems;
 pub use keys::bind_keys;
+use panel::panel_shows;
 pub use persist::Boot;
 use persist::{Dormant, Persist};
 use projects::Project;
@@ -252,10 +253,10 @@ impl Workspace {
         });
     }
 
-    /// Files and Git show `folder`; an extension's home keeps its own folder.
+    /// Files and Git show `folder`; an extension's home has no right column to follow.
     fn follow(&mut self, folder: &Path, cx: &mut Context<Self>) {
-        if let Home::Ext(id) = self.selected.clone() {
-            return self.follow_ext(&id, cx);
+        if !panel_shows(&self.selected, true) {
+            return;
         }
         self.files.update(cx, |files, cx| files.show(folder, cx));
         self.git.update(cx, |git, cx| git.show(folder, cx));
@@ -328,7 +329,7 @@ impl Render for Workspace {
             .items_center()
             .gap_2()
             .children(gear)
-            .child(right);
+            .children(panel_shows(&self.selected, true).then_some(right));
         let mut shell = ColumnShell::new("workspace").glass();
         let body = match self.current().map(|tab| tab.body.element()) {
             Some(body) => body,
@@ -365,8 +366,8 @@ impl Render for Workspace {
         } else {
             terminal = terminal.leading(left);
         }
-        if settings.show_panel {
-            let tab = self.shown_tab();
+        if self.panel_shown(cx) {
+            let tab = self.tab;
             let switch = self.panel_tabs(cx);
             let quiet = self
                 .current()
@@ -424,7 +425,9 @@ impl Render for Workspace {
                 )
             }))
             .on_action(cx.listener(|this, _: &TogglePanel, _, cx| {
-                this.toggle(|settings| settings.show_panel = !settings.show_panel, cx)
+                if panel_shows(&this.selected, true) {
+                    this.toggle(|settings| settings.show_panel = !settings.show_panel, cx)
+                }
             }))
             .on_action(cx.listener(|this, _: &NewSession, window, cx| {
                 if this.asking.is_none() {

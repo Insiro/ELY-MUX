@@ -109,32 +109,6 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The panels show extension `id`'s folder, where no Git runs; the home folder while it is missing.
-    pub(super) fn follow_ext(&mut self, id: &str, cx: &mut Context<Self>) {
-        let root = match crate::ext::folder(id) {
-            Ok(folder) if folder.is_dir() => Some(folder),
-            Ok(folder) => {
-                log::warn!(
-                    "app: extension {id}'s folder {} is missing",
-                    folder.display()
-                );
-                dirs::home_dir()
-            }
-            Err(error) => {
-                log::error!("app: extension {id} has no folder: {error:#}");
-                dirs::home_dir()
-            }
-        };
-        let Some(root) = root else {
-            return log::error!("app: no home folder for the panels");
-        };
-        self.files.update(cx, |files, cx| {
-            files.no_git(root.clone(), cx);
-            files.show(&root, cx);
-        });
-        self.keep_preview(&root, cx);
-    }
-
     /// Drops extension `id`'s entry and closes its tabs; a busy terminal or an agent among them asks first.
     fn drop_ext(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let home = Home::Ext(id.to_string());

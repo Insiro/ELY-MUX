@@ -127,11 +127,6 @@ pub fn root_dir() -> anyhow::Result<PathBuf> {
     Ok(crate::identity::config_dir()?.join("extensions"))
 }
 
-/// Extension `id`'s folder, found or not.
-pub fn folder(id: &str) -> anyhow::Result<PathBuf> {
-    Ok(root_dir()?.join(id))
-}
-
 /// The manifests are read: one no longer listed stops, the sidebar shows them, waiting views open, and a window tells what was skipped.
 fn found(list: Vec<Manifest>, problems: Vec<String>, cx: &mut App) {
     let all = cx.global::<Extensions>();

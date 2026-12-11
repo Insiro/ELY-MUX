@@ -39,11 +39,11 @@ pub(super) fn swap<D>(
     kept.remove(to)
 }
 
-/// The folder a home's own tree shows: its worktree, the extension's folder, or the home folder for Others.
+/// The folder a home's own tree shows: its worktree, or the home folder for Others; an extension's has none.
 pub(super) fn tree_root(home: &Home) -> Option<PathBuf> {
     match home {
         Home::Tree { path, .. } => Some(path.clone()),
-        Home::Ext(id) => crate::ext::folder(id).ok(),
+        Home::Ext(_) => None,
         Home::Others => dirs::home_dir(),
     }
 }
@@ -77,11 +77,13 @@ impl Workspace {
             preview: preview.map(Shown::Doc),
             share: self.preview_share,
         };
-        let from = self.selected.clone();
+        let from = std::mem::replace(&mut self.selected, home.clone());
         log::debug!("app: the right column of {from:?} kept");
         if let Some(back) = swap(&mut self.panels, from, left, home) {
             self.apply(back, window, cx);
         }
+        // Files and the preview poll only where the home shows a right column.
+        self.retab(window, cx);
     }
 
     /// Shows a kept right column; Files follows the home's folder after.
