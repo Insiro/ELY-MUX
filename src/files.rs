@@ -226,7 +226,7 @@ impl Files {
 
     /// Reads Git's marks in the background, one at a time.
     fn check(&mut self, cx: &mut Context<Self>) {
-        if self.marking.0 || self.kept.plain(&self.root) {
+        if self.marking.0 {
             self.marking.1 = self.marking.0;
             return;
         }

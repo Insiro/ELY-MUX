@@ -136,13 +136,7 @@ impl Workspace {
             Some(session) => (session.shell.clone(), session.args.clone()),
             None => (SettingsStore::get(cx).shell.clone(), Vec::new()),
         };
-        // A folder of the shown extension's stays in its home.
-        let home = match &self.selected {
-            Home::Ext(id) if crate::ext::folder(id).is_ok_and(|root| folder.starts_with(root)) => {
-                self.selected.clone()
-            }
-            _ => self.home_for(&folder),
-        };
+        let home = self.home_for(&folder);
         log::info!("app: tab here {} in {home:?}", folder.display());
         let after = (home == self.selected).then(|| self.current_id()).flatten();
         let program = (shell.as_str(), args);
