@@ -74,7 +74,7 @@ fn each_later_widget_reads() {
     assert!(table.multi && table.columns[0].toggle && !table.columns[1].toggle);
     assert_eq!(
         (table.selected.clone(), table.cell_action.as_deref()),
-        (vec!["r1".to_string()], Some("flip"))
+        (Some(vec!["r1".to_string()]), Some("flip"))
     );
     let plain = parse(&json!({"type": "button", "label": "a", "action": "b", "confirm": "Sure?"}));
     assert!(matches!(
@@ -98,6 +98,17 @@ fn a_log_keeps_its_last_lines() {
     };
     assert_eq!(log.lines.len(), LOG);
     assert_eq!(log.lines[0], "5");
+    let Node::Log(log) = parse(&json!({"type": "log", "lines": ["a\tb\u{7f}"]})) else {
+        panic!("a log");
+    };
+    assert_eq!(log.lines[0], "a\u{2409}b\u{2421}");
+    let mut lines = vec![Value::from(1)];
+    lines.extend((0..LOG).map(|_| Value::from("x")));
+    let late = json!({"type": "log", "lines": lines});
+    assert!(
+        error(late).contains("no string"),
+        "every line is checked, not only those kept"
+    );
 }
 
 #[test]
@@ -113,6 +124,8 @@ fn a_later_widget_that_does_not_read_is_an_error() {
         error(json!({"type": "input", "id": "i", "kind": "file", "accept": ["."]}))
             .contains("empty")
     );
+    let dotted = json!({"type": "input", "id": "i", "kind": "file", "accept": ["tar.gz"]});
+    assert!(error(dotted).contains("dot"));
     assert!(error(json!({"type": "checkbox", "id": "c"})).contains("label is missing"));
     assert!(
         error(json!({"type": "checkbox", "id": "c", "label": "l", "value": "yes"}))
@@ -157,7 +170,8 @@ fn values_gather_every_later_field() {
         {"type": "input", "id": "sheet", "kind": "file"},
         {"type": "checkbox", "id": "dry", "label": "Dry"},
         {"type": "tabs", "id": "tab", "value": "a", "items": [{"value": "a"}, {"value": "b"}], "action": "t"},
-        {"type": "table", "id": "many", "multiSelect": true, "selected": ["r1"], "columns": [{"key": "a"}]},
+        {"type": "table", "id": "many", "multiSelect": true, "selected": ["r1"], "columns": [{"key": "a"}],
+         "rows": [{"key": "r1"}, {"key": "r2"}]},
         {"type": "table", "id": "one", "columns": [{"key": "a"}]}
     ]}));
     let index = Index::of(&tree);
@@ -195,6 +209,29 @@ fn values_gather_every_later_field() {
 }
 
 #[test]
+fn a_table_keeps_its_choice_until_a_tree_names_one() {
+    let tree = |selected: Option<Value>, rows: &[&str]| {
+        let rows: Vec<Value> = rows.iter().map(|key| json!({"key": key})).collect();
+        let mut table = json!({"type": "table", "id": "t", "multiSelect": true, "columns": [{"key": "a"}], "rows": rows});
+        if let Some(selected) = selected {
+            table["selected"] = selected;
+        }
+        Index::of(&parse(&table))
+    };
+    let mut held = Held::default();
+    held.carry(&tree(Some(json!(["a", "b"])), &["a", "b"]));
+    held.carry(&tree(None, &["a", "b"]));
+    assert_eq!(held.tables["t"], ["a", "b"], "left out, the choice stays");
+    held.carry(&tree(None, &["b"]));
+    assert_eq!(held.tables["t"], ["b"], "a row gone leaves the choice");
+    held.carry(&tree(Some(Value::Null), &["b"]));
+    assert!(held.tables["t"].is_empty(), "null clears it");
+    held.carry(&tree(Some(json!(["b"])), &["b"]));
+    held.carry(&tree(Some(json!([])), &["b"]));
+    assert!(held.tables["t"].is_empty(), "[] clears it");
+}
+
+#[test]
 fn a_section_keeps_its_fold_until_a_tree_names_one() {
     let tree = |collapsed: Value| {
         parse(&json!({"type": "section", "title": "s", "collapsed": collapsed, "children": []}))
@@ -226,4 +263,31 @@ fn a_file_is_accepted_by_its_extension() {
     assert!(!held::accepted(Path::new("/a/b.txt"), &accept));
     assert!(!held::accepted(Path::new("/a/csv"), &accept));
     assert!(held::accepted(Path::new("/a/b"), &[]));
+}
+
+#[test]
+fn a_section_with_an_id_keeps_its_fold_wherever_it_moves() {
+    let tree = |at_end: bool| {
+        let section = json!({"type": "section", "id": "more", "title": "s", "children": [{"type": "progress"}]});
+        let children = if at_end {
+            json!([{"type": "text", "text": "a"}, section])
+        } else {
+            json!([section])
+        };
+        Index::of(&parse(&json!({"type": "column", "children": children})))
+    };
+    let mut held = Held::default();
+    let index = tree(false);
+    held.carry(&index);
+    assert_eq!(index.sweeps, ["r.0.0"]);
+    assert!(!index.hidden("r.0.0", &held.folded));
+    held.folded.insert("more".into(), true);
+    assert!(
+        index.hidden("r.0.0", &held.folded),
+        "a folded section's progress does not sweep"
+    );
+    let moved = tree(true);
+    held.carry(&moved);
+    assert_eq!(held.folded.get("more"), Some(&true));
+    assert!(moved.hidden("r.1.0", &held.folded) && !moved.hidden("r.10", &held.folded));
 }

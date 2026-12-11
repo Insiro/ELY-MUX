@@ -57,8 +57,8 @@ pub struct Table {
     pub id: String,
     pub columns: Vec<Column>,
     pub rows: Vec<Row>,
-    /// One key, or any number under `multi`.
-    pub selected: Vec<String>,
+    /// One key, or any number under `multi`; none when the tree leaves it out, so the held choice stays.
+    pub selected: Option<Vec<String>>,
     pub action: Option<String>,
     pub empty: Option<String>,
     /// Sent when a toggle cell changes.
@@ -165,6 +165,8 @@ pub enum Node {
     },
     Log(Log),
     Section {
+        /// Keys its fold; its path when absent.
+        id: Option<String>,
         title: String,
         children: Vec<Node>,
         collapsed: Option<bool>,
@@ -281,6 +283,7 @@ fn widget(kind: &str, object: &Map<String, Value>, depth: usize) -> Result<Node,
         "progress" => more::progress(object)?,
         "log" => more::log(object)?,
         "section" => Node::Section {
+            id: text(object, "id")?,
             title: needed(object, "title")?,
             children: children(object, depth)?,
             collapsed: more::flag(object, "collapsed")?,
@@ -425,13 +428,15 @@ fn table(object: &Map<String, Value>) -> Result<Table, String> {
     };
     let multi = more::flag(object, "multiSelect")?.unwrap_or(false);
     let selected = match object.get("selected") {
-        None | Some(Value::Null) => Vec::new(),
-        Some(Value::String(key)) => vec![key.clone()],
-        Some(Value::Array(keys)) if multi => keys
-            .iter()
-            .map(|key| key.as_str().map(str::to_string))
-            .collect::<Option<_>>()
-            .ok_or("selected holds a key that is no string")?,
+        None => None,
+        Some(Value::Null) => Some(Vec::new()),
+        Some(Value::String(key)) => Some(vec![key.clone()]),
+        Some(Value::Array(keys)) if multi => Some(
+            keys.iter()
+                .map(|key| key.as_str().map(str::to_string))
+                .collect::<Option<_>>()
+                .ok_or("selected holds a key that is no string")?,
+        ),
         Some(_) if multi => return Err("selected is neither a string nor a list".into()),
         Some(_) => return Err("selected is no string".into()),
     };

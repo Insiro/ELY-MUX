@@ -48,9 +48,9 @@ pub(super) fn input(object: &Map<String, Value>) -> Result<Node, String> {
             .iter()
             .map(|item| {
                 let item = item.as_str().ok_or("accept holds no string")?;
-                let item = item.trim_start_matches('.').to_lowercase();
-                if item.is_empty() {
-                    return Err("accept holds an empty extension");
+                let item = item.strip_prefix('.').unwrap_or(item).to_lowercase();
+                if item.is_empty() || item.contains('.') {
+                    return Err("accept holds an extension that is empty or holds a dot");
                 }
                 Ok(item)
             })
@@ -100,12 +100,15 @@ pub(super) fn log(object: &Map<String, Value>) -> Result<Node, String> {
     let Some(Value::Array(listed)) = object.get("lines") else {
         return Err("lines is no list".into());
     };
+    if !listed.iter().all(Value::is_string) {
+        return Err("lines holds a line that is no string".into());
+    }
     let skip = listed.len().saturating_sub(LOG);
     let lines = listed[skip..]
         .iter()
-        .map(|line| line.as_str().map(str::to_string))
-        .collect::<Option<Vec<_>>>()
-        .ok_or("lines holds a line that is no string")?;
+        .filter_map(Value::as_str)
+        .map(crate::sessions::one_line)
+        .collect();
     Ok(Node::Log(Log {
         lines: Arc::new(lines),
         follow: flag(object, "follow")?.unwrap_or(false),

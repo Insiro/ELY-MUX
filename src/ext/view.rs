@@ -6,14 +6,16 @@ use ely_gpui_component::{
     forms::{InputEvent, TextInput},
     i18n::text,
     primitives::Severity,
+    theme::Theme,
 };
 use gpui::{
-    AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable, Task,
-    UniformListScrollHandle, Window,
+    AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable, UniformListScrollHandle,
+    Window,
 };
 use serde_json::{Map, Value, json};
 
 use super::{
+    draw::Sweep,
     heard::{Reply, short},
     index::Index,
     json::JsonPane,
@@ -65,10 +67,10 @@ pub struct ExtView {
     pub(super) confirm: Option<Pressed>,
     /// The field a typed question asks into.
     pub(super) typed: Option<Entity<TextInput>>,
-    /// Steps an unknown progress's sweep while shown.
-    sweep: Option<Task<()>>,
-    /// The sweep's steps so far.
-    pub(super) tick: u32,
+    /// Each unknown progress's sweep by its path, stepping only while it shows.
+    pub(super) sweeps: HashMap<String, Entity<Sweep>>,
+    /// The system's file chooser is open.
+    choosing: bool,
     visible: bool,
     pub(super) banner: Option<(Severity, String)>,
     focus: FocusHandle,
@@ -91,6 +93,9 @@ impl ExtView {
             }
         })
         .detach();
+        // Reduced motion may change while it shows.
+        cx.observe_global::<Theme>(|this, cx| this.step(cx))
+            .detach();
         Self {
             ext,
             view,
@@ -107,8 +112,8 @@ impl ExtView {
             logs: HashMap::new(),
             confirm: None,
             typed: None,
-            sweep: None,
-            tick: 0,
+            sweeps: HashMap::new(),
+            choosing: false,
             visible: false,
             banner: None,
             focus: cx.focus_handle(),
@@ -133,7 +138,7 @@ impl ExtView {
         self.busy = 0;
         self.banner = None;
         if !super::discovered(cx) {
-            self.phase = Phase::Loading;
+            self.set_phase(Phase::Loading, cx);
             super::wait_for_list(cx.entity().downgrade(), cx);
             return cx.notify();
         }
@@ -144,7 +149,7 @@ impl ExtView {
                 self.view
             );
             let why = text(cx, "et.ext.missing", &[("id", &self.ext)]).to_string();
-            self.phase = Phase::Failed(why, false);
+            self.set_phase(Phase::Failed(why, false), cx);
             cx.emit(ExtEvent::Changed);
             return cx.notify();
         }
@@ -161,7 +166,7 @@ impl ExtView {
             }
         };
         log::info!("ext: {} opens view {} as {instance}", self.ext, self.view);
-        self.phase = Phase::Loading;
+        self.set_phase(Phase::Loading, cx);
         self.serial += 1;
         let serial = self.serial;
         let params = json!({"view": self.view, "instance": instance});
@@ -195,7 +200,7 @@ impl ExtView {
         }
         self.serial += 1;
         self.busy = 0;
-        self.phase = Phase::Disabled;
+        self.set_phase(Phase::Disabled, cx);
         super::wait_for_list(cx.entity().downgrade(), cx);
         cx.emit(ExtEvent::Changed);
         cx.notify();
@@ -216,7 +221,7 @@ impl ExtView {
             self.view,
             short(&why)
         );
-        self.phase = Phase::Failed(why, true);
+        self.set_phase(Phase::Failed(why, true), cx);
         self.busy = 0;
         cx.emit(ExtEvent::Changed);
         cx.notify();
@@ -245,6 +250,12 @@ impl ExtView {
         cx.notify();
     }
 
+    /// Every phase change goes here, so the sweeps follow it.
+    fn set_phase(&mut self, phase: Phase, cx: &mut Context<Self>) {
+        self.phase = phase;
+        self.step(cx);
+    }
+
     /// Shows `node` in place of what showed; fields gone from it are dropped.
     pub fn replace(&mut self, node: Node, cx: &mut Context<Self>) {
         let index = Index::of(&node);
@@ -255,10 +266,13 @@ impl ExtView {
         self.panes.retain(|path, _| jsons.contains(path.as_str()));
         let logs: HashSet<&str> = index.logs.iter().map(|(path, _)| path.as_str()).collect();
         self.logs.retain(|path, _| logs.contains(path.as_str()));
+        self.sweeps.retain(|path, _| index.sweeps.contains(path));
+        for path in &index.sweeps {
+            (self.sweeps.entry(path.clone())).or_insert_with(|| cx.new(|_| Sweep::default()));
+        }
         self.index = index;
-        self.phase = Phase::Shown(node);
         self.fresh = true;
-        self.step(cx);
+        self.set_phase(Phase::Shown(node), cx);
         cx.emit(ExtEvent::Changed);
         cx.notify();
     }
@@ -271,12 +285,14 @@ impl ExtView {
         self.fresh = false;
         let mut made = Vec::new();
         for field in &self.index.inputs {
-            let kept = self.inputs.get(&field.id).filter(|(kind, input)| {
-                *kind == field.kind
-                    && input.read(cx).rows().map_or(0, |(least, _)| least) == field.rows
-            });
+            let old = (self.inputs.get(&field.id))
+                .filter(|(kind, _)| *kind == field.kind)
+                .map(|(_, input)| input.clone());
+            let kept = old
+                .clone()
+                .filter(|input| input.read(cx).rows().map_or(0, |(least, _)| least) == field.rows);
             let input = match kept {
-                Some((_, input)) => input.clone(),
+                Some(input) => input,
                 None => {
                     let input = cx.new(|cx| match field.kind {
                         Kind::Number => TextInput::new(window, cx)
@@ -286,6 +302,11 @@ impl ExtView {
                         }
                         _ => TextInput::new(window, cx),
                     });
+                    // A textarea of new rows keeps what was typed.
+                    if let Some(old) = old {
+                        let typed = old.read(cx).text().to_string();
+                        input.update(cx, |input, cx| input.set_text(typed, cx));
+                    }
                     made.push((field.id.clone(), input.clone()));
                     self.inputs
                         .insert(field.id.clone(), (field.kind, input.clone()));
@@ -340,6 +361,17 @@ impl ExtView {
 
     /// Sends `action` with every value, `extra` over them; a tree answered replaces the view, answers applied as they arrive.
     pub fn act(&mut self, action: &str, extra: Vec<(String, Value)>, cx: &mut Context<Self>) {
+        self.act_undo(action, extra, None, cx);
+    }
+
+    /// As `act`; an answer that is no tree drops the toggle cell `undo` drew changed.
+    pub(super) fn act_undo(
+        &mut self,
+        action: &str,
+        extra: Vec<(String, Value)>,
+        undo: Option<(String, String, String)>,
+        cx: &mut Context<Self>,
+    ) {
         let shown = matches!(self.phase, Phase::Shown(_));
         let Some(instance) = self.instance.clone().filter(|_| shown) else {
             return log::debug!("ext: an action waits for no shown view");
@@ -365,6 +397,10 @@ impl ExtView {
                     return;
                 }
                 this.busy = this.busy.saturating_sub(1);
+                let tree = matches!(answer, Ok(Reply { tree: Some(_), .. }));
+                if let Some(cell) = undo.filter(|_| !tree) {
+                    this.held.cells.remove(&cell);
+                }
                 match answer {
                     Ok(Reply {
                         tree: Some(tree), ..

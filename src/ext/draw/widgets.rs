@@ -8,13 +8,12 @@ use ely_gpui_component::{
     i18n::text,
     motion::ProgressBar,
     overlays::{ConfirmDialog, Dialog},
-    primitives::{Icon, IconName},
+    primitives::{FocusRing, Icon, IconName},
     theme::{ActiveTheme, ControlSize, IconSize, Radius, TextSize},
 };
 use gpui::{
     AnyElement, App, Context, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, relative, rems,
-    uniform_list,
+    StatefulInteractiveElement, Styled, Window, div, rems, transparent_black, uniform_list,
 };
 
 use super::{Paint, Style, labelled, said};
@@ -22,9 +21,6 @@ use crate::ext::{
     tree::{Log, Node, more::typed_ok},
     view::{ExtView, Pressed},
 };
-
-/// How many steps a sweep takes across its lane.
-const ACROSS: u32 = 16;
 
 impl Paint<'_> {
     /// The chosen path, read-only, and Choose…, which asks the system.
@@ -100,7 +96,7 @@ impl Paint<'_> {
             .into_any_element()
     }
 
-    /// Ely's bar for a known share; for an unknown one, a sweep the view steps ten times a second, not every frame.
+    /// Ely's bar for a known share; for an unknown one, a sweep in its own entity, stepped ten times a second.
     pub(super) fn progress(
         &self,
         value: Option<f32>,
@@ -108,33 +104,12 @@ impl Paint<'_> {
         path: &str,
         cx: &App,
     ) -> AnyElement {
-        let theme = cx.theme();
         let bar = match value {
             Some(share) => ProgressBar::new(self.id(path), share).into_any_element(),
-            None => {
-                let at = (self.view.tick % ACROSS) as f32 / ACROSS as f32;
-                let left = if theme.reduced_motion {
-                    0.35
-                } else {
-                    -0.3 + 1.3 * at
-                };
-                let sweep = div()
-                    .absolute()
-                    .top_0()
-                    .h_full()
-                    .w(relative(0.3))
-                    .left(relative(left))
-                    .rounded_full()
-                    .bg(theme.colors.fg);
-                div()
-                    .relative()
-                    .h(theme.progress_thickness())
-                    .rounded_full()
-                    .overflow_hidden()
-                    .bg(theme.colors.border)
-                    .child(sweep)
-                    .into_any_element()
-            }
+            None => match self.view.sweeps.get(path) {
+                Some(sweep) => sweep.clone().into_any_element(),
+                None => div().into_any_element(),
+            },
         };
         div()
             .w_full()
@@ -181,26 +156,33 @@ impl Paint<'_> {
     }
 
     /// A bordered group under its title, which folds it.
+    /// `key` keeps its fold: its id, else its path. Enter and Space fold it as a press does.
     pub(super) fn section(
         &self,
         title: &str,
+        key: &str,
+        folded: bool,
         body: Vec<AnyElement>,
         path: &str,
         cx: &App,
     ) -> AnyElement {
         let theme = cx.theme();
-        let folded = self.view.held.folded.get(path).copied().unwrap_or(false);
         let chevron = if folded {
             IconName::ChevronRight
         } else {
             IconName::ChevronDown
         };
-        let (entity, at) = (self.entity.clone(), path.to_string());
+        let (entity, at) = (self.entity.clone(), key.to_string());
         let head = div()
             .id(self.id(&format!("{path}.head")))
             .flex()
             .items_center()
             .gap_1()
+            .tab_index(0)
+            .border_1()
+            .border_color(transparent_black())
+            .rounded(theme.radius(Radius::Sm))
+            .focus_ring(cx)
             .cursor_pointer()
             .text_size(theme.text_size(TextSize::Sm))
             .font_weight(FontWeight::SEMIBOLD)
@@ -218,7 +200,7 @@ impl Paint<'_> {
             .border_color(theme.colors.border)
             .rounded(theme.radius(Radius::Md))
             .child(head)
-            .when(!folded, |section| section.children(body))
+            .children(body)
             .into_any_element()
     }
 
@@ -306,6 +288,10 @@ pub(super) fn question(
                 .variant(variant)
                 .disabled(!ready)
                 .on_click(move |_, window, cx| {
+                    // The field may have changed since OK was drawn enabled.
+                    if !typed_ok(Some(&typed), field.read(cx).text()) {
+                        return log::info!("ext: a typed question's text does not match");
+                    }
                     close(window, cx);
                     send(&button, cx);
                 })

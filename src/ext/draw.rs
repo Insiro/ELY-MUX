@@ -23,8 +23,11 @@ use super::{
     view::{ExtView, Phase},
 };
 
+mod sweep;
 mod table;
 mod widgets;
+
+pub use sweep::Sweep;
 
 /// What every widget's drawing reads.
 struct Paint<'a> {
@@ -173,10 +176,18 @@ impl Paint<'_> {
             Node::Progress { value, text } => self.progress(*value, text.as_deref(), path, cx),
             Node::Log(log) => self.log(log, path, cx),
             Node::Section {
-                title, children, ..
+                id,
+                title,
+                children,
+                ..
             } => {
-                let body = self.parts(children, path, window, cx);
-                self.section(title, body, path, cx)
+                let key = id.as_deref().unwrap_or(path);
+                let folded = self.view.held.folded.get(key).copied().unwrap_or(false);
+                let body = match folded {
+                    true => Vec::new(),
+                    false => self.parts(children, path, window, cx),
+                };
+                self.section(title, key, folded, body, path, cx)
             }
             Node::Tabs {
                 id,

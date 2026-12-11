@@ -21,7 +21,7 @@ pub struct Held {
     pub files: HashMap<String, String>,
     /// Toggle cells changed since the last tree, by table, row and column.
     pub cells: HashMap<(String, String, String), bool>,
-    /// Sections folded or opened, by path.
+    /// Sections folded or opened, by id, else path.
     pub folded: HashMap<String, bool>,
 }
 
@@ -34,7 +34,14 @@ impl Held {
             }
         }
         for table in &index.tables {
-            self.tables.insert(table.id.clone(), table.selected.clone());
+            if let Some(selected) = &table.selected {
+                self.tables.insert(table.id.clone(), selected.clone());
+            }
+            if table.multi
+                && let Some(held) = self.tables.get_mut(&table.id)
+            {
+                held.retain(|key| table.rows.contains(key));
+            }
         }
         for (id, value) in &index.checks {
             if let Some(value) = value {
@@ -46,9 +53,9 @@ impl Held {
                 self.files.insert(file.id.clone(), value.clone());
             }
         }
-        for (path, collapsed) in &index.sections {
-            if let Some(collapsed) = collapsed {
-                self.folded.insert(path.clone(), *collapsed);
+        for fold in &index.sections {
+            if let Some(collapsed) = fold.collapsed {
+                self.folded.insert(fold.key.clone(), collapsed);
             }
         }
         self.cells.clear();
@@ -58,7 +65,7 @@ impl Held {
         keep(&mut self.files, index.files.iter().map(|file| &file.id));
         keep(
             &mut self.folded,
-            index.sections.iter().map(|(path, _)| path),
+            index.sections.iter().map(|fold| &fold.key),
         );
     }
 }
@@ -99,9 +106,11 @@ pub fn values(
         values.insert(id.clone(), Value::Bool(on));
     }
     for table in &index.tables {
-        let selected = held.tables.get(&table.id).unwrap_or(&table.selected);
+        let selected = (held.tables.get(&table.id))
+            .or(table.selected.as_ref())
+            .map_or(&[][..], Vec::as_slice);
         let value = match (table.multi, selected.first()) {
-            (true, _) => Value::from(selected.clone()),
+            (true, _) => Value::from(selected.to_vec()),
             (false, Some(key)) => Value::String(key.clone()),
             (false, None) => Value::Null,
         };

@@ -1,14 +1,9 @@
 //! What the later widgets do: a checkbox, a file chosen, a toggle cell, a section folded, a sweep stepped and a typed question.
 
-use std::time::Duration;
-
 use ely_gpui_component::{forms::TextInput, i18n::text, theme::ActiveTheme};
 use gpui::{AppContext, Context, Entity, Focusable, PathPromptOptions, Window};
 
 use super::{ExtView, Phase, held};
-
-/// How often an unknown progress's sweep steps.
-const STEP: Duration = Duration::from_millis(100);
 
 impl ExtView {
     /// A checkbox changed, sent when it names an action.
@@ -34,6 +29,10 @@ impl ExtView {
         action: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        if self.choosing {
+            return log::debug!("ext: a file chooser is already open");
+        }
+        self.choosing = true;
         let chosen = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -41,13 +40,24 @@ impl ExtView {
             prompt: Some(text(cx, "et.ext.choose_file", &[])),
         });
         cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(paths))) = chosen.await else {
-                return log::info!("ext: no file chosen");
-            };
-            let Some(path) = paths.into_iter().next() else {
-                return;
-            };
+            let chosen = chosen.await;
             let _ = this.update(cx, |this, cx| {
+                this.choosing = false;
+                let path = match chosen {
+                    Ok(Ok(Some(paths))) => paths.into_iter().next(),
+                    Ok(Ok(None)) => None,
+                    Ok(Err(error)) => {
+                        log::warn!("ext: the file chooser failed: {error:#}");
+                        return this.tell("error", &error.to_string(), cx);
+                    }
+                    Err(_) => {
+                        log::warn!("ext: the file chooser's answer was dropped");
+                        return this.tell("error", "the file chooser gave no answer", cx);
+                    }
+                };
+                let Some(path) = path else {
+                    return log::info!("ext: no file chosen");
+                };
                 if !held::accepted(&path, &accept) {
                     log::info!("ext: a chosen file's extension is not accepted");
                     let listed = accept.join(", ");
@@ -81,41 +91,25 @@ impl ExtView {
         cx: &mut Context<Self>,
     ) {
         let key = (table.to_string(), row.to_string(), col.to_string());
-        self.held.cells.insert(key, on);
-        self.act(action, vec![held::cell(row, col, on)], cx);
+        self.held.cells.insert(key.clone(), on);
+        self.act_undo(action, vec![held::cell(row, col, on)], Some(key), cx);
     }
 
-    /// A section's heading pressed.
-    pub(in crate::ext) fn fold(&mut self, path: &str, folded: bool, cx: &mut Context<Self>) {
-        self.held.folded.insert(path.to_string(), !folded);
+    /// A section's heading pressed; `key` is its id, else its path.
+    pub(in crate::ext) fn fold(&mut self, key: &str, folded: bool, cx: &mut Context<Self>) {
+        self.held.folded.insert(key.to_string(), !folded);
+        self.step(cx);
         cx.notify();
     }
 
-    /// Steps the sweep while an unknown progress shows and motion is welcome; else stops it.
+    /// Runs each sweep while its progress shows, outside a folded section, and motion is welcome.
     pub(super) fn step(&mut self, cx: &mut Context<Self>) {
-        let wanted = self.visible
-            && self.index.sweeps
-            && matches!(self.phase, Phase::Shown(_))
-            && !cx.theme().reduced_motion;
-        if !wanted {
-            self.sweep = None;
-            return;
+        let live =
+            self.visible && matches!(self.phase, Phase::Shown(_)) && !cx.theme().reduced_motion;
+        for (path, sweep) in &self.sweeps {
+            let on = live && !self.index.hidden(path, &self.held.folded);
+            sweep.update(cx, |sweep, cx| sweep.run(on, cx));
         }
-        if self.sweep.is_some() {
-            return;
-        }
-        self.sweep = Some(cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(STEP).await;
-                let stepped = this.update(cx, |this, cx| {
-                    this.tick = this.tick.wrapping_add(1);
-                    cx.notify();
-                });
-                if stepped.is_err() {
-                    return;
-                }
-            }
-        }));
     }
 
     /// The field a typed question reads, made once it shows.
@@ -130,6 +124,7 @@ impl ExtView {
         let field = cx.new(|cx| TextInput::new(window, cx));
         cx.observe(&field, |_, _, cx| cx.notify()).detach();
         let focus = field.read(cx).focus_handle(cx);
+        // Ely's `Dialog::focus_first` is private to Ely, so focus lands once the dialog has drawn.
         window.defer(cx, move |window, cx| window.focus(&focus, cx));
         self.typed = Some(field.clone());
         field

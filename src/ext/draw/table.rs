@@ -12,6 +12,7 @@ use gpui::{
 
 use super::{Paint, said};
 use crate::ext::tree::{Column, Style, Table, shown};
+use serde_json::Value;
 
 /// The most rows a table draws.
 pub const ROWS: usize = 500;
@@ -53,17 +54,14 @@ pub(super) fn draw(paint: &Paint, table: &Table, path: &str, cx: &App) -> AnyEle
                 .iter()
                 .map(|column| cell(column).child(column.label.clone())),
         );
-    let selected = paint
-        .view
-        .held
-        .tables
-        .get(&table.id)
-        .unwrap_or(&table.selected);
+    let selected = (paint.view.held.tables.get(&table.id))
+        .or(table.selected.as_ref())
+        .map_or(&[][..], Vec::as_slice);
     let rows = table.rows.iter().take(ROWS).enumerate().map(|(at, row)| {
         let lit = selected.contains(&row.key);
         let cells = table.columns.iter().enumerate().map(|(col, column)| {
             if column.toggle {
-                return toggle(paint, table, row, column, &format!("{path}.{at}.{col}"));
+                return toggle(paint, table, row, column, &format!("{path}.{at}.{col}"), cx);
             }
             let value = row.cells.get(&column.key).map(shown).unwrap_or_default();
             cell(column)
@@ -72,10 +70,25 @@ pub(super) fn draw(paint: &Paint, table: &Table, path: &str, cx: &App) -> AnyEle
                 })
                 .child(value)
         });
-        // The row's press flips its mark, so the checkbox only shows it.
-        let marked = table
-            .multi
-            .then(|| mark().child(Checkbox::new(paint.id(&format!("{path}.{at}.m")), lit)));
+        let (entity, id, key, action) = (
+            paint.entity.clone(),
+            table.id.clone(),
+            row.key.clone(),
+            table.action.clone(),
+        );
+        // The checkbox's press is its own, so the row's does not flip it back.
+        let marked = table.multi.then(|| {
+            let check = Checkbox::new(paint.id(&format!("{path}.{at}.m")), lit).on_change(
+                move |_, _, cx| {
+                    entity.update(cx, |view, cx| {
+                        view.press_row(&id, &key, action.as_deref(), cx)
+                    })
+                },
+            );
+            mark()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(check)
+        });
         let (entity, id, key, action) = (
             paint.entity.clone(),
             table.id.clone(),
@@ -136,11 +149,18 @@ fn toggle(
     row: &crate::ext::tree::Row,
     column: &Column,
     path: &str,
+    cx: &App,
 ) -> Div {
     let key = (table.id.clone(), row.key.clone(), column.key.clone());
-    let on = (paint.view.held.cells.get(&key).copied())
-        .or_else(|| row.cells.get(&column.key).and_then(|value| value.as_bool()))
-        .unwrap_or(false);
+    let sent = match row.cells.get(&column.key) {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(on)) => *on,
+        Some(_) => {
+            let why = format!("{}: not a boolean", column.key);
+            return cell(column).child(said(&why, Style::Error, cx));
+        }
+    };
+    let on = paint.view.held.cells.get(&key).copied().unwrap_or(sent);
     let entity = paint.entity.clone();
     let action = table.cell_action.clone().unwrap_or_default();
     let switch = Switch::new(paint.id(path), on).on_change(move |on, _, cx| {
