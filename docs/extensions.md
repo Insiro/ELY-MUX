@@ -117,17 +117,19 @@ Trees apply per instance in the order they arrive, the latest winning: an action
 
 `values` holds every field of the current tree by its id:
 
-- each `input`: its text, a string, whatever its `kind`;
-- each `select`: its chosen value, a string, or `null` before any;
-- each `table`: its selected row's key, a string, or `null`.
+- each `input`: its text, a string, whatever its `kind`; a `file`'s full path, or `""` before one is chosen;
+- each `select` and `tabs`: its chosen value, a string, or `null` before any;
+- each `checkbox`: `true` or `false`;
+- each `table`: its selected row's key, a string, or `null`; under `multiSelect`, the list of its marked rows' keys, `[]` for none.
 
 An action may add to them:
 
 - a table's `rowAction` sets `values[<table id>]` to the pressed row's key;
 - a pager sets `values.page`, a number counting from 1;
-- a button with `value` sets `values["$value"]` to it.
+- a button with `value` sets `values["$value"]` to it;
+- a toggle cell's change sets `values["$cell"]` to `{"row": <row key>, "col": <column key>, "value": <bool>}`.
 
-A `select` with `action` sends it on every change, `values` already holding the new choice. Enter in an `input` with `submit` sends that action.
+A `select`, `checkbox` or `tabs` with `action` sends it on every change, `values` already holding the new value; a `file` with `action` sends it once a file is chosen. Enter in an `input` with `submit` sends that action; in a `textarea`, Enter breaks the line and Cmd-Enter (Ctrl-Enter off macOS) sends it.
 
 ### Deadlines
 
@@ -146,18 +148,23 @@ A tree is one widget. Every widget is an object with `type`; other keys are opti
 | `column` | `children` | Its children stacked, a gap between. |
 | `row` | `children` | Its children side by side, wrapping, aligned at their bottoms. |
 | `text` | **`text`**, `style`: `muted`, `title`, `error`, `mono` | A line in the theme's colors and sizes. |
-| `input` | **`id`**, `label`, `value`, `placeholder`, `kind` (`text`, `number`, `date` or `datetime`), `submit` (an action) | Ely's text field under its label. `number` takes digits, `-` and `.`; `date` and `datetime` hint `YYYY-MM-DD` and `YYYY-MM-DD HH:MM:SS` unless a placeholder is given. |
+| `input` | **`id`**, `label`, `value`, `placeholder`, `kind` (`text`, `number`, `date`, `datetime`, `textarea` or `file`), `submit` (an action); a `textarea`'s `rows` (1 to 40, default 8) and `mono`; a `file`'s `accept` (extensions, e.g. `["xlsx", "csv"]`, a leading `.` and case ignored) and `action` | Ely's text field under its label. `number` takes digits, `-` and `.`; `date` and `datetime` hint `YYYY-MM-DD` and `YYYY-MM-DD HH:MM:SS` unless a placeholder is given. `textarea` is a field of `rows` lines, across the view, in the mono font with `mono`. `file` shows the chosen path, read-only, and Choose…, which opens the system's chooser for one file without holding the main thread; the system's chooser filters nothing, so a file whose extension `accept` lacks is refused in a banner and the field keeps its path. A path that is not UTF-8 is refused likewise. |
+| `checkbox` | **`id`**, **`label`**, `value` (a boolean), `action` | Ely's checkbox beside its label. |
 | `select` | **`id`**, **`options`**: `[{"value", "label"}]`, `label`, `value`, `action` (an action) | Ely's select. An option without `label` shows its value; at least one option. |
-| `button` | **`label`**, **`action`**, `variant` (`default`, `primary` or `danger`), `confirm` (a message), `value` (a string) | Ely's button. With `confirm`, Ely's confirm dialog asks that message first, its button red for `danger`. |
-| `table` | **`id`**, **`columns`**: `[{"key", "label", "width", "mono"}]`, `rows`: `[{"key", "cells": {<column key>: value}}]`, `selected`, `rowAction`, `empty` | A header and rows; a press selects the row and sends `rowAction`. `width` is in logical pixels, else the column shares what is left; `mono` draws it in the mono font. A cell may be any JSON scalar; a non-string shows as JSON. At most 500 rows draw, with a line saying how many there are; `empty` shows when there are none. |
+| `button` | **`label`**, **`action`**, `variant` (`default`, `primary` or `danger`), `confirm` (a message, or `{"message", "typed", "danger"}`), `value` (a string) | Ely's button. With `confirm`, Ely's confirm dialog asks that message first, its button red for the `danger` variant or `confirm.danger`. With `typed`, a non-empty string, the dialog holds a field and its confirming button stays off until the field holds exactly that text, case and spaces counted. |
+| `table` | **`id`**, **`columns`**: `[{"key", "label", "width", "mono", "kind"}]`, `rows`: `[{"key", "cells": {<column key>: value}}]`, `selected`, `rowAction`, `cellAction`, `multiSelect`, `empty` | A header and rows; a press selects the row and sends `rowAction`. `width` is in logical pixels, else the column shares what is left; `mono` draws it in the mono font. A cell may be any JSON scalar; a non-string shows as JSON. A column of `kind` `toggle` (default `text`) draws each cell as Ely's switch, on for `true` and off for anything else; a switch's press is its own, not the row's, and sends `cellAction`, which such a table must name. The switch shows its new state until the next tree, which decides it: the host keeps no change the extension does not send back. With `multiSelect`, each row leads with a checkbox, and a press anywhere on a row marks or unmarks it, then sends `rowAction`; `selected` may then be a list of keys. At most 500 rows draw, with a line saying how many there are; `empty` shows when there are none. |
 | `pager` | **`page`**, **`pageSize`**, **`action`**, `total`, `hasMore` | With `total`, Ely's numbered pages and the total; else back and next, next enabled by `hasMore`. Pages count from 1. |
 | `json` | `value` | Any JSON as a tree whose maps and lists fold, with a search and a button that copies the whole, pretty-printed. |
 | `split` | **`left`**, **`right`**, `ratio` (0.1 to 0.9, default 0.6) | Two panes side by side, each scrolling, split by a handle the user drags. |
 | `loading` | `text` | A spinner and its text, `Loading…` by default. |
+| `progress` | `value` (0 to 1), `text` | Ely's progress bar across the view, its text under it; without `value`, a sweep, stepped ten times a second while the view shows and still under reduced motion, rather than at every frame. |
+| `log` | **`lines`** (strings), `follow` | Lines in the mono font in a scrolling box; only the last 2000 are kept, and only those in view draw. With `follow`, each tree scrolls it to its end. |
+| `section` | **`title`**, `children`, `collapsed` | Its children in a bordered group under its title, which folds and unfolds them. A tree that gives `collapsed` sets the fold, over the user's; without it, the fold stays as it is. Fields inside a folded section keep their values. |
+| `tabs` | **`id`**, **`value`**, **`items`**: `[{"value", "label"}]`, **`action`** | Ely's segmented control; at least one item, an item without `label` showing its value. A press sends `action`. |
 
 ### Fields across trees
 
-The host keeps each field by its `id` while the view lives; a field missing from a new tree is dropped, and an `input` whose `kind` changes starts afresh. Every tree that gives an `input` a `value` sets the field to it, over what the user typed; without one, the field keeps its text. A `select`'s `value` and a `table`'s `selected` set the choice likewise; a table without `selected` has none. So an extension should send `value` only when it changes it, or echo back what `values` held.
+The host keeps each field by its `id` while the view lives; a field missing from a new tree is dropped, and an `input` whose `kind` changes, or a `textarea` whose `rows` change, starts afresh. Every tree that gives an `input` a `value` sets the field to it, over what the user typed; without one, the field keeps its text. A `select`'s, `tabs`', `checkbox`'s and `file`'s `value` and a `table`'s `selected` set the choice likewise; a table without `selected` has none. So an extension should send `value` only when it changes it, or echo back what `values` held.
 
 A press on a row selects it and sends `rowAction` with its key, every time, the selected row too: the host toggles nothing.
 
@@ -181,4 +188,6 @@ A press on a row selects it and sends `rowAction` with its key, every time, the 
 
 ## Security
 
-Extensions are local programs the user installs; the host runs them with the user's rights and adds no variables. It logs method names and sizes, never payloads.
+Extensions are local programs the user installs; the host runs them with the user's rights and adds no variables. It logs method names and sizes, never payloads: of a `textarea`'s text and a chosen file's path, at most their length.
+
+`textarea`, `file`, `checkbox`, toggle columns, `multiSelect`, `progress`, `log`, typed confirms, `section` and `tabs` were added later without changing `protocol`, so a host that predates them shows a new widget or kind as an error line in its place and passes a new key by.
