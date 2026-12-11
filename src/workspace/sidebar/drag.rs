@@ -86,6 +86,8 @@ impl Workspace {
             group: p.group,
             parent: p.parent,
             open: p.open,
+            ext: p.ext.is_some(),
+            hidden: !self.row_shown(p),
         };
         self.projects.iter().map(placed).collect()
     }

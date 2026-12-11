@@ -98,6 +98,10 @@ impl Workspace {
             hidden.hide(window, cx);
         }
         let home = self.tabs[index].home.clone();
+        if !self.reachable(&home) {
+            log::info!("app: tab {} lies in {home:?}, which has no row", id.0);
+            return self.select_home(Home::Others, window, cx);
+        }
         let turned = home != self.selected;
         self.enter(&home, window, cx);
         let tab = &mut self.tabs[index];
@@ -224,7 +228,10 @@ impl Workspace {
             None => {
                 log::info!("app: no tab left in {home:?}");
                 self.shown.remove(&home);
-                if current {
+                if current && !self.reachable(&home) {
+                    log::info!("app: {home:?} lost its row with its last tab");
+                    self.select_home(Home::Others, window, cx);
+                } else if current {
                     self.show_none(window, cx);
                 }
             }

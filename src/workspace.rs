@@ -33,6 +33,7 @@ mod claude;
 mod dialogs;
 mod doctabs;
 mod drops;
+mod entries;
 mod events;
 mod exttabs;
 mod folder;
@@ -56,6 +57,7 @@ mod widths;
 mod worktrees;
 
 use dialogs::Asking;
+pub use entries::{drop_entry, lingering};
 pub use exttabs::show_ext_problems;
 pub use keys::bind_keys;
 pub use persist::Boot;
@@ -100,9 +102,8 @@ pub struct Workspace {
     /// The projects the left column lists, in order, and their groups.
     projects: Vec<Project>,
     groups: Vec<sidebar::Group>,
-    /// The extensions and sections the left column shuts, each an id or `id#place`.
-    shut: std::collections::HashSet<String>,
     next_project: u64,
+    synced: entries::Synced,
     /// When an activation last listed every project's worktrees.
     refreshed: Option<Instant>,
     /// The saved tabs of each home not woken yet.
@@ -140,6 +141,7 @@ pub struct Workspace {
     folder_actions: bool,
     usage: usage::Shown,
     _settings: Subscription,
+    _exts: Subscription,
     _acted: Subscription,
     _here: Subscription,
     _activation: Subscription,
@@ -181,8 +183,8 @@ impl Workspace {
             next_tab: 0,
             projects: Vec::new(),
             groups: Vec::new(),
-            shut: Default::default(),
             next_project: 0,
+            synced: entries::Synced::default(),
             refreshed: None,
             dormant: HashMap::new(),
             parked: Vec::new(),
@@ -215,6 +217,7 @@ impl Workspace {
                 }
                 this.retab(window, cx);
             }),
+            _exts: cx.observe_global_in::<crate::ext::Extensions>(window, Self::sync_exts),
             _acted: acted,
             _here: here,
             _activation: cx.observe_window_activation(window, |this, window, cx| {
@@ -249,8 +252,11 @@ impl Workspace {
         });
     }
 
-    /// Files and Git show `folder`.
+    /// Files and Git show `folder`; an extension's home keeps its own folder.
     fn follow(&mut self, folder: &Path, cx: &mut Context<Self>) {
+        if let Home::Ext(id) = self.selected.clone() {
+            return self.follow_ext(&id, cx);
+        }
         self.files.update(cx, |files, cx| files.show(folder, cx));
         self.git.update(cx, |git, cx| git.show(folder, cx));
         self.keep_preview(folder, cx);
@@ -360,7 +366,7 @@ impl Render for Workspace {
             terminal = terminal.leading(left);
         }
         if settings.show_panel {
-            let tab = self.tab;
+            let tab = self.shown_tab();
             let switch = self.panel_tabs(cx);
             let quiet = self
                 .current()

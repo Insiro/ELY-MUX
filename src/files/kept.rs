@@ -16,9 +16,9 @@ pub(super) struct Kept {
     pub(super) chosen: Option<SharedString>,
 }
 
-/// The trees left, by root; a tree with only its root open and nothing chosen is not kept.
+/// The trees left, by root, a tree with only its root open and nothing chosen not kept; and the root where no Git runs.
 #[derive(Debug, Default)]
-pub(super) struct Trees(HashMap<PathBuf, Kept>);
+pub(super) struct Trees(HashMap<PathBuf, Kept>, Option<PathBuf>);
 
 impl Trees {
     /// Keeps what `root`'s tree showed.
@@ -42,6 +42,11 @@ impl Trees {
         self.0.get(root)
     }
 
+    /// No Git runs in `root`.
+    pub(super) fn plain(&self, root: &Path) -> bool {
+        self.1.as_deref() == Some(root)
+    }
+
     /// Drops the trees whose root `gone` names; how many.
     pub(super) fn forget(&mut self, gone: impl Fn(&Path) -> bool) -> usize {
         let before = self.0.len();
@@ -59,6 +64,20 @@ impl Files {
     /// The workspace says whether Files shows, so it polls only then.
     pub fn set_showing(&mut self, showing: bool) {
         self.showing = showing;
+    }
+
+    /// Runs no Git in `root`, an extension's folder, its marks gone; any other root runs it.
+    pub fn no_git(&mut self, root: PathBuf, cx: &mut Context<Self>) {
+        if self.kept.plain(&root) {
+            return;
+        }
+        log::info!("files: no Git runs in {}", root.display());
+        if root == self.root {
+            (self.marks, self.dirty) = Default::default();
+            self.changes = Default::default();
+            cx.notify();
+        }
+        self.kept.1 = Some(root);
     }
 
     /// Forgets the trees left at roots `gone` names, whose homes went.

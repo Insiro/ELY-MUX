@@ -96,6 +96,7 @@ pub fn set_enabled(id: &str, on: bool, cx: &mut App) -> anyhow::Result<()> {
             .ended
             .insert(id.to_string(), None);
     }
+    cx.global_mut::<Extensions>().generation += 1;
     cx.refresh_windows();
     Ok(())
 }
@@ -116,10 +117,16 @@ pub fn restart(id: &str, cx: &mut App) {
     }
 }
 
-/// Extension `id` is removed: its passwords and its choices go.
+/// Extension `id` is removed: its passwords, its choices and its sidebar entry go.
 pub fn forget(manifest: &Manifest, cx: &mut App) {
     kept::forget(&manifest.id, cx);
     let id = manifest.id.clone();
+    let all = cx.global_mut::<Extensions>();
+    if let Some(list) = all.list.as_mut() {
+        list.retain(|kept| kept.id != id);
+    }
+    all.generation += 1;
+    crate::workspace::drop_entry(&id, cx);
     match SettingsStore::update(cx, |settings| {
         settings.extensions.remove(&id);
     }) {

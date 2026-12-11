@@ -1,11 +1,13 @@
 use std::{fs, path::PathBuf};
 
+mod exts;
+
 use super::{
     Home, Worktree, claude, home_of, normal,
     store::{Loaded, SavedPanel, SavedProject, SavedSpace, SavedTab, SavedTree, State, load, save},
 };
 
-fn folder(name: &str) -> PathBuf {
+pub(super) fn folder(name: &str) -> PathBuf {
     let folder = std::env::temp_dir().join(format!("elyterminal-{name}-{}", std::process::id()));
     if folder.exists() {
         fs::remove_dir_all(&folder).expect("a stale test folder goes");
@@ -14,7 +16,7 @@ fn folder(name: &str) -> PathBuf {
     folder
 }
 
-fn tab(claude: Option<&str>) -> SavedTab {
+pub(super) fn tab(claude: Option<&str>) -> SavedTab {
     SavedTab::Terminal {
         name: String::new(),
         shell: "/bin/zsh".into(),
@@ -28,7 +30,7 @@ fn tab(claude: Option<&str>) -> SavedTab {
     }
 }
 
-fn state(claude: Option<&str>) -> State {
+pub(super) fn state(claude: Option<&str>) -> State {
     State {
         version: 1,
         selected: Home::Tree {
@@ -52,6 +54,7 @@ fn state(claude: Option<&str>) -> State {
             group: None,
             parent: None,
             show_worktrees: false,
+            extension: None,
         }],
         others: SavedSpace::default(),
         panels: vec![SavedPanel {
@@ -110,7 +113,7 @@ fn no_file_is_fresh() {
     fs::remove_dir_all(folder).expect("cleanup");
 }
 
-fn corrupt(name: &str, text: &str) {
+pub(super) fn corrupt(name: &str, text: &str) {
     let folder = folder(name);
     let path = folder.join("workspace.json");
     fs::write(&path, text).expect("writes");
@@ -123,7 +126,7 @@ fn corrupt(name: &str, text: &str) {
     fs::remove_dir_all(folder).expect("cleanup");
 }
 
-fn json(edit: impl FnOnce(&mut State)) -> String {
+pub(super) fn json(edit: impl FnOnce(&mut State)) -> String {
     let mut state = state(None);
     edit(&mut state);
     serde_json::to_string(&state).expect("encodes")

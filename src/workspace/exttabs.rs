@@ -1,11 +1,11 @@
-//! Extension tabs: a view opened once per home, the left column's extensions and sections that list them, and their ⋯ menu.
+//! Extension tabs: a view opened once in its extension's home, the home with none, and their ⋯ menu.
 
 use ely_gpui_component::{
+    buttons::{Button, ButtonVariant},
+    feedback::EmptyState,
     i18n::text,
-    layout::Collapsible,
-    lists::ListItem,
     menus::{Menu, MenuItem},
-    primitives::{Disclosure, Icon, IconName},
+    primitives::IconName,
 };
 use gpui::{
     AnyElement, App, AppContext, Context, Entity, IntoElement, ParentElement, Styled, Window, div,
@@ -18,7 +18,7 @@ use super::{
 };
 use crate::{
     ext::view::{ExtEvent, ExtView},
-    projects::{Home, TabId, store::State},
+    projects::{Home, TabId},
 };
 
 /// The tab of `home` that shows view `view` of `ext` already, among each extension tab's home, extension, view and id.
@@ -31,20 +31,21 @@ pub fn twin<'a>(
         .map(|(.., id)| id)
 }
 
-/// A section's key in the shut set: its extension and place.
-pub fn section_key(ext: &str, at: usize) -> String {
-    format!("{ext}#{at}")
-}
-
 impl Workspace {
-    /// Shows view `view` of `ext` as a tab of the selected home: its tab there, else a new one after the shown tab.
+    /// Shows view `view` of `ext` as a tab of the extension's own home, selected: its tab there, else a new one after the shown tab.
     pub fn open_ext(
         &mut self,
         (ext, view, label): (String, String, String),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let home = self.selected.clone();
+        let home = Home::Ext(ext.clone());
+        if !self.reachable(&home) {
+            return log::info!("app: {ext} has no row; view {view} stays shut");
+        }
+        if self.selected != home {
+            self.select_home(home.clone(), window, cx);
+        }
         let tabs: Vec<(Home, String, String, TabId)> = (self.tabs.iter())
             .filter_map(|tab| match &tab.body {
                 Body::Ext(shown) => {
@@ -66,7 +67,7 @@ impl Workspace {
             log::info!("app: view {view} of {ext} shows in tab {} already", id.0);
             return self.show(id, window, cx);
         }
-        let after = self.current_id();
+        let after = self.current_id().filter(|_| self.selected == home);
         let id = self.add_ext((ext, view, label), home, cx);
         if let Some(at) = after.and_then(|after| self.index(after)) {
             let tab = self.tabs.pop().expect("the tab just added");
@@ -96,110 +97,59 @@ impl Workspace {
         });
         id
     }
+}
 
-    /// Opens or shuts the left column's extension or section `key`.
-    fn toggle_section(&mut self, key: String, cx: &mut Context<Self>) {
-        match self.shut.remove(&key) {
-            true => log::info!("app: extension row {key} opens"),
-            false => {
-                log::info!("app: extension row {key} shuts");
-                self.shut.insert(key);
-            }
-        }
-        self.dirty(cx);
-        cx.notify();
-    }
-
-    /// The shut extensions and sections `workspace.json` keeps.
-    pub(super) fn save_sections(&self, state: &mut State) {
-        let mut shut: Vec<String> = self.shut.iter().cloned().collect();
-        shut.sort();
-        state.shut_sections = shut;
-    }
-
-    /// The left column's extensions, below the projects: each a row that opens and shuts, its sections under it, each a heading that opens and shuts, and its views.
-    pub(super) fn ext_sections(&self, cx: &Context<Self>) -> Vec<AnyElement> {
-        let shown = self.current().and_then(|tab| match &tab.body {
-            Body::Ext(view) => Some((view.read(cx).ext.clone(), view.read(cx).view.clone())),
-            _ => None,
-        });
-        let mut drawn = Vec::new();
-        let enabled = crate::ext::list(cx)
-            .iter()
-            .filter(|manifest| crate::ext::control::enabled(&manifest.id, cx));
-        for manifest in enabled.filter(|manifest| !manifest.sections.is_empty()) {
-            let mut sections = Vec::new();
-            for (at, section) in manifest.sections.iter().enumerate() {
-                let key = section_key(&manifest.id, at);
-                let open = !self.shut.contains(&key);
-                let name = format!("ext:{key}");
-                let head = self.opener(&name, section.title.clone(), None, open, key, cx);
-                let items = section.items.iter().map(|item| {
-                    let chosen = (manifest.id.clone(), item.view.clone(), item.label.clone());
-                    let lit = shown
-                        .as_ref()
-                        .is_some_and(|(e, v)| *e == manifest.id && *v == item.view);
-                    let opener = cx.entity();
-                    let id = format!("{name}:{}", item.view);
-                    ListItem::new(gpui::ElementId::Name(id.into()), item.label.clone())
-                        .leading(Icon::new(item.icon))
-                        .selected(lit)
-                        .on_click(move |_, window, cx| {
-                            opener.update(cx, |this, cx| this.open_ext(chosen.clone(), window, cx))
-                        })
-                });
-                let body =
-                    Collapsible::new(gpui::ElementId::Name(format!("{name}:items").into()), open)
-                        .child(div().pl_3().children(items));
-                sections.push(div().flex().flex_col().pt_1().child(head).child(body));
-            }
-            let key = manifest.id.clone();
-            let open = !self.shut.contains(&key);
-            let name = format!("ext:{key}");
-            let (title, icon) = (manifest.name.clone(), Some(manifest.icon));
-            let head = self.opener(&name, title, icon, open, key, cx);
-            let body = Collapsible::new(
-                gpui::ElementId::Name(format!("{name}:sections").into()),
-                open,
-            )
-            .child(div().pl_3().children(sections));
-            drawn.push(
-                div()
-                    .flex()
-                    .flex_col()
-                    .pt_2()
-                    .child(head)
-                    .child(body)
-                    .into_any_element(),
+impl Workspace {
+    /// What extension `id`'s home shows with no tab: a button for each of its views, and a terminal.
+    pub(super) fn ext_empty(&self, id: &str, cx: &Context<Self>) -> AnyElement {
+        let manifest = crate::ext::find(id, cx);
+        let name = manifest.map_or(id, |manifest| manifest.name.as_str());
+        let items = manifest
+            .into_iter()
+            .flat_map(|m| &m.sections)
+            .flat_map(|s| &s.items);
+        let views = items.map(|item| {
+            let (opener, chosen) = (
+                cx.entity(),
+                (id.to_string(), item.view.clone(), item.label.clone()),
             );
-        }
-        drawn
-    }
-
-    /// A row named `title` that opens and shuts what `key` names, its icon after the disclosure.
-    fn opener(
-        &self,
-        name: &str,
-        title: String,
-        icon: Option<IconName>,
-        open: bool,
-        key: String,
-        cx: &Context<Self>,
-    ) -> ListItem {
-        let toggle = cx.entity();
-        let disclosure =
-            Disclosure::new(gpui::ElementId::Name(format!("{name}:open").into()), open);
-        let leading = div()
+            let key = format!("empty-view-{}", item.view);
+            Button::new(gpui::ElementId::Name(key.into()), item.label.clone())
+                .icon(item.icon)
+                .variant(ButtonVariant::Ghost)
+                .on_click(move |_, window, cx| {
+                    opener.update(cx, |this, cx| this.open_ext(chosen.clone(), window, cx))
+                })
+        });
+        let terminal = cx.entity();
+        let new = Button::new("empty-ext-terminal", text(cx, "et.session.new", &[]))
+            .icon(IconName::Plus)
+            .on_click(move |_, window, cx| {
+                terminal.update(cx, |this, cx| this.new_session(window, cx))
+            });
+        let actions = div()
+            .flex()
+            .flex_wrap()
+            .justify_center()
+            .gap_2()
+            .children(views)
+            .child(new);
+        let icon = manifest.map_or(IconName::Puzzle, |manifest| manifest.icon);
+        div()
+            .size_full()
             .flex()
             .items_center()
-            .gap_1()
-            .child(disclosure)
-            .children(icon.map(Icon::new));
-        ListItem::new(gpui::ElementId::Name(name.to_string().into()), title)
-            .leading(leading)
-            .on_click(move |_, _, cx| {
-                toggle.update(cx, |this, cx| this.toggle_section(key.clone(), cx))
-            })
+            .justify_center()
+            .child(
+                EmptyState::new(
+                    "ext-no-tab",
+                    icon,
+                    text(cx, "et.ext.empty", &[("name", name)]),
+                )
+                .body(text(cx, "et.ext.empty_hint", &[]))
+                .action(actions),
+            )
+            .into_any_element()
     }
 }
 
@@ -288,6 +238,5 @@ mod tests {
         assert_eq!(twin(tabs, (&others, "x", "logs")), Some(TabId(1)));
         assert_eq!(twin(tabs, (&others, "x", "other")), None);
         assert_eq!(twin(tabs, (&others, "y", "logs")), None);
-        assert_eq!(section_key("x", 2), "x#2");
     }
 }

@@ -41,6 +41,10 @@ impl Workspace {
         let Some(project) = self.projects.iter_mut().find(|project| project.id == id) else {
             return;
         };
+        // An extension's entry lists nothing of git.
+        if project.ext.is_some() {
+            return;
+        }
         if project.listing.flight {
             project.listing.again = true;
             return;
@@ -65,7 +69,7 @@ impl Workspace {
         let found = self
             .projects
             .iter()
-            .find(|project| project.folder == folder);
+            .find(|project| project.ext.is_none() && project.folder == folder);
         if let Some(id) = found.map(|project| project.id) {
             self.refresh(id, cx);
         }

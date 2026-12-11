@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TabId(pub u64);
 
-/// Where tabs live: a project's checkout, or nowhere in particular.
+/// Where tabs live: a project's checkout, an extension, or nowhere in particular.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Home {
@@ -22,6 +22,8 @@ pub enum Home {
         project: PathBuf,
         path: PathBuf,
     },
+    /// An extension's own workspace, by its id.
+    Ext(String),
 }
 
 /// A worktree as the saved file caches it.

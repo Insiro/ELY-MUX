@@ -119,7 +119,7 @@ impl Workspace {
     /// Whether the right column shows Files.
     fn preview_visible(&self, cx: &Context<Self>) -> bool {
         let settings = SettingsStore::get(cx);
-        settings.show_panel && self.tab == PanelTab::Files
+        settings.show_panel && self.shown_tab() == PanelTab::Files
     }
 
     /// The preview polls only while the right column shows Files.

@@ -1,4 +1,4 @@
-//! The left column's rows: Others pinned first, then each project, its linked worktrees and the projects under it.
+//! The left column's rows: Others pinned first, then each project, its linked worktrees and the projects under it, and each extension's entry.
 
 use std::{path::Path, time::Instant};
 
@@ -26,6 +26,7 @@ use crate::{
 };
 
 mod drag;
+mod extrow;
 mod grouping;
 mod groups;
 mod menu;
@@ -38,6 +39,10 @@ pub(super) use groups::{Group, orphan};
 impl Workspace {
     /// Selects `home`, waking its saved tabs, showing the tab it showed last, else nothing.
     pub(super) fn select_home(&mut self, home: Home, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.reachable(&home) {
+            log::info!("app: {home:?} has no row; Others is selected");
+            return self.select_home(Home::Others, window, cx);
+        }
         let woken = self.wake(&home, window, cx);
         match woken.or_else(|| self.shown.get(&home).copied()) {
             Some(id) => self.show(id, window, cx),
@@ -77,13 +82,16 @@ impl Workspace {
             .any(|session| !rung(session) && session.moves(now))
     }
 
+    /// The projects of group `id` whose rows show.
+    fn members(&self, id: u64) -> impl Iterator<Item = &Project> + Clone {
+        (self.projects.iter())
+            .filter(move |p| p.group == Some(id))
+            .filter(|p| self.row_shown(p))
+    }
+
     /// A shut group's mark: its projects' most pressing tab's.
     fn group_mark(&self, group: &Group, now: Instant, cx: &Context<Self>) -> Option<AnyElement> {
-        let members = self.projects.iter().filter(|p| p.group == Some(group.id));
-        let rows = members.map(|project| Row::Project {
-            folder: project.folder.clone(),
-            open: false,
-        });
+        let rows = self.members(group.id).map(|project| project.row(false));
         let loudest = rows
             .filter_map(|row| self.loudest(&row))
             .max_by_key(|s| s.need());
@@ -105,14 +113,8 @@ impl Workspace {
             .gap_1()
             .child(slot(Some(disclosure), cx))
             .child(Icon::new(icon));
-        let members = self.projects.iter().filter(|p| p.group == Some(id));
-        let holds = members.clone().any(|project| {
-            let row = Row::Project {
-                folder: project.folder.clone(),
-                open: false,
-            };
-            row.covers(&self.selected)
-        });
+        let members = self.members(id);
+        let holds = (members.clone()).any(|project| project.row(false).covers(&self.selected));
         let toggle = workspace.clone();
         let mut item = ListItem::new(("group", id as usize), group.name.clone())
             .leading(leading)
@@ -184,14 +186,14 @@ impl Workspace {
         Some((tab.id, tab.term()?.viewed.clone()))
     }
 
-    /// The projects `project`, holding others or not, may move under, each id and label: those of no group and no parent, as `landing` allows.
+    /// The projects `project`, holding others or not, may move under, each id and label: those of no group and no parent, and no extension's entry, as `landing` allows.
     fn hosts(&self, project: &Project, holds: bool) -> Vec<(u64, String)> {
         if holds {
             return Vec::new();
         }
         (self.projects.iter())
             .filter(|p| p.id != project.id && Some(p.id) != project.parent)
-            .filter(|p| p.parent.is_none() && p.group.is_none())
+            .filter(|p| p.parent.is_none() && p.group.is_none() && p.ext.is_none())
             .map(|p| (p.id, p.label()))
             .collect()
     }
@@ -232,7 +234,10 @@ impl Workspace {
                 }
                 Entry::Project { at, member } => {
                     let project = &self.projects[at];
-                    let block = self.project_block(project, now, home_dir.as_deref(), cx);
+                    let block = match &project.ext {
+                        Some(ext) => self.ext_block(project, ext, now, cx),
+                        None => self.project_block(project, now, home_dir.as_deref(), cx),
+                    };
                     let block = match member {
                         true => div().pl_3().child(block).into_any_element(),
                         false => block,
@@ -258,8 +263,7 @@ impl Workspace {
             .p_2()
             .flex()
             .flex_col()
-            .child(rows)
-            .children(self.ext_sections(cx));
+            .child(rows);
         let summary = SettingsStore::get(cx).usage_summary;
         let summary = summary.then(|| crate::usage::summary::element(self.usage.view.clone(), cx));
         div()

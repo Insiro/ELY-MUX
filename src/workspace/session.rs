@@ -61,8 +61,11 @@ impl Workspace {
         }
     }
 
-    /// Where a new session starts: a project's home in its folder, Others where Start in says; none, told, when that folder is gone.
+    /// Where a new session starts: a project's home in its folder, an extension's at home, Others where Start in says; none, told, when that folder is gone.
     pub(super) fn start_in(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<Start> {
+        if let Home::Ext(_) = &self.selected {
+            return Some(Start::Home);
+        }
         if let Home::Tree { path, .. } = &self.selected {
             if path.is_dir() {
                 return Some(Start::In(path.clone()));
@@ -122,7 +125,7 @@ impl Workspace {
         }
     }
 
-    /// The shown tab's shell in `folder`, in the home that holds it, after the shown tab when it is that home's; the set shell while no tab shows.
+    /// The shown tab's shell in `folder`, in the home that holds it, or the shown extension's, after the shown tab when it is that home's; the set shell while no tab shows.
     pub fn here(
         &mut self,
         folder: PathBuf,
@@ -133,7 +136,13 @@ impl Workspace {
             Some(session) => (session.shell.clone(), session.args.clone()),
             None => (SettingsStore::get(cx).shell.clone(), Vec::new()),
         };
-        let home = self.home_for(&folder);
+        // A folder of the shown extension's stays in its home.
+        let home = match &self.selected {
+            Home::Ext(id) if crate::ext::folder(id).is_ok_and(|root| folder.starts_with(root)) => {
+                self.selected.clone()
+            }
+            _ => self.home_for(&folder),
+        };
         log::info!("app: tab here {} in {home:?}", folder.display());
         let after = (home == self.selected).then(|| self.current_id()).flatten();
         let program = (shell.as_str(), args);

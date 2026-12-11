@@ -27,25 +27,28 @@ pub(super) enum Entry {
     },
 }
 
-/// A project's id, group and parent project, and whether it shows what lies under it.
+/// A project's id, group and parent project, whether it shows what lies under it, stands for an extension, and draws no row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::workspace) struct Placed {
     pub id: u64,
     pub group: Option<u64>,
     pub parent: Option<u64>,
     pub open: bool,
+    pub ext: bool,
+    pub hidden: bool,
 }
 
-/// The rows: Others first, then each group at its first project's place with its projects under it while open, each project of no group, each open project's children under it, and empty groups last.
+/// The rows: Others first, then each group at its first shown project's place with its projects under it while open, each project of no group, each open project's children under it, and empty groups last; a hidden entry draws nothing.
 pub(super) fn entries(list: &[Placed], groups: &[Group]) -> Vec<Entry> {
     let mut rows = vec![Entry::Others];
     let place = |id: u64| groups.iter().position(|group| group.id == id);
-    let nested = |p: &Placed| p.parent.is_some_and(|of| list.iter().any(|q| q.id == of));
+    let nested =
+        |p: &Placed| p.hidden || p.parent.is_some_and(|of| list.iter().any(|q| q.id == of));
     let with_children = |rows: &mut Vec<Entry>, at: usize, member: bool| {
         rows.push(Entry::Project { at, member });
         if list[at].open {
             let id = Some(list[at].id);
-            let children = (list.iter().enumerate()).filter(|(_, p)| p.parent == id);
+            let children = (list.iter().enumerate()).filter(|(_, p)| p.parent == id && !p.hidden);
             rows.extend(children.map(|(at, _)| Entry::Project { at, member: true }));
         }
     };
@@ -144,7 +147,7 @@ pub(in crate::workspace) fn landing(list: &[Placed], id: u64, target: Target) ->
         }
         Target::Under(parent) => {
             let at = rest.iter().position(|p| p.id == parent)?;
-            if rest[at].parent.is_some() || rest[at].group.is_some() {
+            if rest[at].parent.is_some() || rest[at].group.is_some() || rest[at].ext {
                 return None;
             }
             let last = rest.iter().rposition(|p| p.parent == Some(parent));
@@ -157,6 +160,10 @@ pub(in crate::workspace) fn landing(list: &[Placed], id: u64, target: Target) ->
         return None;
     }
     let held = list[from];
+    // An extension's entry lies under no project.
+    if held.ext && landed.2.is_some() {
+        return None;
+    }
     (landed != (from, held.group, held.parent)).then_some(landed)
 }
 
@@ -269,6 +276,8 @@ pub(in crate::workspace) fn restored(
     (groups, of)
 }
 
+#[cfg(test)]
+mod exts;
 #[cfg(test)]
 mod nested;
 #[cfg(test)]

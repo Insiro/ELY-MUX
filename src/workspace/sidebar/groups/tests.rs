@@ -236,6 +236,7 @@ fn app(group: Option<u64>) -> Project {
         group,
         parent: None,
         show_trees: false,
+        ext: None,
     }
 }
 
@@ -289,6 +290,7 @@ fn hidden_worktrees_keep_only_the_selected_one() {
         group: None,
         parent: None,
         show_trees: false,
+        ext: None,
     };
     let home = |path: &str| Home::Tree {
         project: PathBuf::from("/p/app"),
@@ -325,6 +327,8 @@ pub(super) fn placed(list: &[(u64, Option<u64>)]) -> Vec<Placed> {
         group: *group,
         parent: None,
         open: true,
+        ext: false,
+        hidden: false,
     };
     list.iter().map(place).collect()
 }

@@ -69,7 +69,7 @@ impl Workspace {
     /// What hangs on the tab shown: the preview's and Files' polls, and Files' folder row.
     pub(super) fn retab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let settings = SettingsStore::get(cx);
-        let files = settings.show_panel && self.tab == PanelTab::Files;
+        let files = settings.show_panel && self.shown_tab() == PanelTab::Files;
         if !(files && settings.files_menu) {
             self.folder_actions = false;
         }

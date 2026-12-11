@@ -12,7 +12,7 @@ use crate::{
         store::{SavedProject, SavedSpace, SavedTab, SavedTree, State},
     },
     workspace::{
-        projects::{Listing, Project, Tree, Trees, folder_name},
+        projects::{Ext, Listing, Project, Tree, Trees, folder_name},
         tabs::Body,
     },
 };
@@ -26,11 +26,12 @@ pub(in crate::workspace) struct Dormant {
     pub failed: bool,
 }
 
-/// The order homes save in: projects' by path, Others last.
-fn order(home: &Home) -> (bool, Option<(&Path, &Path)>) {
+/// The order homes save in: projects' by path, extensions' by id, Others last.
+fn order(home: &Home) -> (u8, Option<(&Path, &Path)>, Option<&str>) {
     match home {
-        Home::Tree { project, path } => (false, Some((project.as_path(), path.as_path()))),
-        Home::Others => (true, None),
+        Home::Tree { project, path } => (0, Some((project.as_path(), path.as_path())), None),
+        Home::Ext(id) => (1, None, Some(id.as_str())),
+        Home::Others => (2, None, None),
     }
 }
 
@@ -123,17 +124,30 @@ pub(in crate::workspace) fn state(
             group: None,
             parent: None,
             show_worktrees: project.show_trees,
+            extension: project.ext.as_ref().map(|ext| ext.id.clone()),
         })
         .collect();
     for (home, space) in spaces {
         let Dormant { shown, tabs, .. } = space;
         match home {
             Home::Others => state.others = SavedSpace { shown, tabs },
+            Home::Ext(id) => {
+                match (state.projects.iter_mut())
+                    .find(|saved| saved.extension.as_ref() == Some(&id))
+                {
+                    Some(saved) => {
+                        let path = saved.folder.clone();
+                        saved.spaces.push(SavedTree { path, shown, tabs });
+                    }
+                    None => log::warn!(
+                        "workspace: {} tabs of extension {id} have no entry and are not saved",
+                        tabs.len()
+                    ),
+                }
+            }
             Home::Tree { project, path } => {
-                match state
-                    .projects
-                    .iter_mut()
-                    .find(|saved| saved.folder == project)
+                match (state.projects.iter_mut())
+                    .find(|saved| saved.extension.is_none() && saved.folder == project)
                 {
                     Some(saved) => saved.spaces.push(SavedTree { path, shown, tabs }),
                     None => log::warn!(
@@ -161,9 +175,12 @@ pub(in crate::workspace) fn parts(
             .into_iter()
             .filter(|tree| !tree.tabs.is_empty())
         {
-            let home = Home::Tree {
-                project: saved.folder.clone(),
-                path: tree.path,
+            let home = match &saved.extension {
+                Some(id) => Home::Ext(id.clone()),
+                None => Home::Tree {
+                    project: saved.folder.clone(),
+                    path: tree.path,
+                },
             };
             let asleep = Dormant {
                 shown: tree.shown,
@@ -177,11 +194,20 @@ pub(in crate::workspace) fn parts(
             folder: saved.folder,
             name: saved.name,
             open: saved.open,
-            trees: cached(saved.worktrees),
+            trees: match saved.extension {
+                Some(_) => Trees::Plain,
+                None => cached(saved.worktrees),
+            },
             listing: Listing::default(),
             group: None,
             parent: None,
             show_trees: saved.show_worktrees,
+            // Hidden until the extensions are read.
+            ext: saved.extension.map(|id| Ext {
+                name: id.clone(),
+                id,
+                live: false,
+            }),
         });
         *next += 1;
     }
@@ -199,6 +225,14 @@ pub(in crate::workspace) fn parts(
                 "workspace: the selected project {} is gone; Others is selected",
                 project.display()
             );
+            Home::Others
+        }
+        Home::Ext(id)
+            if !projects
+                .iter()
+                .any(|kept| kept.home() == Home::Ext(id.clone())) =>
+        {
+            log::info!("workspace: the selected extension {id} has no entry; Others is selected");
             Home::Others
         }
         home => home,

@@ -26,6 +26,16 @@ pub(super) struct Project {
     pub parent: Option<u64>,
     /// Its linked worktrees have rows of their own.
     pub show_trees: bool,
+    /// The extension it stands for; such an entry holds no project, lies under none, and lists nothing of git.
+    pub ext: Option<Ext>,
+}
+
+/// An extension's entry: its id, its manifest's name, and whether its row shows, found and enabled.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Ext {
+    pub id: String,
+    pub name: String,
+    pub live: bool,
 }
 
 /// What git said of a project's folder.
@@ -63,18 +73,36 @@ pub(super) struct Listing {
 }
 
 impl Project {
-    /// What its row says: its name, else its folder's.
+    /// What its row says: its name, else its extension's or its folder's.
     pub fn label(&self) -> String {
-        self.name
-            .clone()
-            .unwrap_or_else(|| folder_name(&self.folder))
+        let named = self.ext.as_ref().map(|ext| ext.name.clone());
+        (self.name.clone().or(named)).unwrap_or_else(|| folder_name(&self.folder))
     }
 
-    /// The home its own row selects: the main worktree, or the plain folder.
+    /// The home its own row selects: the main worktree, the plain folder, or the extension's.
     pub fn home(&self) -> Home {
-        Home::Tree {
-            project: self.folder.clone(),
-            path: self.folder.clone(),
+        match &self.ext {
+            Some(ext) => Home::Ext(ext.id.clone()),
+            None => Home::Tree {
+                project: self.folder.clone(),
+                path: self.folder.clone(),
+            },
+        }
+    }
+
+    /// `home` is one of its own.
+    pub fn holds(&self, home: &Home) -> bool {
+        holds(&self.folder, self.ext.as_ref().map(|e| e.id.as_str()), home)
+    }
+
+    /// Its row, whose mark gathers its homes; `open` as it shows its worktrees.
+    pub fn row(&self, open: bool) -> Row {
+        match &self.ext {
+            Some(ext) => Row::Ext(ext.id.clone()),
+            None => Row::Project {
+                folder: self.folder.clone(),
+                open,
+            },
         }
     }
 
@@ -115,6 +143,8 @@ pub(super) enum Row {
         open: bool,
     },
     Tree(Home),
+    /// An extension's row: its own home.
+    Ext(String),
     Others,
 }
 
@@ -126,6 +156,7 @@ impl Row {
                 project == folder && (path == folder || !open)
             }
             (Row::Tree(row), home) => row == home,
+            (Row::Ext(id), Home::Ext(of)) => id == of,
             (Row::Others, Home::Others) => true,
             _ => false,
         }
@@ -172,15 +203,24 @@ pub(super) fn children<'a>(
     rows
 }
 
-/// The tabs that live in project `folder`'s homes.
+/// The tabs that live in `project`'s homes.
 pub(super) fn tabs_of<'a>(
     tabs: impl IntoIterator<Item = (TabId, &'a Home)>,
-    folder: &Path,
+    project: &Project,
 ) -> Vec<TabId> {
     tabs.into_iter()
-        .filter(|(_, home)| matches!(home, Home::Tree { project, .. } if project == folder))
+        .filter(|(_, home)| project.holds(home))
         .map(|(id, _)| id)
         .collect()
+}
+
+/// `home` is one of a project's at `folder`, or extension `ext`'s own.
+fn holds(folder: &Path, ext: Option<&str>, home: &Home) -> bool {
+    match (ext, home) {
+        (Some(id), Home::Ext(of)) => id == of,
+        (None, Home::Tree { project, .. }) => project == folder,
+        _ => false,
+    }
 }
 
 impl Workspace {
@@ -197,7 +237,7 @@ impl Workspace {
             };
             (path, tree)
         };
-        (self.projects.iter())
+        (self.projects.iter().filter(|project| project.ext.is_none()))
             .flat_map(|project| {
                 let trees = project
                     .paths()
@@ -215,17 +255,24 @@ impl Workspace {
         let projects: Vec<(PathBuf, Vec<PathBuf>)> = self
             .projects
             .iter()
+            .filter(|project| project.ext.is_none())
             .map(|project| (project.folder.clone(), project.paths()))
             .collect();
         home_of(&projects, &normal(folder))
     }
 
-    /// What `home` is called: its project and its worktree's branch, as `name (branch)`; none for Others.
+    /// What `home` is called: its project and its worktree's branch, as `name (branch)`, or its extension's name; none for Others.
     pub(super) fn home_label(&self, home: &Home) -> Option<String> {
-        let Home::Tree { project, path } = home else {
-            return None;
+        let (project, path) = match home {
+            Home::Others => return None,
+            Home::Ext(id) => {
+                let entry = self.projects.iter().find(|p| p.home() == *home);
+                return Some(entry.map_or_else(|| id.clone(), Project::label));
+            }
+            Home::Tree { project, path } => (project, path),
         };
-        let Some(owner) = self.projects.iter().find(|p| p.folder == *project) else {
+        let Some(owner) = (self.projects.iter()).find(|p| p.ext.is_none() && p.folder == *project)
+        else {
             return Some(folder_name(path));
         };
         let branch = if path == project {
@@ -283,7 +330,7 @@ impl Workspace {
         let id = match self
             .projects
             .iter()
-            .find(|project| project.folder == folder)
+            .find(|project| project.ext.is_none() && project.folder == folder)
         {
             Some(project) => {
                 log::info!("app: {} is a project already", folder.display());
@@ -303,6 +350,7 @@ impl Workspace {
                     group: None,
                     parent: None,
                     show_trees: false,
+                    ext: None,
                 });
                 self.refresh(id, cx);
                 self.dirty(cx);
@@ -372,7 +420,8 @@ impl Workspace {
             return;
         };
         let folder = self.projects[at].folder.clone();
-        let inside = |home: &Home| matches!(home, Home::Tree { project, .. } if *project == folder);
+        let ext = (self.projects[at].ext.as_ref()).map(|ext| ext.id.clone());
+        let inside = |home: &Home| holds(&folder, ext.as_deref(), home);
         let asked = match &self.asking {
             Some(Asking::RenameProject { id: asked, .. } | Asking::RemoveProject { id: asked }) => {
                 *asked == id
@@ -386,7 +435,10 @@ impl Workspace {
         if inside(&self.selected) {
             self.select_home(Home::Others, window, cx);
         }
-        let closing = tabs_of(self.tabs.iter().map(|tab| (tab.id, &tab.home)), &folder);
+        let closing = tabs_of(
+            self.tabs.iter().map(|tab| (tab.id, &tab.home)),
+            &self.projects[at],
+        );
         log::info!(
             "app: project {} removed, {} tabs close",
             folder.display(),
