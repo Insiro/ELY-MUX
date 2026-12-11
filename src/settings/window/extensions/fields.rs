@@ -1,51 +1,53 @@
-//! An extension's own settings as the manifest declares them: a field each, saved on Enter or leaving it; passwords in the secret store.
+//! An extension's own settings as the manifest declares them: a field each, saved on Enter or leaving it once edited; passwords in the secret store.
 
 use std::collections::HashMap;
 
 use ely_gpui_component::{
-    buttons::{Button, ButtonVariant},
-    feedback::InlineMessage,
-    forms::{Choice, Input, InputEvent, PathInput, Select, Switch, TextInput},
+    forms::{InputEvent, TextInput},
     i18n::text,
-    primitives::{IconName, Severity},
-    settings::SettingsRow,
-    theme::{ActiveTheme, ControlSize},
 };
-use gpui::{
-    AnyElement, App, AppContext, Context, Entity, IntoElement, ParentElement, SharedString, Styled,
-    Subscription, Window, div,
-};
+use gpui::{App, AppContext, Context, Entity, SharedString, Subscription, Window};
 use serde_json::{Map, Value};
+use zeroize::Zeroizing;
 
 use super::super::SettingsWindow;
 use crate::{
     ext::{
         control,
         fields::{Field, Kind, fits},
+        kept,
         manifest::Manifest,
-        vault,
     },
     settings::SettingsStore,
 };
 
-/// A typed setting's field, the text last saved, and why the last edit did not save.
+/// A typed setting's field, whether it was edited since saved, and why the last edit did not save.
 pub struct Typed {
-    key: String,
-    kind: Kind,
-    input: Entity<TextInput>,
-    saved: String,
-    refused: Option<SharedString>,
+    pub(super) key: String,
+    pub(super) kind: Kind,
+    pub(super) input: Entity<TextInput>,
+    dirty: bool,
+    pub(super) refused: Option<SharedString>,
     _typed: Subscription,
 }
 
-/// One extension's fields, made from the settings it declared; passwords wait for the store.
+/// One extension's fields, the saved values its text fields show, and why its passwords did not read.
 pub struct Inputs {
     fields: Vec<Field>,
-    typed: Vec<Typed>,
+    values: Map<String, Value>,
+    pub(super) typed: Vec<Typed>,
+    pub(super) failed: Option<SharedString>,
+}
+
+/// Each extension's fields by id, and the password reads that came back since the last draw.
+#[derive(Default)]
+pub struct ByExtension {
+    pub(super) inputs: HashMap<String, Inputs>,
+    read: HashMap<String, kept::Read>,
 }
 
 /// A setting's value as its field shows it.
-fn shown(field: &Field, saved: &Map<String, Value>) -> String {
+pub(super) fn shown(field: &Field, saved: &Map<String, Value>) -> String {
     let value =
         (saved.get(&field.key).filter(|value| fits(field, value))).or(field.default.as_ref());
     match value {
@@ -55,42 +57,73 @@ fn shown(field: &Field, saved: &Map<String, Value>) -> String {
     }
 }
 
+/// The saved values of `manifest`'s text, number and path settings.
+fn typed_values(manifest: &Manifest, cx: &App) -> Map<String, Value> {
+    let saved = SettingsStore::get(cx).extensions.get(&manifest.id);
+    let saved = saved.map(|choice| &choice.values);
+    let typed = (manifest.settings.iter())
+        .filter(|field| matches!(field.kind, Kind::Text | Kind::Number | Kind::Path));
+    typed
+        .filter_map(|field| Some((field.key.clone(), saved?.get(&field.key)?.clone())))
+        .collect()
+}
+
 impl SettingsWindow {
-    /// Fields for each extension listed, made again when its declared settings change; a gone one's go.
+    /// Fields for each extension listed: made again when its declared settings change, its text fields when their saved values change elsewhere; a gone one's go.
     pub(in super::super) fn follow_extensions(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let list: Vec<Manifest> = crate::ext::list(cx).to_vec();
-        (self.extensions.inputs).retain(|id, _| list.iter().any(|manifest| manifest.id == *id));
-        for manifest in list {
-            let made = self.extensions.inputs.get(&manifest.id);
-            if made.is_some_and(|inputs| inputs.fields == manifest.settings) {
+        let page = &mut self.extensions.fields;
+        page.inputs
+            .retain(|id, _| list.iter().any(|manifest| manifest.id == *id));
+        for manifest in &list {
+            let values = typed_values(manifest, cx);
+            let page = &self.extensions.fields;
+            let made = page.inputs.get(&manifest.id);
+            let fresh = made.is_none_or(|inputs| inputs.fields != manifest.settings);
+            if !fresh && made.is_some_and(|inputs| inputs.values == values) {
                 continue;
             }
-            let saved = (SettingsStore::get(cx).extensions.get(&manifest.id))
-                .map(|choice| choice.values.clone())
-                .unwrap_or_default();
             let mut typed = Vec::new();
             for field in &manifest.settings {
                 if matches!(field.kind, Kind::Text | Kind::Number | Kind::Path) {
-                    let value = shown(field, &saved);
+                    let value = shown(field, &values);
                     typed.push(self.typed(&manifest.id, field, value, window, cx));
                 }
             }
-            if manifest.settings.iter().any(|f| f.kind == Kind::Password) {
-                self.read_secrets(&manifest, window, cx);
+            let page = &mut self.extensions.fields;
+            match page.inputs.get_mut(&manifest.id).filter(|_| !fresh) {
+                Some(inputs) => {
+                    log::debug!(
+                        "settings: {}'s fields show its saved values again",
+                        manifest.id
+                    );
+                    inputs.typed.retain(|kept| kept.kind == Kind::Password);
+                    inputs.typed.extend(typed);
+                    inputs.values = values;
+                }
+                None => {
+                    let inputs = Inputs {
+                        fields: manifest.settings.clone(),
+                        values,
+                        typed,
+                        failed: None,
+                    };
+                    page.inputs.insert(manifest.id.clone(), inputs);
+                    self.read_secrets(manifest, cx);
+                }
             }
-            let inputs = Inputs {
-                fields: manifest.settings.clone(),
-                typed,
-            };
-            self.extensions.inputs.insert(manifest.id, inputs);
+        }
+        let read: Vec<(String, kept::Read)> = self.extensions.fields.read.drain().collect();
+        for (id, read) in read {
+            self.secrets_read(&id, read, window, cx);
         }
     }
 
-    /// A text field holding `value`, saved on Enter or on leaving it.
+    /// A text field holding `value`, saved on Enter or on leaving it once edited.
     fn typed(
         &self,
         ext: &str,
@@ -106,76 +139,93 @@ impl SettingsWindow {
             if masked {
                 input = input.masked();
             }
-            input.set_text(value.clone(), cx);
+            input.set_text(value, cx);
             input
         });
         let (ext, key) = (ext.to_string(), field.key.clone());
-        let _typed = cx.subscribe(&input, move |this, _, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Submit | InputEvent::Blur) {
-                this.commit(&ext, &key, cx);
+        let _typed = cx.subscribe(&input, move |this, _, event: &InputEvent, cx| match event {
+            InputEvent::Changed => {
+                if let Some(typed) = this.typed_mut(&ext, &key) {
+                    typed.dirty = true;
+                }
             }
+            InputEvent::Submit | InputEvent::Blur => this.commit(&ext, &key, cx),
+            InputEvent::Focus => {}
         });
         Typed {
             key: field.key.clone(),
             kind: field.kind,
             input,
-            saved: value,
+            dirty: false,
             refused: None,
             _typed,
         }
     }
 
-    /// Reads `manifest`'s passwords off the main thread, then makes their fields.
-    fn read_secrets(&self, manifest: &Manifest, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(store) = control::secret_store(cx) else {
-            return;
-        };
-        let (id, fields) = (manifest.id.clone(), manifest.settings.clone());
-        let named = id.clone();
-        let reading = cx
-            .background_executor()
-            .spawn(async move { vault::secrets(store.as_ref(), &named, &fields) });
-        cx.spawn_in(window, async move |this, cx| {
-            let read = reading.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                let Some(fields) = (this.extensions.inputs.get(&id)).map(|i| i.fields.clone())
-                else {
-                    return;
-                };
-                let secrets = match read {
-                    Ok(secrets) => secrets,
-                    Err(error) => {
-                        log::error!("settings: {id}'s secrets do not read: {error:#}");
-                        this.extensions.trouble = Some(format!("{error:#}").into());
-                        return cx.notify();
-                    }
-                };
-                let made: Vec<Typed> = (fields.iter())
-                    .filter(|field| field.kind == Kind::Password)
-                    .map(|field| this.typed(&id, field, shown(field, &secrets), window, cx))
-                    .collect();
-                if let Some(inputs) = this.extensions.inputs.get_mut(&id) {
-                    inputs.typed.extend(made);
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    /// Saves the field `key` of `ext` if its text changed: a password to the store off the main thread, the rest to the settings.
-    fn commit(&mut self, ext: &str, key: &str, cx: &mut Context<Self>) {
-        let Some(typed) = (self.extensions.inputs.get_mut(ext))
-            .and_then(|inputs| inputs.typed.iter_mut().find(|typed| typed.key == key))
-        else {
-            return;
-        };
-        let now = typed.input.read(cx).text().to_string();
-        if now == typed.saved {
+    /// Asks the store for `manifest`'s passwords; they come back to the next draw.
+    pub(super) fn read_secrets(&mut self, manifest: &Manifest, cx: &mut Context<Self>) {
+        if !manifest.settings.iter().any(|f| f.kind == Kind::Password) {
             return;
         }
+        if let Some(inputs) = self.extensions.fields.inputs.get_mut(&manifest.id) {
+            inputs.failed = None;
+        }
+        let (this, id) = (cx.entity().downgrade(), manifest.id.clone());
+        kept::read(&manifest.id, &manifest.settings, cx, move |read, cx| {
+            let _ = this.update(cx, |this, cx| {
+                this.extensions.fields.read.insert(id, read);
+                cx.notify();
+            });
+        });
+    }
+
+    /// The passwords read: their fields, or why not, with Retry.
+    fn secrets_read(
+        &mut self,
+        id: &str,
+        read: kept::Read,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(fields) = (self.extensions.fields.inputs.get(id)).map(|i| i.fields.clone()) else {
+            return;
+        };
+        let secrets = match read {
+            Ok(secrets) => secrets,
+            Err(why) => {
+                log::error!("settings: {id}'s secrets do not read: {why}");
+                if let Some(inputs) = self.extensions.fields.inputs.get_mut(id) {
+                    inputs.failed = Some(why.into());
+                }
+                return cx.notify();
+            }
+        };
+        let made: Vec<Typed> = (fields.iter())
+            .filter(|field| field.kind == Kind::Password)
+            .map(|field| {
+                let value = Zeroizing::new(shown(field, &secrets));
+                self.typed(id, field, value.to_string(), window, cx)
+            })
+            .collect();
+        drop(secrets);
+        if let Some(inputs) = self.extensions.fields.inputs.get_mut(id) {
+            inputs.typed.retain(|kept| kept.kind != Kind::Password);
+            inputs.typed.extend(made);
+        }
+        cx.notify();
+    }
+
+    /// Saves the field `key` of `ext` once edited: a password to the store off the main thread, the rest to the settings.
+    pub(super) fn commit(&mut self, ext: &str, key: &str, cx: &mut Context<Self>) {
+        let Some(typed) = self.typed_mut(ext, key).filter(|typed| typed.dirty) else {
+            return;
+        };
+        let now = Zeroizing::new(typed.input.read(cx).text().to_string());
         let value = match typed.kind {
-            Kind::Password => return self.keep_secret(ext, key, now, cx),
+            Kind::Password => {
+                typed.dirty = false;
+                return self.keep_secret(ext, key, now, cx);
+            }
             Kind::Number if now.trim().is_empty() => None,
             Kind::Number => match now.trim().parse::<f64>() {
                 Ok(number) if number.is_finite() => Some(number_value(number)),
@@ -184,205 +234,53 @@ impl SettingsWindow {
                     return cx.notify();
                 }
             },
-            _ => Some(Value::String(now.clone())),
+            _ => Some(Value::String(now.to_string())),
         };
         let refused = put(ext, key, value, cx).err();
+        let saved = crate::ext::find(ext, cx).map(|manifest| typed_values(manifest, cx));
+        if let Some(inputs) = self.extensions.fields.inputs.get_mut(ext) {
+            inputs.values = saved.unwrap_or_default();
+        }
         if let Some(typed) = self.typed_mut(ext, key) {
-            if refused.is_none() {
-                typed.saved = now;
-            }
+            typed.dirty = refused.is_some();
             typed.refused = refused;
         }
         cx.notify();
     }
 
     fn typed_mut(&mut self, ext: &str, key: &str) -> Option<&mut Typed> {
-        let inputs = self.extensions.inputs.get_mut(ext)?;
+        let inputs = self.extensions.fields.inputs.get_mut(ext)?;
         inputs.typed.iter_mut().find(|typed| typed.key == key)
     }
 
-    /// Keeps a password in the store off the main thread, then tells the extension.
-    fn keep_secret(&mut self, ext: &str, key: &str, value: String, cx: &mut Context<Self>) {
-        let Some(store) = control::secret_store(cx) else {
-            return;
-        };
-        let (ext, key) = (ext.to_string(), key.to_string());
-        let (named, keyed, kept) = (ext.clone(), key.clone(), value.clone());
-        let writing = cx
-            .background_executor()
-            .spawn(async move { store.write(&named, &keyed, &kept) });
-        log::info!(
-            "settings: {ext}'s secret {key} changes, {} bytes",
-            value.len()
-        );
-        cx.spawn(async move |this, cx| {
-            let written = writing.await;
+    /// Keeps a password in the store off the main thread, the latest write winning, then tells the extension.
+    fn keep_secret(
+        &mut self,
+        ext: &str,
+        key: &str,
+        value: Zeroizing<String>,
+        cx: &mut Context<Self>,
+    ) {
+        log::info!("settings: {ext}'s secret {key} changes");
+        let this = cx.entity().downgrade();
+        let (named, keyed) = (ext.to_string(), key.to_string());
+        kept::write(ext, key, value, cx, move |written, cx| {
+            if written.is_ok() {
+                control::settings_changed(&named, cx);
+            }
             let _ = this.update(cx, |this, cx| {
-                let refused = written.err().map(|error| {
-                    log::error!("settings: {ext}'s secret {key} is not kept: {error:#}");
-                    SharedString::from(format!("{error:#}"))
+                let refused = written.err().map(|why| {
+                    log::error!("settings: {named}'s secret {keyed} is not kept: {why}");
+                    SharedString::from(why)
                 });
-                if refused.is_none() {
-                    control::settings_changed(&ext, cx);
-                }
-                if let Some(typed) = this.typed_mut(&ext, &key) {
-                    if refused.is_none() {
-                        typed.saved = value;
-                    }
+                if let Some(typed) = this.typed_mut(&named, &keyed) {
+                    typed.dirty |= refused.is_some();
                     typed.refused = refused;
                 }
                 cx.notify();
             });
-        })
-        .detach();
+        });
     }
-
-    /// The rows of `manifest`'s settings, grouped under their headings in the order first named.
-    pub(super) fn setting_rows(&self, manifest: &Manifest, cx: &Context<Self>) -> Vec<AnyElement> {
-        let Some(inputs) = self.extensions.inputs.get(&manifest.id) else {
-            return Vec::new();
-        };
-        let mut groups: Vec<Option<&String>> = vec![None];
-        for field in &manifest.settings {
-            if !groups.contains(&field.group.as_ref()) {
-                groups.push(field.group.as_ref());
-            }
-        }
-        let saved =
-            (SettingsStore::get(cx).extensions.get(&manifest.id)).map(|choice| &choice.values);
-        let mut rows = Vec::new();
-        for group in groups {
-            let fields: Vec<&Field> = (manifest.settings.iter())
-                .filter(|field| field.group.as_ref() == group)
-                .collect();
-            if fields.is_empty() {
-                continue;
-            }
-            if let Some(group) = group {
-                let heading = ely_gpui_component::typography::Overline::new(group.clone());
-                rows.push(div().pt_2().child(heading).into_any_element());
-            }
-            for field in fields {
-                let control = self.control(manifest, inputs, field, saved, cx);
-                let mut row = SettingsRow::new(field.label.clone()).control(control);
-                if let Some(help) = &field.help {
-                    row = row.description(help.clone());
-                }
-                rows.push(row.into_any_element());
-            }
-        }
-        rows
-    }
-
-    /// The control that edits `field`.
-    fn control(
-        &self,
-        manifest: &Manifest,
-        inputs: &Inputs,
-        field: &Field,
-        saved: Option<&Map<String, Value>>,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let id = manifest.id.clone();
-        let element = SharedString::from(format!("ext-{id}-{}", field.key));
-        let empty = Map::new();
-        let value = shown(field, saved.unwrap_or(&empty));
-        match field.kind {
-            Kind::Toggle => {
-                let key = field.key.clone();
-                Switch::new(element, value == "true")
-                    .on_change(move |on, _, cx| change(&id, &key, Value::Bool(on), cx))
-                    .into_any_element()
-            }
-            Kind::Select => {
-                let choices = (field.options.iter())
-                    .map(|(value, label)| Choice::new(value.clone(), label.clone()));
-                let mut select = Select::new(element, choices).size(ControlSize::Sm);
-                if !value.is_empty() {
-                    select = select.selected(value);
-                }
-                let key = field.key.clone();
-                let select = select.on_change(move |chosen, _, cx| {
-                    change(&id, &key, Value::String(chosen.to_string()), cx)
-                });
-                div()
-                    .w(cx.theme().prose_width())
-                    .child(select)
-                    .into_any_element()
-            }
-            _ => match inputs.typed.iter().find(|typed| typed.key == field.key) {
-                Some(typed) => typed_control(&id, field, typed, element, cx),
-                None => text(cx, "et.ext.reading", &[]).into_any_element(),
-            },
-        }
-    }
-}
-
-/// A typed setting's field, Browse for a path, reveal for a password, and why it did not save.
-fn typed_control(
-    id: &str,
-    field: &Field,
-    typed: &Typed,
-    element: SharedString,
-    cx: &Context<SettingsWindow>,
-) -> AnyElement {
-    let input: AnyElement = match field.kind {
-        Kind::Path => {
-            let (input, id, key) = (typed.input.clone(), id.to_string(), field.key.clone());
-            let this = cx.entity();
-            PathInput::new(element, &typed.input)
-                .on_choose(move |path, _, cx| match path.to_str() {
-                    Some(chosen) => {
-                        input.update(cx, |input, cx| input.set_text(chosen, cx));
-                        this.update(cx, |this, cx| this.commit(&id, &key, cx));
-                    }
-                    None => log::error!("settings: {} is not in UTF-8", path.display()),
-                })
-                .into_any_element()
-        }
-        Kind::Password => {
-            let masked = typed.input.read(cx).is_masked();
-            let reveal = typed.input.clone();
-            let icon = if masked {
-                IconName::Eye
-            } else {
-                IconName::EyeOff
-            };
-            let label = text(
-                cx,
-                if masked {
-                    "et.ext.reveal"
-                } else {
-                    "et.ext.hide"
-                },
-                &[],
-            );
-            let button = Button::new(element, label)
-                .icon(icon)
-                .variant(ButtonVariant::Ghost)
-                .size(ControlSize::Sm)
-                .on_click(move |_, _, cx| {
-                    reveal.update(cx, |input, cx| input.set_masked(!masked, cx))
-                });
-            let field = div().flex_1().child(Input::new(&typed.input));
-            div()
-                .flex()
-                .gap_1()
-                .child(field)
-                .child(button)
-                .into_any_element()
-        }
-        _ => Input::new(&typed.input).into_any_element(),
-    };
-    let refused = typed.refused.clone();
-    div()
-        .w(cx.theme().prose_width())
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(input)
-        .children(refused.map(|why| InlineMessage::new(Severity::Danger, why)))
-        .into_any_element()
 }
 
 /// A whole number as an integer, so `8080` stays `8080`.
@@ -393,15 +291,13 @@ fn number_value(number: f64) -> Value {
     }
 }
 
-/// Saves a select's or a switch's value; a refusal is logged.
-fn change(ext: &str, key: &str, value: Value, cx: &mut App) {
-    if let Err(why) = put(ext, key, Some(value), cx) {
-        log::error!("settings: {ext}'s {key} stays: {why}");
-    }
-}
-
 /// Saves `ext`'s `key` as `value`, none for its default, and tells the extension once the changes rest.
-fn put(ext: &str, key: &str, value: Option<Value>, cx: &mut App) -> Result<(), SharedString> {
+pub(super) fn put(
+    ext: &str,
+    key: &str,
+    value: Option<Value>,
+    cx: &mut App,
+) -> Result<(), SharedString> {
     let size = value.as_ref().map_or(0, |value| value.to_string().len());
     let saved = SettingsStore::update(cx, |settings| {
         let values = &mut settings
@@ -426,6 +322,3 @@ fn put(ext: &str, key: &str, value: Option<Value>, cx: &mut App) -> Result<(), S
         }
     }
 }
-
-/// Each extension's fields, by id.
-pub type ByExtension = HashMap<String, Inputs>;

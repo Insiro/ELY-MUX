@@ -31,7 +31,7 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("et.ext.remove_title", "移除 {id}？"),
     (
         "et.ext.remove_body",
-        "只移除扩展文件夹中的链接，它自己的文件夹保留。",
+        "将移除扩展文件夹中的链接及其设置和密码，它自己的文件夹保留。",
     ),
     (
         "et.ext.remove_real",
@@ -43,4 +43,8 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("et.ext.reveal", "显示"),
     ("et.ext.hide", "隐藏"),
     ("et.ext.not_number", "不是数字"),
+    (
+        "et.ext.secret_file",
+        "保存在仅你可读的文件（0600）中，未加密。",
+    ),
 ];

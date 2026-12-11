@@ -21,6 +21,7 @@ pub mod heard;
 pub mod index;
 pub mod install;
 pub mod json;
+pub mod kept;
 pub mod manifest;
 pub mod process;
 pub mod rpc;
@@ -66,7 +67,7 @@ pub struct Extensions {
     heard: mpsc::Sender<(String, u64, Heard)>,
     /// The extensions folder, read again after an add, a remove or an enable.
     root: PathBuf,
-    vault: Arc<dyn vault::Vault>,
+    kept: kept::Kept,
     /// How each extension last ended: none when stopped on purpose, else why it failed.
     ended: HashMap<String, Option<String>>,
     /// Settings changes counted per extension, so only the last of a burst is sent.
@@ -96,7 +97,7 @@ pub fn init(cx: &mut App) {
         instances: 0,
         heard,
         root,
-        vault,
+        kept: kept::Kept::new(vault),
         ended: HashMap::new(),
         changes: HashMap::new(),
     });
@@ -133,6 +134,7 @@ fn found(list: Vec<Manifest>, problems: Vec<String>, cx: &mut App) {
     for id in gone {
         stop(&id, "it was removed", cx);
     }
+    control::drop_saved_passwords(&list, cx);
     let all = cx.global_mut::<Extensions>();
     all.list = Some(list);
     all.problems = problems;
@@ -294,17 +296,20 @@ fn start(manifest: &Manifest, cx: &mut App) {
     };
     all.hosts.insert(id.clone(), host);
     all.ended.remove(&id);
-    control::with_settings(&id, turn, cx, move |settings, host| {
+    let named = id.clone();
+    control::with_settings(&named, turn, cx, move |settings, cx| {
         let params = control::initialize(language, settings);
-        host.process.send(rpc::call(0, "initialize", &params));
-    });
-    deadline(cx, move |cx| {
-        let waits = (cx.global::<Extensions>().hosts.get(&id))
-            .is_some_and(|host| host.turn == turn && !host.ready);
-        if waits {
-            let why = format!("it did not initialize in {}s", DEADLINE.as_secs());
-            stop(&id, &why, cx);
+        if let Some(host) = cx.global::<Extensions>().hosts.get(&id) {
+            host.process.send(rpc::call(0, "initialize", &params));
         }
+        deadline(cx, move |cx| {
+            let waits = (cx.global::<Extensions>().hosts.get(&id))
+                .is_some_and(|host| host.turn == turn && !host.ready);
+            if waits {
+                let why = format!("it did not initialize in {}s", DEADLINE.as_secs());
+                stop(&id, &why, cx);
+            }
+        });
     });
 }
 

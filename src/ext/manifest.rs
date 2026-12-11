@@ -80,13 +80,32 @@ struct RawItem {
     icon: Option<String>,
 }
 
-/// Whether `id` is a sound extension or view id: 1 to 64 of ASCII letters, digits, `-`, `_` and `.`, not starting with `.`.
+/// Whether `id` is a sound extension or view id: 1 to 64 of ASCII letters, digits, `-`, `_` and `.`, not starting with `.`, and no name Windows keeps for a device.
 pub fn sound_id(id: &str) -> bool {
     (1..=64).contains(&id.len())
         && !id.starts_with('.')
         && id
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        && !reserved(id)
+}
+
+/// Whether `name`, before its first dot, is CON, PRN, AUX, NUL, COM1 to COM9 or LPT1 to LPT9, in any case.
+fn reserved(name: &str) -> bool {
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_uppercase();
+    match stem.as_str() {
+        "CON" | "PRN" | "AUX" | "NUL" => true,
+        _ => {
+            let (head, tail) = stem.split_at(stem.len().min(3));
+            matches!(head, "COM" | "LPT")
+                && tail.len() == 1
+                && matches!(tail.as_bytes()[0], b'1'..=b'9')
+        }
+    }
 }
 
 /// The Lucide icon `name` names among Ely's, else a puzzle piece, logged.

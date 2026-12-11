@@ -9,6 +9,7 @@ use core_foundation::{
     string::{CFString, CFStringRef},
 };
 use core_foundation_sys::{data::CFDataRef, dictionary::CFDictionaryRef};
+use zeroize::Zeroizing;
 
 use super::Vault;
 
@@ -22,6 +23,9 @@ unsafe extern "C" {
     static kSecAttrService: CFStringRef;
     static kSecAttrAccount: CFStringRef;
     static kSecValueData: CFStringRef;
+    static kSecAttrLabel: CFStringRef;
+    static kSecAttrAccessible: CFStringRef;
+    static kSecAttrAccessibleWhenUnlockedThisDeviceOnly: CFStringRef;
     static kSecReturnData: CFStringRef;
     static kSecMatchLimit: CFStringRef;
     static kSecMatchLimitOne: CFStringRef;
@@ -40,9 +44,14 @@ fn constant(name: CFStringRef) -> CFType {
     unsafe { CFString::wrap_under_get_rule(name) }.as_CFType()
 }
 
+/// The item's service: `ELY Mux extension <id>`.
+fn service(ext: &str) -> String {
+    format!("{} extension {ext}", crate::identity::NAME)
+}
+
 /// The item's class, service and account, with `more`.
 fn query(ext: &str, key: &str, more: &[(CFType, CFType)]) -> CFDictionary<CFType, CFType> {
-    let service = format!("{} extension {ext}", crate::identity::NAME);
+    let service = service(ext);
     // SAFETY: the constants are Security's own, read after the framework links.
     let mut pairs = unsafe {
         vec![
@@ -59,7 +68,7 @@ fn query(ext: &str, key: &str, more: &[(CFType, CFType)]) -> CFDictionary<CFType
 }
 
 impl Vault for Keychain {
-    fn read(&self, ext: &str, key: &str) -> anyhow::Result<Option<String>> {
+    fn read(&self, ext: &str, key: &str) -> anyhow::Result<Option<Zeroizing<String>>> {
         // SAFETY: the constants are Security's own.
         let more = unsafe {
             [
@@ -79,11 +88,12 @@ impl Vault for Keychain {
             SUCCESS if !found.is_null() => {
                 // SAFETY: kSecReturnData with one match gives a CFData the caller owns.
                 let data = unsafe { CFData::wrap_under_create_rule(found as CFDataRef) };
-                match String::from_utf8(data.bytes().to_vec()) {
-                    Ok(value) => Ok(Some(value)),
+                match std::str::from_utf8(data.bytes()) {
+                    Ok(value) => Ok(Some(Zeroizing::new(value.to_string()))),
                     Err(_) => bail!("ext: {ext}'s Keychain item {key} is not UTF-8"),
                 }
             }
+            SUCCESS => bail!("ext: {ext}'s Keychain item {key} was found but gave no data"),
             status => bail!("ext: {ext}'s Keychain item {key} does not read, status {status}"),
         }
     }
@@ -111,7 +121,19 @@ impl Vault for Keychain {
         let mut status =
             unsafe { SecItemUpdate(item.as_concrete_TypeRef(), change.as_concrete_TypeRef()) };
         if status == NOT_FOUND {
-            let added = query(ext, key, &[data]);
+            let label = format!("{} {key}", service(ext));
+            // SAFETY: the constants are Security's own.
+            let more = unsafe {
+                [
+                    data,
+                    (constant(kSecAttrLabel), CFString::new(&label).as_CFType()),
+                    (
+                        constant(kSecAttrAccessible),
+                        constant(kSecAttrAccessibleWhenUnlockedThisDeviceOnly),
+                    ),
+                ]
+            };
+            let added = query(ext, key, &more);
             // SAFETY: a valid dictionary; no result is asked.
             status = unsafe { SecItemAdd(added.as_concrete_TypeRef(), std::ptr::null_mut()) };
         }

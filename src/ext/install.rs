@@ -2,6 +2,7 @@
 
 use std::{
     fs,
+    io::ErrorKind,
     path::{Path, PathBuf},
 };
 
@@ -10,10 +11,19 @@ use serde_json::Value;
 
 use super::manifest::{self, Manifest, parse};
 
-/// Links `<root>/<id>` to `chosen` once its manifest reads and no extension holds its id.
+/// Links `<root>/<id>` to `chosen` once its manifest reads, it lies apart from the extensions folder, and no extension holds its id.
 pub fn add(root: &Path, chosen: &Path) -> anyhow::Result<Manifest> {
     let chosen = fs::canonicalize(chosen)
         .with_context(|| format!("ext: {} does not resolve", chosen.display()))?;
+    fs::create_dir_all(root).with_context(|| format!("ext: cannot create {}", root.display()))?;
+    let home = fs::canonicalize(root)
+        .with_context(|| format!("ext: {} does not resolve", root.display()))?;
+    ensure!(
+        !home.starts_with(&chosen) && !chosen.starts_with(&home),
+        "ext: {} holds or lies in the extensions folder {}",
+        chosen.display(),
+        home.display()
+    );
     let text = manifest::text(&chosen)
         .with_context(|| format!("ext: {} holds no readable manifest", chosen.display()))?;
     let id = (serde_json::from_str::<Value>(&text).ok())
@@ -23,12 +33,16 @@ pub fn add(root: &Path, chosen: &Path) -> anyhow::Result<Manifest> {
     let link = root.join(&id);
     let mut read = parse(&text, &link)
         .with_context(|| format!("ext: {}'s manifest is refused", chosen.display()))?;
-    ensure!(
-        fs::symlink_metadata(&link).is_err(),
-        "ext: an extension {id} is installed already, at {}",
-        link.display()
-    );
-    fs::create_dir_all(root).with_context(|| format!("ext: cannot create {}", root.display()))?;
+    match fs::symlink_metadata(&link) {
+        Ok(_) => bail!(
+            "ext: an extension {id} is installed already, at {}",
+            link.display()
+        ),
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(error) => {
+            return Err(error).with_context(|| format!("ext: {} does not read", link.display()));
+        }
+    }
     make_link(&chosen, &link).with_context(|| {
         format!(
             "ext: cannot link {} to {}",
@@ -41,12 +55,7 @@ pub fn add(root: &Path, chosen: &Path) -> anyhow::Result<Manifest> {
     Ok(read)
 }
 
-/// Whether `<root>/<id>` is a link, which Remove may take away.
-pub fn linked(root: &Path, id: &str) -> bool {
-    fs::symlink_metadata(root.join(id)).is_ok_and(|meta| meta.file_type().is_symlink())
-}
-
-/// Removes the link `<root>/<id>`; a real folder is the user's own and is refused, never deleted.
+/// Removes the link `<root>/<id>`, a junction on Windows too; a real folder is the user's own and is refused, never deleted.
 pub fn remove(root: &Path, id: &str) -> anyhow::Result<PathBuf> {
     ensure!(manifest::sound_id(id), "ext: id {id:?} is no sound id");
     let link = root.join(id);
@@ -64,13 +73,20 @@ pub fn remove(root: &Path, id: &str) -> anyhow::Result<PathBuf> {
 }
 
 #[cfg(unix)]
-fn make_link(target: &Path, link: &Path) -> std::io::Result<()> {
-    std::os::unix::fs::symlink(target, link)
+fn make_link(target: &Path, link: &Path) -> anyhow::Result<()> {
+    Ok(std::os::unix::fs::symlink(target, link)?)
 }
 
+/// Windows makes a folder link only in Developer Mode or for an administrator; the refusal says so.
 #[cfg(windows)]
-fn make_link(target: &Path, link: &Path) -> std::io::Result<()> {
-    std::os::windows::fs::symlink_dir(target, link)
+fn make_link(target: &Path, link: &Path) -> anyhow::Result<()> {
+    const PRIVILEGE_NOT_HELD: i32 = 1314;
+    match std::os::windows::fs::symlink_dir(target, link) {
+        Err(error) if error.raw_os_error() == Some(PRIVILEGE_NOT_HELD) => bail!(
+            "Windows refused to make the link: turn on Developer Mode, or make the junction yourself with mklink /J"
+        ),
+        made => Ok(made?),
+    }
 }
 
 #[cfg(unix)]

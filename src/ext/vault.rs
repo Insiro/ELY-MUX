@@ -10,12 +10,13 @@ use std::{
 #[cfg(any(not(target_os = "macos"), test))]
 use anyhow::Context as _;
 use serde_json::{Map, Value};
+use zeroize::Zeroizing;
 
 use super::fields::{Field, Kind};
 
 /// A store of secrets by extension and key; nothing it holds is ever logged.
 pub trait Vault: Send + Sync {
-    fn read(&self, ext: &str, key: &str) -> anyhow::Result<Option<String>>;
+    fn read(&self, ext: &str, key: &str) -> anyhow::Result<Option<Zeroizing<String>>>;
     /// Keeps `value`; an empty one forgets the key.
     fn write(&self, ext: &str, key: &str, value: &str) -> anyhow::Result<()>;
 }
@@ -40,7 +41,7 @@ pub fn secrets(
     let mut found = Map::new();
     for field in fields.iter().filter(|field| field.kind == Kind::Password) {
         if let Some(value) = vault.read(ext, &field.key)? {
-            found.insert(field.key.clone(), Value::String(value));
+            found.insert(field.key.clone(), Value::String(value.to_string()));
         }
     }
     Ok(found)
@@ -82,13 +83,16 @@ impl Files {
 
 #[cfg(any(not(target_os = "macos"), test))]
 impl Vault for Files {
-    fn read(&self, ext: &str, key: &str) -> anyhow::Result<Option<String>> {
+    fn read(&self, ext: &str, key: &str) -> anyhow::Result<Option<Zeroizing<String>>> {
         let _held = self
             .lock
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
         let kept = Self::load(&self.path(ext))?;
-        Ok(kept.get(key).and_then(Value::as_str).map(str::to_string))
+        Ok(kept
+            .get(key)
+            .and_then(Value::as_str)
+            .map(|value| Zeroizing::new(value.to_string())))
     }
 
     fn write(&self, ext: &str, key: &str, value: &str) -> anyhow::Result<()> {

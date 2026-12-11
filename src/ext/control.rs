@@ -5,7 +5,11 @@ use std::time::Duration;
 use gpui::App;
 use serde_json::{Value, json};
 
-use super::{Extensions, Host, finish, found, manifest, stop, vault, views_of};
+use super::{
+    Extensions, finish, found, kept,
+    manifest::{self, Manifest},
+    stop, views_of,
+};
 use crate::settings::SettingsStore;
 
 /// How long settings changes rest before the extension hears them.
@@ -76,7 +80,11 @@ pub fn set_enabled(id: &str, on: bool, cx: &mut App) -> anyhow::Result<()> {
     log::info!("ext: {id} is {}", if on { "enabled" } else { "disabled" });
     if on {
         let waiting = std::mem::take(&mut cx.global_mut::<Extensions>().waiting);
-        for view in waiting {
+        let (mine, others): (Vec<_>, Vec<_>) = waiting
+            .into_iter()
+            .partition(|view| view.upgrade().is_some_and(|view| view.read(cx).ext == id));
+        cx.global_mut::<Extensions>().waiting = others;
+        for view in mine {
             let _ = view.update(cx, |view, cx| view.open(cx));
         }
     } else {
@@ -84,17 +92,72 @@ pub fn set_enabled(id: &str, on: bool, cx: &mut App) -> anyhow::Result<()> {
             let _ = view.update(cx, |view, cx| view.disable(cx));
         }
         halt(id, "it is disabled", cx);
+        cx.global_mut::<Extensions>()
+            .ended
+            .insert(id.to_string(), None);
     }
     cx.refresh_windows();
     Ok(())
 }
 
-/// Stops extension `id` and opens its views again, which starts it afresh.
+/// Stops extension `id` and opens its views again, which starts it afresh; with none open, it starts alone.
 pub fn restart(id: &str, cx: &mut App) {
     log::info!("ext: {id} restarts");
     halt(id, "it restarts", cx);
-    for (_, view) in views_of(id, cx) {
+    let views = views_of(id, cx);
+    if views.is_empty() {
+        if let Some(manifest) = super::find(id, cx).cloned() {
+            super::start(&manifest, cx);
+        }
+        return;
+    }
+    for (_, view) in views {
         let _ = view.update(cx, |view, cx| view.reload(cx));
+    }
+}
+
+/// Extension `id` is removed: its passwords and its choices go.
+pub fn forget(manifest: &Manifest, cx: &mut App) {
+    kept::forget(&manifest.id, &manifest.settings, cx);
+    let id = manifest.id.clone();
+    match SettingsStore::update(cx, |settings| {
+        settings.extensions.remove(&id);
+    }) {
+        Ok(()) => log::info!("settings: {id}'s choices are dropped"),
+        Err(error) => log::error!("settings: {id}'s choices stay: {error:#}"),
+    }
+}
+
+/// Drops from the settings any value a manifest declares a password, which belongs in the secret store alone.
+pub(super) fn drop_saved_passwords(list: &[Manifest], cx: &mut App) {
+    let saved = &SettingsStore::get(cx).extensions;
+    let mut found = Vec::new();
+    for manifest in list {
+        let Some(choice) = saved.get(&manifest.id) else {
+            continue;
+        };
+        for field in &manifest.settings {
+            if field.kind == super::fields::Kind::Password && choice.values.contains_key(&field.key)
+            {
+                found.push((manifest.id.clone(), field.key.clone()));
+            }
+        }
+    }
+    if found.is_empty() {
+        return;
+    }
+    let dropped = SettingsStore::update(cx, |settings| {
+        for (id, key) in &found {
+            if let Some(choice) = settings.extensions.get_mut(id) {
+                choice.values.remove(key);
+            }
+        }
+    });
+    for (id, key) in &found {
+        match &dropped {
+            Ok(()) => log::warn!("settings: {id}'s {key} is a password; settings.json drops it"),
+            Err(error) => log::error!("settings: {id}'s {key} stays in settings.json: {error:#}"),
+        }
     }
 }
 
@@ -125,8 +188,12 @@ pub fn settings_changed(id: &str, cx: &mut App) {
             let Some(turn) = all.hosts.get(&id).map(|host| host.turn) else {
                 return;
             };
-            with_settings(&id, turn, cx, |settings, host| {
+            let named = id.clone();
+            with_settings(&named, turn, cx, move |settings, cx| {
                 let line = super::rpc::notice("settings/changed", &changed(settings));
+                let Some(host) = cx.global_mut::<Extensions>().hosts.get_mut(&id) else {
+                    return;
+                };
                 match host.ready {
                     true => {
                         host.process.send(line);
@@ -154,51 +221,36 @@ pub fn changed(settings: Value) -> Value {
     json!({ "settings": settings })
 }
 
-/// Reads extension `id`'s secrets off the main thread, then hands its process of `turn` every setting, if it still runs; a store that fails stops it.
+/// Reads extension `id`'s secrets off the main thread, then hands every setting on while its process of `turn` runs; a store that fails stops it.
 pub(super) fn with_settings(
     id: &str,
     turn: u64,
     cx: &mut App,
-    then: impl FnOnce(Value, &mut Host) + 'static,
+    then: impl FnOnce(Value, &mut App) + 'static,
 ) {
     let Some(manifest) = super::find(id, cx) else {
         return;
     };
     let fields = manifest.settings.clone();
-    let saved = (SettingsStore::get(cx).extensions.get(id))
-        .map(|choice| choice.values.clone())
-        .unwrap_or_default();
-    let vault = cx.global::<Extensions>().vault.clone();
-    let (id, named) = (id.to_string(), id.to_string());
-    let reading = cx
-        .background_executor()
-        .spawn(async move { vault::secrets(vault.as_ref(), &named, &fields).map(|s| (s, fields)) });
-    cx.spawn(async move |cx| {
-        let read = reading.await;
-        cx.update(|cx| {
-            let current =
-                (cx.global::<Extensions>().hosts.get(&id)).is_some_and(|h| h.turn == turn);
-            if !current {
-                return;
+    let id = id.to_string();
+    kept::read(&id.clone(), &fields.clone(), cx, move |read, cx| {
+        let current = (cx.global::<Extensions>().hosts.get(&id)).is_some_and(|h| h.turn == turn);
+        if !current {
+            return;
+        }
+        match read {
+            Ok(secrets) => {
+                let saved = (SettingsStore::get(cx).extensions.get(&id))
+                    .map(|choice| choice.values.clone())
+                    .unwrap_or_default();
+                let settings = super::fields::merged(&fields, &saved, &secrets);
+                log::debug!("ext: {id} is handed {} settings", fields.len());
+                then(settings, cx);
             }
-            match read {
-                Ok((secrets, fields)) => {
-                    let settings = super::fields::merged(&fields, &saved, &secrets);
-                    log::debug!("ext: {id} is handed {} settings", fields.len());
-                    let host = cx.global_mut::<Extensions>().hosts.get_mut(&id);
-                    then(settings, host.expect("a host just checked"));
-                }
-                Err(error) => {
-                    log::error!("ext: {id}'s secrets do not read: {error:#}");
-                    stop(&id, &format!("its secrets do not read: {error:#}"), cx);
-                }
+            Err(why) => {
+                log::error!("ext: {id}'s secrets do not read: {why}");
+                stop(&id, &format!("its secrets do not read: {why}"), cx);
             }
-        });
-    })
-    .detach();
-}
-
-/// The secret store, for the settings window's password fields.
-pub fn secret_store(cx: &App) -> Option<std::sync::Arc<dyn vault::Vault>> {
-    cx.try_global::<Extensions>().map(|all| all.vault.clone())
+        }
+    });
 }

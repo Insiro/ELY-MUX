@@ -95,6 +95,11 @@ pub fn parse(raw: Vec<RawField>) -> anyhow::Result<Vec<Field>> {
             help: field.help,
             group: field.group.filter(|group| !group.trim().is_empty()),
         };
+        ensure!(
+            made.kind != Kind::Password || made.default.is_none(),
+            "setting {} is a password with a default, which a manifest may not hold",
+            made.key
+        );
         if let Some(default) = &made.default {
             ensure!(
                 fits(&made, default),

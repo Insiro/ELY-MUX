@@ -31,7 +31,7 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("et.ext.remove_title", "Remove {id}?"),
     (
         "et.ext.remove_body",
-        "Only its link in the extensions folder is removed; its own folder stays.",
+        "Its link in the extensions folder, its settings and its passwords are removed; its own folder stays.",
     ),
     (
         "et.ext.remove_real",
@@ -43,4 +43,8 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("et.ext.reveal", "Show"),
     ("et.ext.hide", "Hide"),
     ("et.ext.not_number", "Not a number"),
+    (
+        "et.ext.secret_file",
+        "Stored in a file only you can read (0600), not encrypted.",
+    ),
 ];

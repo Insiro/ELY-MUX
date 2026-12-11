@@ -63,6 +63,7 @@ fn declared_settings_read_and_a_bad_one_says_why() {
     assert!(broken(&|s| s[3]["default"] = json!("qa")).contains("default"));
     assert!(broken(&|s| s[1]["default"] = json!("8080")).contains("default"));
     assert!(broken(&|s| s[4]["kind"] = json!("slider")).contains("no manifest"));
+    assert!(broken(&|s| s[2]["default"] = json!("x")).contains("password with a default"));
 }
 
 #[test]
@@ -132,7 +133,11 @@ fn the_secret_file_is_the_user_s_alone_and_whole() {
     store.write("logs", "token", "s3cret").expect("kept");
     store.write("logs", "other", "two").expect("kept");
     assert_eq!(
-        store.read("logs", "token").expect("read").as_deref(),
+        store
+            .read("logs", "token")
+            .expect("read")
+            .as_deref()
+            .map(String::as_str),
         Some("s3cret")
     );
     #[cfg(unix)]
@@ -169,7 +174,8 @@ fn an_extension_is_linked_in_and_out_and_a_real_folder_stays() {
     extension(&mine, "logs");
     let added = install::add(&root, &mine).expect("linked");
     assert_eq!(added.id, "logs");
-    assert!(install::linked(&root, "logs"));
+    let made = std::fs::symlink_metadata(root.join("logs")).expect("a link");
+    assert!(made.file_type().is_symlink());
     let (found, _) = manifest::discover(&root);
     assert_eq!(found.len(), 1);
     assert_eq!(
@@ -198,6 +204,11 @@ fn an_extension_is_linked_in_and_out_and_a_real_folder_stays() {
         "nothing is deleted"
     );
     assert!(install::remove(&root, "../x").is_err());
+    let inside = root.join("own");
+    let refused = format!("{:#}", install::add(&root, &inside).expect_err("inside"));
+    assert!(refused.contains("extensions folder"), "{refused}");
+    assert!(install::add(&root, &root).is_err(), "the folder itself");
+    assert!(install::add(&root, &temp.0).is_err(), "a folder holding it");
 }
 
 #[test]
@@ -209,4 +220,14 @@ fn initialize_carries_the_settings_and_a_change_follows() {
         control::changed(json!({"port": 1})),
         json!({"settings": {"port": 1}})
     );
+}
+
+#[test]
+fn windows_device_names_are_no_ids() {
+    for name in ["CON", "con", "Nul.txt", "com1", "LPT9.x", "aux"] {
+        assert!(!manifest::sound_id(name), "{name}");
+    }
+    for name in ["console", "com0", "com10", "lpt", "nuls", "logs"] {
+        assert!(manifest::sound_id(name), "{name}");
+    }
 }
