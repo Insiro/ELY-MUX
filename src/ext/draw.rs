@@ -8,22 +8,26 @@ use ely_gpui_component::{
     layout::SplitPane,
     motion::Spinner,
     navigation::Pagination,
-    overlays::ConfirmDialog,
     primitives::{IconName, Severity},
     theme::{ActiveTheme, ControlSize, IconSize, TextSize},
 };
 use gpui::{
     AnyElement, App, Axis, Context, ElementId, Entity, Focusable, FontWeight, InteractiveElement,
-    IntoElement, ParentElement, Render, StatefulInteractiveElement, Styled, Window, div, px, rems,
+    IntoElement, ParentElement, Render, StatefulInteractiveElement, Styled, Window, div,
+    prelude::FluentBuilder, px, rems,
 };
 use serde_json::Value;
 
 use super::{
-    tree::{Node, Pager, Style, Variant},
+    tree::{Kind, Node, Pager, Style, Variant},
     view::{ExtView, Phase},
 };
 
+mod sweep;
 mod table;
+mod widgets;
+
+pub use sweep::Sweep;
 
 /// What every widget's drawing reads.
 struct Paint<'a> {
@@ -59,12 +63,25 @@ impl Paint<'_> {
                     .into_any_element()
             }
             Node::Text { text, style } => said(text, *style, cx),
-            Node::Input { id, label, .. } => {
+            Node::Input {
+                kind: Kind::File, ..
+            } => self.file(node, path, cx),
+            Node::Input {
+                id,
+                label,
+                kind,
+                mono,
+                ..
+            } => {
                 let Some((_, input)) = self.view.inputs.get(id) else {
                     return div().into_any_element();
                 };
                 let field = div()
-                    .w(rems(14.))
+                    .when(*kind == Kind::Textarea, |field| field.w_full())
+                    .when(*kind != Kind::Textarea, |field| field.w(rems(14.)))
+                    .when(*mono, |field| {
+                        field.font_family(cx.theme().mono_family.clone())
+                    })
                     .child(Input::new(input).size(ControlSize::Sm));
                 labelled(label.as_deref(), field.into_any_element(), cx)
             }
@@ -79,7 +96,7 @@ impl Paint<'_> {
                     .iter()
                     .map(|(value, label)| Choice::new(value.clone(), label.clone()));
                 let mut select = Select::new(self.id(path), choices).size(ControlSize::Sm);
-                if let Some(chosen) = self.view.selects.get(id).or(value.as_ref()) {
+                if let Some(chosen) = self.view.held.selects.get(id).or(value.as_ref()) {
                     select = select.selected(chosen.clone());
                 }
                 let (entity, id, action) = (self.entity.clone(), id.clone(), action.clone());
@@ -105,7 +122,8 @@ impl Paint<'_> {
                     action: action.clone(),
                     value: value.clone(),
                     confirm: confirm.clone(),
-                    danger: *variant == Variant::Danger,
+                    danger: *variant == Variant::Danger
+                        || confirm.as_ref().is_some_and(|confirm| confirm.danger),
                 };
                 let entity = self.entity.clone();
                 let shade = match variant {
@@ -149,6 +167,34 @@ impl Paint<'_> {
                     .unwrap_or_else(|| text(cx, "et.ext.loading", &[]).into()),
                 cx,
             ),
+            Node::Checkbox {
+                id,
+                label,
+                value,
+                action,
+            } => self.checkbox(id, label, *value, action, path),
+            Node::Progress { value, text } => self.progress(*value, text.as_deref(), path, cx),
+            Node::Log(log) => self.log(log, path, cx),
+            Node::Section {
+                id,
+                title,
+                children,
+                ..
+            } => {
+                let key = id.as_deref().unwrap_or(path);
+                let folded = self.view.held.folded.get(key).copied().unwrap_or(false);
+                let body = match folded {
+                    true => Vec::new(),
+                    false => self.parts(children, path, window, cx),
+                };
+                self.section(title, key, folded, body, path, cx)
+            }
+            Node::Tabs {
+                id,
+                value,
+                items,
+                action,
+            } => self.tabs(id, value, items, action, path),
             Node::Error(why) => {
                 InlineMessage::new(Severity::Danger, why.clone()).into_any_element()
             }
@@ -401,24 +447,7 @@ impl Render for ExtView {
                 cx,
             ))
         });
-        let confirm = self.confirm.clone().map(|(message, button)| {
-            let danger = button.danger;
-            let (closed, confirmed) = (entity.clone(), entity.clone());
-            let dialog = ConfirmDialog::new(
-                "ext-confirm",
-                text(cx, "et.ext.confirm_title", &[]),
-                message,
-                move |_, cx| {
-                    closed.update(cx, |view, cx| {
-                        view.confirm = None;
-                        cx.notify();
-                    })
-                },
-            )
-            .confirm(text(cx, "et.ext.confirm", &[]))
-            .on_confirm(move |_, cx| confirmed.update(cx, |view, cx| view.send(&button, cx)));
-            if danger { dialog.destructive() } else { dialog }
-        });
+        let confirm = widgets::question(self, window, cx);
         root.children(banner)
             .children(busy)
             .child(body)

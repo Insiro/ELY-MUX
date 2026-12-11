@@ -17,6 +17,7 @@ mod host;
 mod lists;
 mod settings;
 mod tree;
+mod widgets;
 
 /// A temporary folder, removed when it goes.
 pub struct Temp(pub PathBuf);

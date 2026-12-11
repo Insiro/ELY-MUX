@@ -5,6 +5,8 @@ use std::sync::Arc;
 use ely_gpui_component::devtools::Datum;
 use serde_json::{Map, Value};
 
+pub mod more;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Style {
     Plain,
@@ -20,6 +22,10 @@ pub enum Kind {
     Number,
     Date,
     DateTime,
+    /// Several lines; Enter breaks a line, Cmd-Enter or Ctrl-Enter submits.
+    Textarea,
+    /// A path the system's chooser gives.
+    File,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -36,6 +42,8 @@ pub struct Column {
     /// Its width in pixels; none shares what is left.
     pub width: Option<f32>,
     pub mono: bool,
+    /// Its cells are booleans drawn as switches.
+    pub toggle: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -49,9 +57,28 @@ pub struct Table {
     pub id: String,
     pub columns: Vec<Column>,
     pub rows: Vec<Row>,
-    pub selected: Option<String>,
+    /// One key, or any number under `multi`; none when the tree leaves it out, so the held choice stays.
+    pub selected: Option<Vec<String>>,
     pub action: Option<String>,
     pub empty: Option<String>,
+    /// Sent when a toggle cell changes.
+    pub cell_action: Option<String>,
+    pub multi: bool,
+}
+
+/// A button's question; `typed` must be typed exactly before it confirms.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Confirm {
+    pub message: String,
+    pub typed: Option<String>,
+    pub danger: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Log {
+    /// The last `LOG` lines it was sent.
+    pub lines: Arc<Vec<String>>,
+    pub follow: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -93,6 +120,19 @@ pub enum Node {
         placeholder: Option<String>,
         kind: Kind,
         submit: Option<String>,
+        /// A textarea's height in lines.
+        rows: usize,
+        mono: bool,
+        /// A file's extensions, lower case, without dots; none takes any.
+        accept: Vec<String>,
+        /// A file's action, sent when one is chosen.
+        action: Option<String>,
+    },
+    Checkbox {
+        id: String,
+        label: String,
+        value: Option<bool>,
+        action: Option<String>,
     },
     Select {
         id: String,
@@ -105,7 +145,7 @@ pub enum Node {
         label: String,
         action: String,
         variant: Variant,
-        confirm: Option<String>,
+        confirm: Option<Confirm>,
         value: Option<String>,
     },
     Table(Table),
@@ -118,6 +158,25 @@ pub enum Node {
         ratio: f32,
     },
     Loading(Option<String>),
+    /// A share from 0 to 1, none while unknown.
+    Progress {
+        value: Option<f32>,
+        text: Option<String>,
+    },
+    Log(Log),
+    Section {
+        /// Keys its fold; its path when absent.
+        id: Option<String>,
+        title: String,
+        children: Vec<Node>,
+        collapsed: Option<bool>,
+    },
+    Tabs {
+        id: String,
+        value: String,
+        items: Vec<(String, String)>,
+        action: String,
+    },
     /// A widget that did not read, and why.
     Error(String),
 }
@@ -219,24 +278,17 @@ fn widget(kind: &str, object: &Map<String, Value>, depth: usize) -> Result<Node,
                 }
             },
         },
-        "input" => Node::Input {
-            id: needed(object, "id")?,
-            label: text(object, "label")?,
-            value: text(object, "value")?,
-            placeholder: text(object, "placeholder")?,
-            kind: match text(object, "kind")?.as_deref() {
-                None | Some("text") => Kind::Text,
-                Some("number") => Kind::Number,
-                Some("date") => Kind::Date,
-                Some("datetime") => Kind::DateTime,
-                Some(other) => {
-                    return Err(format!(
-                        "kind {other:?} is none of text, number, date, datetime"
-                    ));
-                }
-            },
-            submit: action(object, "submit")?,
+        "input" => more::input(object)?,
+        "checkbox" => more::checkbox(object)?,
+        "progress" => more::progress(object)?,
+        "log" => more::log(object)?,
+        "section" => Node::Section {
+            id: text(object, "id")?,
+            title: needed(object, "title")?,
+            children: children(object, depth)?,
+            collapsed: more::flag(object, "collapsed")?,
         },
+        "tabs" => more::tabs(object)?,
         "select" => {
             let Some(Value::Array(listed)) = object.get("options") else {
                 return Err("options is no list".into());
@@ -272,7 +324,7 @@ fn widget(kind: &str, object: &Map<String, Value>, depth: usize) -> Result<Node,
                     ));
                 }
             },
-            confirm: text(object, "confirm")?,
+            confirm: more::confirm(object)?,
             value: text(object, "value")?,
         },
         "table" => Node::Table(table(object)?),
@@ -340,6 +392,15 @@ fn table(object: &Map<String, Value>) -> Result<Table, String> {
             label: text(column, "label")?.unwrap_or_default(),
             width,
             mono: column.get("mono").and_then(Value::as_bool).unwrap_or(false),
+            toggle: match text(column, "kind")?.as_deref() {
+                None | Some("text") => false,
+                Some("toggle") => true,
+                Some(other) => {
+                    return Err(format!(
+                        "a column's kind {other:?} is neither text nor toggle"
+                    ));
+                }
+            },
         });
     }
     if columns.is_empty() {
@@ -365,12 +426,32 @@ fn table(object: &Map<String, Value>) -> Result<Table, String> {
         }
         Some(_) => return Err("rows is no list".into()),
     };
+    let multi = more::flag(object, "multiSelect")?.unwrap_or(false);
+    let selected = match object.get("selected") {
+        None => None,
+        Some(Value::Null) => Some(Vec::new()),
+        Some(Value::String(key)) => Some(vec![key.clone()]),
+        Some(Value::Array(keys)) if multi => Some(
+            keys.iter()
+                .map(|key| key.as_str().map(str::to_string))
+                .collect::<Option<_>>()
+                .ok_or("selected holds a key that is no string")?,
+        ),
+        Some(_) if multi => return Err("selected is neither a string nor a list".into()),
+        Some(_) => return Err("selected is no string".into()),
+    };
+    let cell_action = action(object, "cellAction")?;
+    if cell_action.is_none() && columns.iter().any(|column| column.toggle) {
+        return Err("a toggle column needs cellAction".into());
+    }
     Ok(Table {
         id: needed(object, "id")?,
         columns,
         rows,
-        selected: text(object, "selected")?,
+        selected,
         action: action(object, "rowAction")?,
         empty: text(object, "empty")?,
+        cell_action,
+        multi,
     })
 }
