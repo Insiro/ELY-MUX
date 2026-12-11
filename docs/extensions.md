@@ -1,11 +1,11 @@
 # ELY Mux extension protocol, version 1
 
-An extension is a program of the user's own, in any language, that describes views as data. ELY Mux lists its views in the sidebar, starts it when one opens, and draws each view with Ely's components. ELY Mux holds no extension's code, words or secrets.
+An extension is a program of the user's own, in any language, that describes views as data. ELY Mux lists it in the sidebar as an entry beside the projects, starts it when one opens, and draws each view with Ely's components. ELY Mux holds no extension's code, words or secrets.
 
 ## Discovery
 
 - Each extension lives in a folder of its own: `<config>/extensions/<id>/extension.json`, where `<config>` is the variant's config folder (`~/Library/Application Support/ELY Mux` on macOS for the installed app, `ELY Mux Dev` for a dev run; `$XDG_CONFIG_HOME` or `~/.config` on Linux; `%APPDATA%` on Windows).
-- Manifests are read at start, off the main thread, and again after Settings › Extensions adds, removes, enables or disables one, from the first 64 folders by name; the sidebar shows their sections once read, and a tab restored before then waits for them. A manifest that does not read is skipped: its error, naming the file, goes to the log and shows once in a notice. It never stops the app. Nothing else runs until a view opens.
+- Manifests are read at start, off the main thread, and again after Settings › Extensions adds, removes, enables or disables one, from the first 64 folders by name; the sidebar shows their entries once read, and a tab restored before then waits for them. A manifest that does not read is skipped: its error, naming the file, goes to the log and shows once in a notice. It never stops the app. Nothing else runs until a view opens.
 
 ```json
 {
@@ -42,8 +42,8 @@ An extension is a program of the user's own, in any language, that describes vie
 | Key | Rule |
 | --- | --- |
 | `id` | 1 to 64 of ASCII letters, digits, `-`, `_`, `.`, not starting with `.`, and not a name Windows keeps for a device (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`, in any case, with or without an extension); equal to its folder's name. View ids follow the same rule. |
-| `name` | Not blank; the sidebar row above its sections. |
-| `icon` | Optional, as an item's `icon` below; that row's icon, a puzzle piece by default. |
+| `name` | Not blank; the extension's entry in the sidebar. |
+| `icon` | Optional, as an item's `icon` below; the entry's icon, a puzzle piece by default. |
 | `version` | Any string. |
 | `protocol` | `1`. Any other number skips the manifest. |
 | `command` | The program and its arguments, the program not empty. |
@@ -80,15 +80,16 @@ Values live in `settings.json` under `extensions`, `{"<id>": {"enabled": true, "
 
 ### Installing
 
-Settings › Extensions › Add extension… asks for a folder holding `extension.json`, checks the manifest, and links `<config>/extensions/<id>` to it, the id unused; the extensions folder itself, a folder inside it or one holding it is refused. On Windows a folder link needs Developer Mode or an administrator, and the refusal says so; a junction made by hand (`mklink /J`) counts as a link. Remove takes away only such a link, then the extension's passwords and its entry in `settings.json`; a real folder in the extensions folder is refused, its path named, and never deleted. A disabled extension (`enabled: false`) shows no sidebar section; its process stops, and its tabs show Enable. Reload stops a running extension and opens its views again; with none open, it starts the process alone.
+Settings › Extensions › Add extension… asks for a folder holding `extension.json`, checks the manifest, and links `<config>/extensions/<id>` to it, the id unused; the extensions folder itself, a folder inside it or one holding it is refused. On Windows a folder link needs Developer Mode or an administrator, and the refusal says so; a junction made by hand (`mklink /J`) counts as a link. Remove takes away only such a link, then the extension's passwords and its entry in `settings.json`; a real folder in the extensions folder is refused, its path named, and never deleted. A disabled extension (`enabled: false`) shows no sidebar entry, its tabs kept for its return; its process stops, and its tabs show Enable. Reload stops a running extension and opens its views again; with none open, it starts the process alone.
 
 `command[0]`: a full path runs as it is; a path with a separator (`./bin/tool`) lies in the extension's folder; a bare name is the first file of that name the user may run on the login shell's `PATH` (on Windows also `NAME.exe`, `.cmd`, `.bat`). The login shell is asked once a run, off the main thread; if it gives nothing, ELY Mux's own `PATH` stands in. The child runs with that `PATH` and ELY Mux's other variables, less those of ELY Mux's own start and sessions: `XDG_ACTIVATION_TOKEN`, `DESKTOP_STARTUP_ID`, `ELY_MUX_VARIANT`, every `ELY_*` and `HERDR_*`, and `CLAUDE_CODE_SSE_PORT`. Nothing is added.
 
 ## Sidebar and tabs
 
-- Below the projects, each enabled extension with sections is a row of its own, its `icon` and `name`, which opens and shuts; under it, indented, each section is a collapsible heading with its items, each an icon and a label. Whether an extension's row or a section is shut is kept in `workspace.json`'s `shut_sections`, as `id` or `id#place`; a build before 2026-12-11 keeps an `id` there and shuts nothing by it.
-- A press on an item opens an extension tab in the selected home's tab strip, titled by the item's label. Opening the same view in the same home again shows its tab.
-- Tabs are kept in `workspace.json` (`{"kind": "ext", "extension", "view", "label"}`) and come back after a restart; a restored tab opens its view only when it is first shown.
+- Each extension found and enabled is an entry among the projects, its `icon` and `name`, which behaves as a project: it moves by a drag among them, joins and leaves groups by a drag or its menu's Move to group, and marks a bell or a wait of its terminal tabs. It neither holds projects nor lies under one, so its menu offers no nesting and a drop that would nest it is refused. Under its row, while open, each section is a small heading with its items, each an icon and a label; its chevron opens and shuts them.
+- The entry is a home of its own with its own tab strip. Pressing it selects that home; with no tab open it offers a button for each view and New terminal. A terminal there starts in the user's home folder, and the right column's Files shows the extension's folder.
+- A press on an item opens its view as a tab of the extension's home and selects that home; opening the same view again shows its tab. A right press on the row offers Open view ▸ each item, New terminal, Reload extension, which reopens its open views and starts nothing when none is open, Extension settings…, which opens Settings › Extensions, and the group items.
+- `workspace.json` keeps each entry as a project with `"extension": "<id>"` and the extension's folder: its place, group and open state, and its tabs (`{"kind": "ext", "extension", "view", "label"}` and terminals) under its home, `{"ext": "<id>"}`. They come back after a restart; a restored tab opens its view only when it is first shown. An extension missing or disabled at start hides its entry and keeps its tabs until it returns. A file from before 2026-12-11 loads: its extension tabs, kept in project homes or Others, move to their extensions' entries, one tab a view, and its `shut_sections` is read and dropped.
 - A tab's ⋯ menu offers Reload view, which sends `view/close` and opens the view again under a new instance, and Close.
 
 ## Transport
