@@ -24,13 +24,17 @@ use crate::ext::{
 };
 
 pub mod fields;
+mod list;
 mod rows;
 
-/// The page's own state: the settings' fields, the extension asked to be removed, and what last failed.
+/// The page's own state: the settings' fields, the extension or list entry asked to be removed, the entries open, the field to focus, and what last failed.
 #[derive(Default)]
 pub struct Page {
     fields: fields::ByExtension,
     removing: Option<String>,
+    removing_entry: Option<list::Removing>,
+    open: std::collections::HashSet<String>,
+    focus: Option<(String, String)>,
     trouble: Option<SharedString>,
 }
 
@@ -132,8 +136,11 @@ impl SettingsWindow {
         section
     }
 
-    /// The question before a link is removed.
+    /// The question before a link or a list entry is removed.
     pub(super) fn extension_dialog(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        if let Some(removing) = &self.extensions.removing_entry {
+            return Some(self.entry_dialog(removing, cx));
+        }
         let id = self.extensions.removing.clone()?;
         let this = cx.entity();
         let closed = {

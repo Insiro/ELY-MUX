@@ -8,7 +8,7 @@ use super::Temp;
 use crate::{
     ext::{
         control,
-        fields::{Kind, merged},
+        fields::{Kind, accounts, merged},
         install,
         manifest::{self, parse},
         vault::{Files, Vault, secrets},
@@ -153,7 +153,7 @@ fn the_secret_file_is_the_user_s_alone_and_whole() {
     store.write("logs", "token", "").expect("forgotten");
     assert_eq!(store.read("logs", "token").expect("read"), None);
     let read = parse(&declared(sample()).to_string(), Path::new("/x/logs")).expect("a manifest");
-    let found = secrets(&store, "logs", &read.settings).expect("read");
+    let found = secrets(&store, "logs", &accounts(&read.settings, &Map::new())).expect("read");
     assert!(found.is_empty(), "only declared passwords are asked");
     std::fs::write(folder.join("bad.json"), "[").expect("a bad file");
     assert!(format!("{:#}", store.read("bad", "k").expect_err("bad")).contains("bad.json"));

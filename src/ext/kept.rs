@@ -14,9 +14,10 @@ use zeroize::Zeroizing;
 
 use super::{
     Extensions,
-    fields::{Field, Kind},
+    fields::{self, Field},
     vault::{self, Vault},
 };
+use crate::settings::SettingsStore;
 
 /// What a read hands each who asked: the passwords by key, or why not.
 pub type Read = Result<Map<String, Value>, String>;
@@ -47,21 +48,24 @@ impl Kept {
     }
 }
 
-/// The declared passwords of `fields`.
-fn passwords(fields: &[Field]) -> Vec<Field> {
-    let kept = fields.iter().filter(|field| field.kind == Kind::Password);
-    kept.cloned().collect()
+/// The accounts `ext`'s `fields` may keep, its list entries' as the settings hold them now.
+fn accounts(ext: &str, fields: &[Field], cx: &App) -> Vec<String> {
+    let saved = SettingsStore::get(cx).extensions.get(ext);
+    let saved = saved
+        .map(|choice| choice.values.clone())
+        .unwrap_or_default();
+    fields::accounts(fields, &saved)
 }
 
-/// Reads `ext`'s passwords among `fields`, joining a read under way that began after the last write.
+/// Reads `ext`'s passwords among `fields`, by account, joining a read under way that began after the last write.
 pub fn read(
     ext: &str,
     fields: &[Field],
     cx: &mut App,
     then: impl FnOnce(Read, &mut App) + 'static,
 ) {
-    let fields = passwords(fields);
-    if fields.is_empty() || !cx.has_global::<Extensions>() {
+    let wanted = accounts(ext, fields, cx);
+    if wanted.is_empty() || !cx.has_global::<Extensions>() {
         return then(Ok(Map::new()), cx);
     }
     let kept = &mut cx.global_mut::<Extensions>().kept;
@@ -75,7 +79,7 @@ pub fn read(
     let (vault, lock, named) = (kept.vault.clone(), kept.lock.clone(), ext.to_string());
     let reading = cx.background_executor().spawn(async move {
         let _held = lock.lock().unwrap_or_else(|poison| poison.into_inner());
-        vault::secrets(vault.as_ref(), &named, &fields).map_err(|error| format!("{error:#}"))
+        vault::secrets(vault.as_ref(), &named, &wanted).map_err(|error| format!("{error:#}"))
     });
     cx.spawn(async move |cx| {
         let read = reading.await;
@@ -129,13 +133,19 @@ pub fn write(
     .detach();
 }
 
-/// Forgets every declared password of `ext`, as it is removed.
+/// Forgets every password of `ext`, as it is removed.
 pub fn forget(ext: &str, fields: &[Field], cx: &mut App) {
-    for field in passwords(fields) {
-        let (named, key) = (ext.to_string(), field.key.clone());
+    let all = accounts(ext, fields, cx);
+    forget_accounts(ext, all, cx);
+}
+
+/// Forgets `ext`'s secrets under `accounts`, off the main thread.
+pub fn forget_accounts(ext: &str, accounts: Vec<String>, cx: &mut App) {
+    for account in accounts {
+        let (named, key) = (ext.to_string(), account.clone());
         write(
             ext,
-            &field.key,
+            &account,
             Zeroizing::default(),
             cx,
             move |done, _| match done {

@@ -24,7 +24,23 @@ impl Default for ExtChoice {
     }
 }
 
-/// Every id and key sound, every value a string, number or boolean; the error names it.
+/// Whether `value` is a string, a number or a boolean.
+fn scalar(value: &Value) -> bool {
+    value.is_string() || value.is_number() || value.is_boolean()
+}
+
+/// Whether `value` is a list's: objects of sound keys and scalars.
+fn listed(value: &Value) -> bool {
+    value.as_array().is_some_and(|entries| {
+        entries.iter().all(|entry| {
+            entry.as_object().is_some_and(|entry| {
+                (entry.iter()).all(|(key, value)| sound_key(key) && scalar(value))
+            })
+        })
+    })
+}
+
+/// Every id and key sound, every value a scalar or a list of objects of them; the error names it.
 pub fn check(extensions: &BTreeMap<String, ExtChoice>) -> anyhow::Result<()> {
     for (id, choice) in extensions {
         anyhow::ensure!(sound_id(id), "extensions holds {id:?}, no sound id");
@@ -34,8 +50,8 @@ pub fn check(extensions: &BTreeMap<String, ExtChoice>) -> anyhow::Result<()> {
                 "extensions.{id} holds the key {key:?}, no sound key"
             );
             anyhow::ensure!(
-                value.is_string() || value.is_number() || value.is_boolean(),
-                "extensions.{id}.values.{key} is no string, number or boolean"
+                scalar(value) || listed(value),
+                "extensions.{id}.values.{key} is no string, number, boolean or list of objects of them"
             );
         }
     }

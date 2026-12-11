@@ -15,11 +15,12 @@ use serde_json::{Map, Value};
 
 use super::{
     super::SettingsWindow,
-    fields::{Inputs, Typed, put, shown},
+    fields::{Entry, Inputs, Typed, put, shown},
+    list::put_entry,
 };
 use crate::{
     ext::{
-        fields::{Field, Kind},
+        fields::{Field, Kind, account},
         manifest::Manifest,
     },
     settings::SettingsStore,
@@ -37,8 +38,9 @@ impl SettingsWindow {
                 groups.push(field.group.as_ref());
             }
         }
-        let saved =
-            (SettingsStore::get(cx).extensions.get(&manifest.id)).map(|choice| &choice.values);
+        let empty = Map::new();
+        let saved = (SettingsStore::get(cx).extensions.get(&manifest.id))
+            .map_or(&empty, |choice| &choice.values);
         let mut rows = Vec::new();
         for group in groups {
             let fields: Vec<&Field> = (manifest.settings.iter())
@@ -52,7 +54,11 @@ impl SettingsWindow {
                 rows.push(div().pt_2().child(heading).into_any_element());
             }
             for field in fields {
-                let control = self.control(manifest, inputs, field, saved, cx);
+                if field.kind == Kind::List {
+                    rows.push(self.list_rows(manifest, inputs, field, saved, cx));
+                    continue;
+                }
+                let control = self.control(manifest, inputs, field, saved, None, cx);
                 let mut row = SettingsRow::new(field.label.clone()).control(control);
                 if let Some(help) = &field.help {
                     row = row.description(help.clone());
@@ -63,24 +69,31 @@ impl SettingsWindow {
         rows
     }
 
-    /// The control that edits `field`.
-    fn control(
+    /// The control that edits `field`, of list entry `entry` if any, its value among `saved`.
+    pub(super) fn control(
         &self,
         manifest: &Manifest,
         inputs: &Inputs,
         field: &Field,
-        saved: Option<&Map<String, Value>>,
+        saved: &Map<String, Value>,
+        entry: Option<&Entry>,
         cx: &Context<Self>,
     ) -> AnyElement {
         let id = manifest.id.clone();
-        let element = SharedString::from(format!("ext-{id}-{}", field.key));
-        let empty = Map::new();
-        let value = shown(field, saved.unwrap_or(&empty));
+        let slot = entry.map_or_else(
+            || field.key.clone(),
+            |entry| account(&entry.list, &entry.id, &field.key),
+        );
+        let element = SharedString::from(format!("ext-{id}-{slot}"));
+        let value = shown(field, saved);
+        let entry = entry.cloned();
         match field.kind {
             Kind::Toggle => {
                 let key = field.key.clone();
                 Switch::new(element, value == "true")
-                    .on_change(move |on, _, cx| change(&id, &key, Value::Bool(on), cx))
+                    .on_change(move |on, _, cx| {
+                        change(&id, &key, entry.as_ref(), Value::Bool(on), cx)
+                    })
                     .into_any_element()
             }
             Kind::Select => {
@@ -92,7 +105,8 @@ impl SettingsWindow {
                 }
                 let key = field.key.clone();
                 let select = select.on_change(move |chosen, _, cx| {
-                    change(&id, &key, Value::String(chosen.to_string()), cx)
+                    let chosen = Value::String(chosen.to_string());
+                    change(&id, &key, entry.as_ref(), chosen, cx)
                 });
                 div()
                     .w(cx.theme().prose_width())
@@ -100,7 +114,7 @@ impl SettingsWindow {
                     .into_any_element()
             }
             _ => match (
-                inputs.typed.iter().find(|typed| typed.key == field.key),
+                inputs.typed.iter().find(|typed| typed.slot == slot),
                 &inputs.failed,
             ) {
                 (Some(typed), _) => typed_control(&id, field, typed, element, cx),
@@ -138,7 +152,7 @@ fn typed_control(
 ) -> AnyElement {
     let input: AnyElement = match field.kind {
         Kind::Path => {
-            let (input, id, key) = (typed.input.clone(), id.to_string(), field.key.clone());
+            let (input, id, key) = (typed.input.clone(), id.to_string(), typed.slot.clone());
             let this = cx.entity();
             PathInput::new(element, &typed.input)
                 .on_choose(move |path, _, cx| match path.to_str() {
@@ -200,9 +214,13 @@ fn typed_control(
         .into_any_element()
 }
 
-/// Saves a select's or a switch's value; a refusal is logged.
-fn change(ext: &str, key: &str, value: Value, cx: &mut App) {
-    if let Err(why) = put(ext, key, Some(value), cx) {
+/// Saves a select's or a switch's value, a list entry's too; a refusal is logged.
+fn change(ext: &str, key: &str, entry: Option<&Entry>, value: Value, cx: &mut App) {
+    let saved = match entry {
+        None => put(ext, key, Some(value), cx),
+        Some(entry) => put_entry(ext, entry, key, Some(value), cx),
+    };
+    if let Err(why) = saved {
         log::error!("settings: {ext}'s {key} stays: {why}");
     }
 }

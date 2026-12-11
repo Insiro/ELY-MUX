@@ -12,8 +12,6 @@ use anyhow::Context as _;
 use serde_json::{Map, Value};
 use zeroize::Zeroizing;
 
-use super::fields::{Field, Kind};
-
 /// A store of secrets by extension and key; nothing it holds is ever logged.
 pub trait Vault: Send + Sync {
     fn read(&self, ext: &str, key: &str) -> anyhow::Result<Option<Zeroizing<String>>>;
@@ -32,16 +30,16 @@ pub fn system() -> anyhow::Result<Arc<dyn Vault>> {
     }
 }
 
-/// Each password setting's value `vault` holds for `ext`.
+/// The value `vault` holds for `ext` under each of `accounts`, by account.
 pub fn secrets(
     vault: &dyn Vault,
     ext: &str,
-    fields: &[Field],
+    accounts: &[String],
 ) -> anyhow::Result<Map<String, Value>> {
     let mut found = Map::new();
-    for field in fields.iter().filter(|field| field.kind == Kind::Password) {
-        if let Some(value) = vault.read(ext, &field.key)? {
-            found.insert(field.key.clone(), Value::String(value.to_string()));
+    for account in accounts {
+        if let Some(value) = vault.read(ext, account)? {
+            found.insert(account.clone(), Value::String(value.to_string()));
         }
     }
     Ok(found)

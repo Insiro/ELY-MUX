@@ -11,6 +11,7 @@ An extension is a program of the user's own, in any language, that describes vie
 {
   "id": "acme",
   "name": "Acme",
+  "icon": "box",
   "version": "0.1.0",
   "protocol": 1,
   "command": ["node", "dist/main.js"],
@@ -27,7 +28,12 @@ An extension is a program of the user's own, in any language, that describes vie
     { "key": "env", "label": "Environment", "kind": "select", "options": [{"value": "dev", "label": "Dev"}, {"value": "prd"}], "default": "dev" },
     { "key": "pageSize", "label": "Page size", "kind": "number", "default": 50 },
     { "key": "verbose", "label": "Verbose", "kind": "toggle" },
-    { "key": "cache", "label": "Cache folder", "kind": "path", "placeholder": "/tmp" }
+    { "key": "cache", "label": "Cache folder", "kind": "path", "placeholder": "/tmp" },
+    { "key": "targets", "label": "Targets", "kind": "list", "itemLabel": "name", "fields": [
+      { "key": "name", "label": "Name", "kind": "text" },
+      { "key": "host", "label": "Host", "kind": "text", "default": "localhost" },
+      { "key": "secret", "label": "Password", "kind": "password" }
+    ]}
   ]
 }
 ```
@@ -35,7 +41,8 @@ An extension is a program of the user's own, in any language, that describes vie
 | Key | Rule |
 | --- | --- |
 | `id` | 1 to 64 of ASCII letters, digits, `-`, `_`, `.`, not starting with `.`, and not a name Windows keeps for a device (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`, in any case, with or without an extension); equal to its folder's name. View ids follow the same rule. |
-| `name` | Not blank. |
+| `name` | Not blank; the sidebar row above its sections. |
+| `icon` | Optional, as an item's `icon` below; that row's icon, a puzzle piece by default. |
 | `version` | Any string. |
 | `protocol` | `1`. Any other number skips the manifest. |
 | `command` | The program and its arguments, the program not empty. |
@@ -56,14 +63,18 @@ Each declared setting shows under its extension in Settings › Extensions, unde
 | --- | --- |
 | `key` | 1 to 64 of ASCII letters, digits, `_`, `.`, `-`; unique within the extension. |
 | `label` | Not blank. |
-| `kind` | `text`, `password` (masked, with Show), `number`, `select`, `toggle` or `path` (with Browse). |
+| `kind` | `text`, `password` (masked, with Show), `number`, `select`, `toggle`, `path` (with Browse) or `list` (entries of its `fields`). |
 | `options` | `[{"value", "label"}]`, a `select`'s choices, at least one; a missing label shows the value. |
-| `default` | Optional; it must suit the kind: a string, a finite number, a boolean, or one of a select's values. A `password` may have none. |
+| `default` | Optional; it must suit the kind: a string, a finite number, a boolean, or one of a select's values. A `password` and a `list` may have none. |
+| `fields` | A `list`'s fields, at least one, declared as settings are, keys unique within it, `id` refused; no `list` inside. Only a `list` holds them. |
+| `itemLabel` | A `list`'s: the key of one of its `text` fields, whose value titles each entry's card, `Untitled` while empty. Only a `list` holds it. |
 | `placeholder`, `help`, `group` | Optional strings. |
 
 A bad setting skips the manifest, naming it. A value is a string for `text`, `password`, `path` and `select`, a number for `number` and a boolean for `toggle`. With no value saved, a setting takes its default, else `""` for the string kinds, `false` for `toggle`, and `null` for `number` and `select`; a saved value that no longer suits takes the default too. Text saves on Enter or on leaving its field; a select and a toggle at once; an empty number goes back to its default.
 
-Values live in `settings.json` under `extensions`, `{"<id>": {"enabled": true, "values": {"<key>": value}}}`; passwords never do, and a value found there under a key the manifest declares a password is dropped, its key logged. On macOS each password is a Keychain generic password, service `ELY Mux extension <id>`, account the key, labelled, accessible only while the Mac is unlocked and never synced to another device; it lives in the login keychain, since the data-protection keychain needs an entitlement an ad-hoc signed build cannot hold. Elsewhere passwords are stored in `<config>/extensions-secrets/<id>.json`, a file only the user can read (`0600` in a `0700` folder on Unix), not encrypted; the settings page says so under each password field. On Windows that file is guarded by the profile folder's ACL alone. Writes of one key land in order, the latest winning; an empty password removes it. The host logs keys and sizes of values, never a value and never a password's size.
+A `list`'s value is an array of entries, `[{"id": "<uuid>", "<field>": value, …}]`, in the user's order; each entry's fields take their defaults and fit as settings do, and its `id`, a v4 UUID the host makes, stays as long as the entry. A saved list that is no array, holds an entry that is no object, or an `id` missing, unsound or twice, is handed as `[]`, its key logged. The page draws each entry as a card titled by its `itemLabel` field, shut but for one just added, with Move up, Move down and Remove, which asks first; Add appends an entry of the defaults, opens it and focuses its first text field. Each edit saves as a setting does.
+
+Values live in `settings.json` under `extensions`, `{"<id>": {"enabled": true, "values": {"<key>": value}}}`; passwords never do, and a value found there under a key the manifest declares a password, a list entry's too, is dropped, its key logged. A list's non-password fields live in its array there; a list entry's password is kept under the account `<key>.<entry id>.<field>`, and removing the entry forgets them off the main thread. On macOS each password is a Keychain generic password, service `ELY Mux extension <id>`, account the key, labelled, accessible only while the Mac is unlocked and never synced to another device; it lives in the login keychain, since the data-protection keychain needs an entitlement an ad-hoc signed build cannot hold. Elsewhere passwords are stored in `<config>/extensions-secrets/<id>.json`, a file only the user can read (`0600` in a `0700` folder on Unix), not encrypted; the settings page says so under each password field. On Windows that file is guarded by the profile folder's ACL alone. Writes of one key land in order, the latest winning; an empty password removes it. The host logs keys and sizes of values, never a value and never a password's size.
 
 ### Installing
 
@@ -73,7 +84,7 @@ Settings › Extensions › Add extension… asks for a folder holding `extensio
 
 ## Sidebar and tabs
 
-- Below the projects, each manifest section is a collapsible heading with its items, each an icon and a label. Whether a section is shut is kept in `workspace.json`'s `shut_sections`, as `id#place`.
+- Below the projects, each enabled extension with sections is a row of its own, its `icon` and `name`, which opens and shuts; under it, indented, each section is a collapsible heading with its items, each an icon and a label. Whether an extension's row or a section is shut is kept in `workspace.json`'s `shut_sections`, as `id` or `id#place`; a build before 2026-12-11 keeps an `id` there and shuts nothing by it.
 - A press on an item opens an extension tab in the selected home's tab strip, titled by the item's label. Opening the same view in the same home again shows its tab.
 - Tabs are kept in `workspace.json` (`{"kind": "ext", "extension", "view", "label"}`) and come back after a restart; a restored tab opens its view only when it is first shown.
 - A tab's ⋯ menu offers Reload view, which sends `view/close` and opens the view again under a new instance, and Close.
@@ -89,7 +100,7 @@ Settings › Extensions › Add extension… asks for a folder holding `extensio
 
 ## Lifecycle
 
-1. host → `initialize` `{"protocol": 1, "host": {"name": "ELY Mux", "version": "0.2.3"}, "locale": "en-US", "settings": {"endpoint": "https://logs.example", "token": "…"}}` → result `{"protocol": 1}`. `settings` holds every declared key, defaults applied, passwords included, `{}` when none are declared; the host reads the passwords before it sends `initialize`, and if the store fails the extension ends with why, its views offering Retry. `initialize`'s 30 s start when it is sent. Any other protocol, an error or no `protocol` ends the extension, and its views show why. `locale` is the interface's language tag, `en-US` or `zh-CN`, for information only. Calls asked before the answer wait and go after it, in order. A second answer to `initialize` is logged and dropped.
+1. host → `initialize` `{"protocol": 1, "host": {"name": "ELY Mux", "version": "0.2.3"}, "locale": "en-US", "settings": {"endpoint": "https://logs.example", "token": "…"}}` → result `{"protocol": 1}`. `settings` holds every declared key, defaults applied, passwords included, a `list` as its whole array, each entry with its `id` and passwords, `{}` when none are declared; the host reads the passwords before it sends `initialize`, and if the store fails the extension ends with why, its views offering Retry. `initialize`'s 30 s start when it is sent. Any other protocol, an error or no `protocol` ends the extension, and its views show why. `locale` is the interface's language tag, `en-US` or `zh-CN`, for information only. Calls asked before the answer wait and go after it, in order. A second answer to `initialize` is logged and dropped.
 2. host → `view/open` `{"view": "app-log", "instance": "v1"}` → result: a **tree**. `instance` is a fresh string the host picks for each opened tab. A `null` result or an error shows the error with Retry. A tab whose extension is not installed says so, without Retry.
 3. host → `view/action` `{"instance": "v1", "action": "search", "values": {...}}` → result: a tree, which replaces the view, or `null` for no change. An error shows in a banner over the view, which keeps its tree.
 4. ext → notification `view/update` `{"instance": "v1", "tree": {...}}`, at any time, an action under way too.

@@ -47,4 +47,14 @@ pub const MESSAGES: &[(&str, &str)] = &[
         "et.ext.secret_file",
         "Stored in a file only you can read (0600), not encrypted.",
     ),
+    ("et.ext.add_entry", "Add"),
+    ("et.ext.untitled", "Untitled"),
+    ("et.ext.move_up", "Move up"),
+    ("et.ext.move_down", "Move down"),
+    ("et.ext.remove_entry", "Remove"),
+    ("et.ext.remove_entry_title", "Remove {name}?"),
+    (
+        "et.ext.remove_entry_body",
+        "This entry and its passwords are removed.",
+    ),
 ];
