@@ -158,11 +158,14 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The panels show `home`'s folder; a gone worktree's shows its project, else the home folder.
+    /// The panels show `home`'s folder; a gone worktree's shows its project, an extension's its own folder, else the home folder.
     fn follow_home(&mut self, home: &Home, cx: &mut Context<Self>) {
         let folder = match home {
             Home::Tree { path, .. } if path.is_dir() => Some(path.clone()),
             Home::Tree { project, .. } if project.is_dir() => Some(project.clone()),
+            Home::Ext(id) => (crate::ext::folder(id).ok())
+                .filter(|folder| folder.is_dir())
+                .or_else(dirs::home_dir),
             _ => dirs::home_dir(),
         };
         match folder {

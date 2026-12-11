@@ -172,17 +172,26 @@ impl Workspace {
             Loaded::Corrupt { backup } => (State::empty(), Some(backup)),
         };
         let mut state = state;
+        let root = crate::ext::root_dir()?;
+        let moved = state.migrate_ext(|id| root.join(id));
+        if moved > 0 {
+            log::info!("workspace: {moved} extension tabs move to their extensions' entries");
+        }
         let panels = std::mem::take(&mut state.panels);
         let parked = std::mem::take(&mut state.parked);
         let groups = super::sidebar::take_groups(&mut state);
-        self.shut = std::mem::take(&mut state.shut_sections)
-            .into_iter()
-            .collect();
+        if !state.shut_sections.is_empty() {
+            log::info!(
+                "workspace: {} shut extension sections of an older file dropped",
+                state.shut_sections.len()
+            );
+        }
         let (projects, dormant, selected) = parts(state, &mut self.next_project);
         self.parked = parked;
         super::parked::cap(&mut self.parked);
         self.drop_parked(|home| match home {
             Home::Tree { project, .. } => !projects.iter().any(|kept| kept.folder == *project),
+            Home::Ext(_) => !projects.iter().any(|kept| kept.home() == *home),
             Home::Others => false,
         });
         log::info!(
@@ -253,6 +262,7 @@ impl Workspace {
             notice("et.store.corrupt", anyhow::anyhow!("{body}"), window, cx);
         }
         super::exttabs::tell_problems(window, cx);
+        self.sync_exts(window, cx);
         self.refresh_all(cx);
         Ok(())
     }
@@ -279,7 +289,6 @@ impl Workspace {
         state.panels = self.saved_panels(cx);
         state.parked = self.parked.clone();
         self.save_groups(&mut state);
-        self.save_sections(&mut state);
         state
     }
 
@@ -381,7 +390,7 @@ impl Workspace {
     pub(super) fn asleep(&self, cx: &Context<Self>) -> AnyElement {
         let path = match &self.selected {
             Home::Tree { path, .. } => path.display().to_string(),
-            Home::Others => String::new(),
+            Home::Ext(_) | Home::Others => String::new(),
         };
         let failed = self
             .dormant

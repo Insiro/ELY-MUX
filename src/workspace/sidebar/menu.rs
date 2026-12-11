@@ -1,4 +1,4 @@
-//! What a right press on a project's or a worktree's row offers.
+//! What a right press on a project's, an extension's or a worktree's row offers.
 
 use std::path::PathBuf;
 
@@ -12,6 +12,7 @@ use gpui::{App, ClipboardItem, Entity};
 use super::{super::projects::Project, Group, Naming, Workspace};
 use crate::{
     agents::Agent,
+    ext::manifest::Section,
     projects::{Home, TabId},
 };
 
@@ -122,15 +123,15 @@ fn nesting(
     moving.into_iter().chain(out)
 }
 
-pub(super) fn project(
+/// New group…, Move to group ▸ the other groups, and Remove from group while it lies in one; a project holding others stays out of any group.
+fn grouping(
     workspace: &Entity<Workspace>,
-    (project, groups, nested): (&Project, &[Group], Nesting),
-    viewer: Viewer,
+    (project, groups): (&Project, &[Group]),
+    holds: bool,
     cx: &App,
-) -> Menu {
+) -> impl Iterator<Item = MenuItem> {
     let id = project.id;
-    let (refresh, rename, remove) = (workspace.clone(), workspace.clone(), workspace.clone());
-    let (trees, grouped) = (workspace.clone(), workspace.clone());
+    let grouped = workspace.clone();
     let others = groups
         .iter()
         .filter(|group| Some(group.id) != project.group);
@@ -140,8 +141,7 @@ pub(super) fn project(
             workspace.update(cx, |this, cx| this.move_to_group(id, Some(to), cx))
         }))
     });
-    // A project holding others stays out of any group.
-    let movable = !nested.holds && groups.iter().any(|group| Some(group.id) != project.group);
+    let movable = !holds && groups.iter().any(|group| Some(group.id) != project.group);
     let out = project.group.map(|_| {
         let workspace = workspace.clone();
         MenuItem::new(text(cx, "et.groups.leave", &[]))
@@ -150,11 +150,6 @@ pub(super) fn project(
                 workspace.update(cx, |this, cx| this.move_to_group(id, None, cx))
             })
     });
-    let show = MenuItem::check(
-        text(cx, "et.projects.show_worktrees", &[]),
-        project.show_trees,
-    )
-    .on_click(move |_, cx| trees.update(cx, |this, cx| this.toggle_trees(id, cx)));
     let new = MenuItem::new(text(cx, "et.groups.new", &[]))
         .icon(IconName::FolderPlus)
         .on_click(move |window, cx| {
@@ -162,14 +157,29 @@ pub(super) fn project(
                 this.ask_group_name(Naming::New(id), window, cx)
             })
         });
-    let new = (!nested.holds).then_some(new);
+    let new = (!holds).then_some(new);
     let moving = movable.then(|| MenuItem::submenu(text(cx, "et.groups.move", &[]), moves));
+    new.into_iter().chain(moving).chain(out)
+}
+
+pub(super) fn project(
+    workspace: &Entity<Workspace>,
+    (project, groups, nested): (&Project, &[Group], Nesting),
+    viewer: Viewer,
+    cx: &App,
+) -> Menu {
+    let id = project.id;
+    let (refresh, rename, remove) = (workspace.clone(), workspace.clone(), workspace.clone());
+    let trees = workspace.clone();
+    let show = MenuItem::check(
+        text(cx, "et.projects.show_worktrees", &[]),
+        project.show_trees,
+    )
+    .on_click(move |_, cx| trees.update(cx, |this, cx| this.toggle_trees(id, cx)));
     let nests = nesting(workspace, project, nested.hosts, cx);
     let grouping = [show]
         .into_iter()
-        .chain(new)
-        .chain(moving)
-        .chain(out)
+        .chain(grouping(workspace, (project, groups), nested.holds, cx))
         .chain(nests);
     let menu = viewing(Menu::new(), workspace, viewer, project.folder.clone(), cx)
         .item(new_terminal(workspace, project.home(), cx))
@@ -194,6 +204,47 @@ pub(super) fn project(
             .icon(IconName::Trash2)
             .on_click(move |_, cx| remove.update(cx, |this, cx| this.ask_remove(id, cx))),
     )
+}
+
+/// An extension's entry's menu: Open view ▸ its items, a terminal, a reload, its settings, then its group; it neither holds nor lies under a project.
+pub(super) fn ext(
+    workspace: &Entity<Workspace>,
+    (project, groups): (&Project, &[Group]),
+    (id, sections): (&str, &[Section]),
+    cx: &App,
+) -> Menu {
+    let items = sections.iter().flat_map(|section| &section.items);
+    let views =
+        items.fold(Menu::new(), |menu, item| {
+            let workspace = workspace.clone();
+            let chosen = (id.to_string(), item.view.clone(), item.label.clone());
+            menu.item(MenuItem::new(item.label.clone()).icon(item.icon).on_click(
+                move |window, cx| {
+                    workspace.update(cx, |this, cx| this.open_ext(chosen.clone(), window, cx))
+                },
+            ))
+        });
+    let views =
+        (!sections.is_empty()).then(|| MenuItem::submenu(text(cx, "et.ext.open_view", &[]), views));
+    let reloaded = id.to_string();
+    let menu = (views.into_iter())
+        .fold(Menu::new(), Menu::item)
+        .item(new_terminal(workspace, project.home(), cx))
+        .item(
+            MenuItem::new(text(cx, "et.ext.reload_extension", &[]))
+                .icon(IconName::RotateCw)
+                .on_click(move |_, cx| crate::ext::control::reload(&reloaded, cx)),
+        )
+        .item(
+            MenuItem::new(text(cx, "et.ext.settings", &[]))
+                .icon(IconName::Settings)
+                .on_click(|_, cx| crate::settings::window::extensions::open(cx)),
+        );
+    let grouped: Vec<MenuItem> = grouping(workspace, (project, groups), false, cx).collect();
+    match grouped.is_empty() {
+        true => menu,
+        false => grouped.into_iter().fold(menu.separator(), Menu::item),
+    }
 }
 
 /// A group's menu: rename it, or delete it, its projects kept.

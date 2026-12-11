@@ -66,6 +66,7 @@ fn saved_state() -> State {
             group: None,
             parent: None,
             show_worktrees: true,
+            extension: None,
         },
         SavedProject {
             folder: PathBuf::from("/p/notes"),
@@ -76,6 +77,7 @@ fn saved_state() -> State {
             group: None,
             parent: None,
             show_worktrees: false,
+            extension: None,
         },
     ];
     state.others = SavedSpace {
@@ -318,4 +320,34 @@ fn an_older_file_s_homes_keep_every_tab_through_load_and_save() {
     };
     assert_eq!(back.projects, loaded.projects);
     std::fs::remove_dir_all(folder).expect("the temp folder goes");
+}
+
+#[test]
+fn an_extension_s_entry_restores_hidden_with_its_tabs_and_saves_back() {
+    let mut original = saved_state();
+    let mut acme = SavedProject::ext("acme", PathBuf::from("/c/extensions/acme"));
+    let logs = SavedTab::Ext {
+        extension: "acme".into(),
+        view: "logs".into(),
+        label: "Logs".into(),
+    };
+    acme.spaces = vec![SavedTree {
+        path: acme.folder.clone(),
+        shown: 1,
+        tabs: vec![logs, tab("", "")],
+    }];
+    acme.open = false;
+    original.projects.insert(0, acme);
+    original.selected = Home::Ext("acme".into());
+    let (projects, dormant, selected) = parts(original.clone(), &mut 0);
+    assert_eq!(selected, Home::Ext("acme".into()));
+    assert_eq!(projects[0].home(), Home::Ext("acme".into()));
+    assert_eq!(projects[0].trees, Trees::Plain);
+    let ext = projects[0].ext.as_ref().expect("an extension's entry");
+    assert!(!ext.live, "hidden until the extensions are read");
+    assert_eq!(dormant[&Home::Ext("acme".into())].tabs.len(), 2);
+    assert_eq!(state(&projects, Vec::new(), &dormant, &selected), original);
+    let mut gone = State::empty();
+    gone.selected = Home::Ext("gone".into());
+    assert_eq!(parts(gone, &mut 0).2, Home::Others);
 }

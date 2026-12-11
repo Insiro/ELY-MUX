@@ -57,4 +57,12 @@ pub const MESSAGES: &[(&str, &str)] = &[
         "et.ext.remove_entry_body",
         "This entry and its passwords are removed.",
     ),
+    ("et.ext.open_view", "Open view"),
+    ("et.ext.reload_extension", "Reload extension"),
+    ("et.ext.settings", "Extension settings…"),
+    ("et.ext.empty", "{name} has no tab open"),
+    (
+        "et.ext.empty_hint",
+        "Open one of its views, or a terminal in your home folder.",
+    ),
 ];

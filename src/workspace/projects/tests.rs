@@ -30,6 +30,7 @@ fn project(trees: Trees) -> Project {
         group: None,
         parent: None,
         show_trees: true,
+        ext: None,
     }
 }
 

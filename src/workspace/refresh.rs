@@ -41,6 +41,10 @@ impl Workspace {
         let Some(project) = self.projects.iter_mut().find(|project| project.id == id) else {
             return;
         };
+        // An extension's entry lists nothing of git.
+        if project.ext.is_some() {
+            return;
+        }
         if project.listing.flight {
             project.listing.again = true;
             return;

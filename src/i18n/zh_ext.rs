@@ -54,4 +54,12 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("et.ext.remove_entry", "移除"),
     ("et.ext.remove_entry_title", "移除 {name}？"),
     ("et.ext.remove_entry_body", "将移除此条目及其密码。"),
+    ("et.ext.open_view", "打开视图"),
+    ("et.ext.reload_extension", "重新加载扩展"),
+    ("et.ext.settings", "扩展设置…"),
+    ("et.ext.empty", "{name} 没有打开的标签页"),
+    (
+        "et.ext.empty_hint",
+        "打开它的一个视图，或在主文件夹中打开终端。",
+    ),
 ];

@@ -100,8 +100,6 @@ pub struct Workspace {
     /// The projects the left column lists, in order, and their groups.
     projects: Vec<Project>,
     groups: Vec<sidebar::Group>,
-    /// The extensions and sections the left column shuts, each an id or `id#place`.
-    shut: std::collections::HashSet<String>,
     next_project: u64,
     /// When an activation last listed every project's worktrees.
     refreshed: Option<Instant>,
@@ -140,6 +138,7 @@ pub struct Workspace {
     folder_actions: bool,
     usage: usage::Shown,
     _settings: Subscription,
+    _exts: Subscription,
     _acted: Subscription,
     _here: Subscription,
     _activation: Subscription,
@@ -181,7 +180,6 @@ impl Workspace {
             next_tab: 0,
             projects: Vec::new(),
             groups: Vec::new(),
-            shut: Default::default(),
             next_project: 0,
             refreshed: None,
             dormant: HashMap::new(),
@@ -214,7 +212,9 @@ impl Workspace {
                     this.tab = panel;
                 }
                 this.retab(window, cx);
+                this.sync_exts(window, cx);
             }),
+            _exts: cx.observe_global_in::<crate::ext::Extensions>(window, Self::sync_exts),
             _acted: acted,
             _here: here,
             _activation: cx.observe_window_activation(window, |this, window, cx| {

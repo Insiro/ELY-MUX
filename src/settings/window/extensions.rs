@@ -27,6 +27,24 @@ pub mod fields;
 mod list;
 mod rows;
 
+/// Opens the settings on this page, as an extension's entry asks.
+pub fn open(cx: &mut App) {
+    super::open_window(cx);
+    let open = (cx.windows().into_iter()).find_map(|window| window.downcast::<SettingsWindow>());
+    let turned = open.map(|window| {
+        window.update(cx, |this, _, cx| {
+            log::info!("settings: open extensions");
+            this.section = "extensions".into();
+            cx.notify();
+        })
+    });
+    match turned {
+        Some(Ok(())) => {}
+        Some(Err(error)) => log::error!("settings: extensions did not open: {error:#}"),
+        None => log::error!("settings: no window opened for extensions"),
+    }
+}
+
 /// The page's own state: the settings' fields, the extension or list entry asked to be removed, the entries open, the field to focus, and what last failed.
 #[derive(Default)]
 pub struct Page {

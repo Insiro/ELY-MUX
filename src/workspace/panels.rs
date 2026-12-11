@@ -39,19 +39,21 @@ pub(super) fn swap<D>(
     kept.remove(to)
 }
 
-/// The folder a home's own tree shows: its worktree, or the home folder for Others.
+/// The folder a home's own tree shows: its worktree, the extension's folder, or the home folder for Others.
 pub(super) fn tree_root(home: &Home) -> Option<PathBuf> {
     match home {
         Home::Tree { path, .. } => Some(path.clone()),
+        Home::Ext(id) => crate::ext::folder(id).ok(),
         Home::Others => dirs::home_dir(),
     }
 }
 
-/// The order panels save in: projects' by path, Others last.
-fn order(home: &Home) -> (bool, Option<(&Path, &Path)>) {
+/// The order panels save in: projects' by path, extensions' by id, Others last.
+fn order(home: &Home) -> (u8, Option<(&Path, &Path)>, Option<&str>) {
     match home {
-        Home::Tree { project, path } => (false, Some((project.as_path(), path.as_path()))),
-        Home::Others => (true, None),
+        Home::Tree { project, path } => (0, Some((project.as_path(), path.as_path())), None),
+        Home::Ext(id) => (1, None, Some(id.as_str())),
+        Home::Others => (2, None, None),
     }
 }
 
@@ -138,6 +140,7 @@ impl Workspace {
             .map(|(home, panel)| (home, panel.tab, panel.preview.as_ref().map(path)));
         let projects = |home: &Home| match home {
             Home::Tree { project, .. } => self.projects.iter().any(|p| p.folder == *project),
+            Home::Ext(_) => self.projects.iter().any(|p| p.home() == *home),
             Home::Others => true,
         };
         let mut saved: Vec<SavedPanel> = std::iter::once(current)

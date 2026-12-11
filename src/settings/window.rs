@@ -24,7 +24,7 @@ mod agents;
 mod appearance;
 #[cfg(windows)]
 mod explorer;
-mod extensions;
+pub mod extensions;
 mod ide;
 mod picture;
 mod terminal;

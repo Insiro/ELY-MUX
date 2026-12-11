@@ -61,8 +61,11 @@ impl Workspace {
         }
     }
 
-    /// Where a new session starts: a project's home in its folder, Others where Start in says; none, told, when that folder is gone.
+    /// Where a new session starts: a project's home in its folder, an extension's at home, Others where Start in says; none, told, when that folder is gone.
     pub(super) fn start_in(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<Start> {
+        if let Home::Ext(_) = &self.selected {
+            return Some(Start::Home);
+        }
         if let Home::Tree { path, .. } = &self.selected {
             if path.is_dir() {
                 return Some(Start::In(path.clone()));

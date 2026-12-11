@@ -78,8 +78,8 @@ impl Global for Extensions {}
 
 /// Reads the manifests off the main thread, listens for what processes say, and stops every one at quit.
 pub fn init(cx: &mut App) {
-    let root = match crate::identity::config_dir() {
-        Ok(config) => config.join("extensions"),
+    let root = match root_dir() {
+        Ok(root) => root,
         Err(error) => return log::error!("ext: no config folder: {error:#}"),
     };
     let vault = match vault::system() {
@@ -117,6 +117,16 @@ pub fn init(cx: &mut App) {
         async {}
     })
     .detach();
+}
+
+/// The extensions folder, `<config>/extensions`.
+pub fn root_dir() -> anyhow::Result<PathBuf> {
+    Ok(crate::identity::config_dir()?.join("extensions"))
+}
+
+/// Extension `id`'s folder, found or not.
+pub fn folder(id: &str) -> anyhow::Result<PathBuf> {
+    Ok(root_dir()?.join(id))
 }
 
 /// The manifests are read: one no longer listed stops, the sidebar shows them, waiting views open, and a window tells what was skipped.

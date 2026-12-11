@@ -9,7 +9,9 @@ use ely_gpui_component::{
     primitives::IconName,
     theme::ControlSize,
 };
-use gpui::{Context, InteractiveElement, IntoElement, ParentElement, SharedString, Styled, div};
+use gpui::{
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, SharedString, Styled, div,
+};
 
 use super::{Workspace, doctabs, tabs::Body};
 
@@ -17,7 +19,7 @@ mod row;
 
 use crate::{
     agents::Agent,
-    projects::TabId,
+    projects::{Home, TabId},
     sessions::{Need, menu},
     settings::SettingsStore,
 };
@@ -127,8 +129,11 @@ impl Workspace {
             .children(more)
     }
 
-    /// What the terminal's place shows while the home holds no tab.
-    pub(super) fn empty(&self, cx: &Context<Self>) -> impl IntoElement {
+    /// What the terminal's place shows while the home holds no tab; an extension's offers its views.
+    pub(super) fn empty(&self, cx: &Context<Self>) -> AnyElement {
+        if let Home::Ext(id) = &self.selected {
+            return self.ext_empty(id, cx);
+        }
         let (workspace, adding, claude, codex) =
             (cx.entity(), cx.entity(), cx.entity(), cx.entity());
         let new = Button::new("empty-new-tab", text(cx, "et.session.new", &[]))
@@ -170,5 +175,6 @@ impl Workspace {
                     .body(text(cx, "et.tab.empty_hint", &[]))
                     .action(new),
             )
+            .into_any_element()
     }
 }

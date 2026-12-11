@@ -15,6 +15,8 @@ fn at(id: u64, group: Option<u64>, parent: Option<u64>) -> Placed {
         group,
         parent,
         open: true,
+        ext: false,
+        hidden: false,
     }
 }
 
@@ -29,6 +31,7 @@ fn project(id: u64, parent: Option<u64>, open: bool) -> Project {
         group: None,
         parent,
         show_trees: false,
+        ext: None,
     }
 }
 
@@ -276,6 +279,7 @@ fn a_file_s_nesting_round_trips_and_a_bad_one_is_unusable() {
         group: None,
         parent,
         show_worktrees: false,
+        extension: None,
     };
     state.projects = vec![saved("/p/a", None), saved("/p/b", Some(0))];
     store::save(&path, &state).expect("saves");

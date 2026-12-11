@@ -30,8 +30,8 @@ pub struct State {
     /// The left column's groups, which projects name by place; absent in files from before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub groups: Vec<SavedGroup>,
-    /// The extensions and sections shut in the left column, each an id or `id#place`.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    /// The extension rows and sections a build before 2026-12-11 kept shut; read so its file loads, never written.
+    #[serde(default, skip_serializing)]
     pub shut_sections: Vec<String>,
 }
 
@@ -98,6 +98,26 @@ pub struct SavedProject {
     /// Its linked worktrees have rows of their own.
     #[serde(default, skip_serializing_if = "is_false")]
     pub show_worktrees: bool,
+    /// The extension it stands for, its folder the extension's; such an entry holds no project and lies under none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extension: Option<String>,
+}
+
+impl SavedProject {
+    /// Extension `id`'s entry, open, in no group, holding no tab.
+    pub fn ext(id: &str, folder: PathBuf) -> Self {
+        Self {
+            folder,
+            name: None,
+            open: true,
+            worktrees: Vec::new(),
+            spaces: Vec::new(),
+            group: None,
+            parent: None,
+            show_worktrees: false,
+            extension: Some(id.to_string()),
+        }
+    }
 }
 
 /// The tabs of one worktree.
@@ -184,12 +204,10 @@ impl State {
         if self.version != VERSION {
             return Err(format!("version {} is not {VERSION}", self.version));
         }
-        if let Home::Tree { project, path } = &self.selected {
-            absolute(project)?;
-            absolute(path)?;
-        }
+        check_home(&self.selected)?;
         for (at, project) in self.projects.iter().enumerate() {
             absolute(&project.folder)?;
+            self.check_ext(at, project)?;
             if let Some(group) = project.group.filter(|at| *at >= self.groups.len()) {
                 return Err(format!("group {group} is not among {}", self.groups.len()));
             }
@@ -203,19 +221,13 @@ impl State {
             }
         }
         for panel in &self.panels {
-            if let Home::Tree { project, path } = &panel.home {
-                absolute(project)?;
-                absolute(path)?;
-            }
+            check_home(&panel.home)?;
             for path in panel.preview.iter().chain(&panel.open) {
                 absolute(path)?;
             }
         }
         for parked in &self.parked {
-            if let Home::Tree { project, path } = &parked.home {
-                absolute(project)?;
-                absolute(path)?;
-            }
+            check_home(&parked.home)?;
             let tab = SavedTab::Terminal {
                 name: String::new(),
                 shell: String::new(),
@@ -232,6 +244,87 @@ impl State {
         check_tabs(&self.others.tabs)
     }
 
+    /// An extension's entry has a sound id no other entry holds, and neither holds a project nor lies under one.
+    fn check_ext(&self, at: usize, project: &SavedProject) -> Result<(), String> {
+        let Some(id) = &project.extension else {
+            return Ok(());
+        };
+        if !crate::ext::manifest::sound_id(id) {
+            return Err(format!("project {at}'s extension `{id}` is no sound id"));
+        }
+        let twin =
+            |(other, p): (usize, &SavedProject)| other != at && p.extension == project.extension;
+        if self.projects.iter().enumerate().any(twin) {
+            return Err(format!("extension `{id}` has two entries"));
+        }
+        let holds = self.projects.iter().any(|p| p.parent == Some(at));
+        if project.parent.is_some() || holds {
+            return Err(format!("extension `{id}` nests with a project"));
+        }
+        Ok(())
+    }
+
+    /// Moves each extension tab kept in a project's or Others' home, as builds before 2026-12-11 kept them, into its extension's entry, made last with `folder`'s folder where none stands; a view twice in one entry keeps its first tab. How many moved.
+    pub fn migrate_ext(&mut self, folder: impl Fn(&str) -> PathBuf) -> usize {
+        let mut moved: Vec<SavedTab> = Vec::new();
+        let plain = self.projects.iter_mut().filter(|p| p.extension.is_none());
+        let spaces = plain.flat_map(|p| p.spaces.iter_mut().map(|t| (&mut t.shown, &mut t.tabs)));
+        let others = std::iter::once((&mut self.others.shown, &mut self.others.tabs));
+        for (shown, tabs) in spaces.chain(others) {
+            let kept = tabs
+                .get(*shown)
+                .filter(|tab| !matches!(tab, SavedTab::Ext { .. }));
+            let kept = kept.cloned();
+            let (ext, rest): (Vec<_>, Vec<_>) = std::mem::take(tabs)
+                .into_iter()
+                .partition(|tab| matches!(tab, SavedTab::Ext { .. }));
+            *shown = kept
+                .and_then(|tab| rest.iter().position(|t| *t == tab))
+                .unwrap_or(0);
+            *tabs = rest;
+            moved.extend(ext);
+        }
+        let count = moved.len();
+        for tab in moved {
+            let SavedTab::Ext {
+                extension, view, ..
+            } = &tab
+            else {
+                continue;
+            };
+            let at = match self
+                .projects
+                .iter()
+                .position(|p| p.extension.as_ref() == Some(extension))
+            {
+                Some(at) => at,
+                None => {
+                    self.projects
+                        .push(SavedProject::ext(extension, folder(extension)));
+                    self.projects.len() - 1
+                }
+            };
+            let entry = &mut self.projects[at];
+            if entry.spaces.is_empty() {
+                let path = entry.folder.clone();
+                entry.spaces.push(SavedTree {
+                    path,
+                    shown: 0,
+                    tabs: Vec::new(),
+                });
+            }
+            let tabs = &mut entry.spaces[0].tabs;
+            let twin = |t: &SavedTab| matches!(t, SavedTab::Ext { extension: e, view: v, .. } if e == extension && v == view);
+            if !tabs.iter().any(twin) {
+                tabs.push(tab);
+            }
+        }
+        for project in &mut self.projects {
+            project.spaces.retain(|tree| !tree.tabs.is_empty());
+        }
+        count
+    }
+
     /// Project `at` lies under another project of no group and no parent, and then in no group itself.
     fn check_parent(&self, at: usize, project: &SavedProject) -> Result<(), String> {
         let Some(parent) = project.parent else {
@@ -246,6 +339,15 @@ impl State {
             return Err(format!("project {at} lies too deep under project {parent}"));
         }
         Ok(())
+    }
+}
+
+fn check_home(home: &Home) -> Result<(), String> {
+    match home {
+        Home::Others => Ok(()),
+        Home::Tree { project, path } => absolute(project).and_then(|()| absolute(path)),
+        Home::Ext(id) if crate::ext::manifest::sound_id(id) => Ok(()),
+        Home::Ext(id) => Err(format!("extension home `{id}` is no sound id")),
     }
 }
 
