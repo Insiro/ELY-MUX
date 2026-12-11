@@ -10,6 +10,8 @@ use anyhow::{Context as _, bail, ensure};
 use ely_gpui_component::primitives::IconName;
 use serde::Deserialize;
 
+use super::fields::{self, Field, RawField};
+
 /// The protocol this host speaks.
 pub const PROTOCOL: u64 = 1;
 /// The most a manifest file may hold.
@@ -29,7 +31,10 @@ pub struct Manifest {
     /// The folder it runs in, inside or beside its own.
     pub cwd: PathBuf,
     pub folder: PathBuf,
+    /// Where the folder points when it is a link, as Add extension makes it.
+    pub link: Option<PathBuf>,
     pub sections: Vec<Section>,
+    pub settings: Vec<Field>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -57,6 +62,8 @@ struct Raw {
     cwd: Option<String>,
     #[serde(default)]
     sections: Vec<RawSection>,
+    #[serde(default)]
+    settings: Vec<RawField>,
 }
 
 #[derive(Deserialize)]
@@ -150,6 +157,7 @@ pub fn parse(text: &str, folder: &Path) -> anyhow::Result<Manifest> {
             items,
         });
     }
+    let settings = fields::parse(raw.settings)?;
     Ok(Manifest {
         id: raw.id,
         name: raw.name,
@@ -157,14 +165,15 @@ pub fn parse(text: &str, folder: &Path) -> anyhow::Result<Manifest> {
         command: raw.command,
         cwd,
         folder: folder.to_path_buf(),
+        link: None,
         sections,
+        settings,
     })
 }
 
-/// Reads one folder's manifest, bounded.
-fn read(folder: &Path) -> anyhow::Result<Manifest> {
-    let path = folder.join(FILE);
-    let file = fs::File::open(&path).context("it does not open")?;
+/// One folder's manifest text, bounded.
+pub fn text(folder: &Path) -> anyhow::Result<String> {
+    let file = fs::File::open(folder.join(FILE)).context("it does not open")?;
     let mut text = String::new();
     file.take(MOST + 1)
         .read_to_string(&mut text)
@@ -172,7 +181,14 @@ fn read(folder: &Path) -> anyhow::Result<Manifest> {
     if text.len() as u64 > MOST {
         bail!("it holds more than {MOST} bytes");
     }
-    parse(&text, folder)
+    Ok(text)
+}
+
+/// Reads one folder's manifest, and where it points when it is a link.
+fn read(folder: &Path) -> anyhow::Result<Manifest> {
+    let mut manifest = parse(&text(folder)?, folder)?;
+    manifest.link = fs::read_link(folder).ok();
+    Ok(manifest)
 }
 
 /// Every extension under `root`, by folder name, and a line for each manifest skipped; no folder means none.

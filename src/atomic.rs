@@ -12,12 +12,27 @@ pub fn write(path: &Path, text: &str, owner: &str) -> anyhow::Result<()> {
     write_if(path, text, owner, |_| Ok(()))
 }
 
+/// As `write`, the file readable by its owner alone, from its first byte on Unix.
+pub fn write_private(path: &Path, text: &str, owner: &str) -> anyhow::Result<()> {
+    write_with(path, text, owner, |_| Ok(()), true)
+}
+
 /// As `write`, but `ready` sees the temp file first and may stop the rename.
 pub fn write_if(
     path: &Path,
     text: &str,
     owner: &str,
     ready: impl FnOnce(&Path) -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    write_with(path, text, owner, ready, false)
+}
+
+fn write_with(
+    path: &Path,
+    text: &str,
+    owner: &str,
+    ready: impl FnOnce(&Path) -> anyhow::Result<()>,
+    private: bool,
 ) -> anyhow::Result<()> {
     let folder = path
         .parent()
@@ -30,7 +45,7 @@ pub fn write_if(
         .with_context(|| format!("{owner}: {} has no file name", path.display()))?
         .to_string_lossy();
     let temp = path.with_file_name(format!("{name}.{}-{count}.tmp", std::process::id()));
-    let written = write_new(&temp, text, owner)
+    let written = write_new(&temp, text, owner, private)
         .and_then(|()| ready(&temp))
         .and_then(|()| {
             fs::rename(&temp, path).with_context(|| {
@@ -52,11 +67,17 @@ pub fn write_if(
     Ok(())
 }
 
-/// Creates new `temp` and writes `text` to the disk.
-fn write_new(temp: &Path, text: &str, owner: &str) -> anyhow::Result<()> {
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
+/// Creates new `temp`, its owner's alone when `private`, and writes `text` to the disk.
+fn write_new(temp: &Path, text: &str, owner: &str, private: bool) -> anyhow::Result<()> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    if private {
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    }
+    #[cfg(not(unix))]
+    let _ = private;
+    let mut file = options
         .open(temp)
         .with_context(|| format!("{owner}: cannot create {}", temp.display()))?;
     file.write_all(text.as_bytes())

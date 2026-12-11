@@ -2,6 +2,7 @@
 
 use std::{
     collections::HashMap,
+    path::PathBuf,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -13,9 +14,12 @@ use futures::{
 use gpui::{App, Global, WeakEntity};
 use serde_json::{Value, json};
 
+pub mod control;
 pub mod draw;
+pub mod fields;
 pub mod heard;
 pub mod index;
+pub mod install;
 pub mod json;
 pub mod manifest;
 pub mod process;
@@ -23,6 +27,7 @@ pub mod rpc;
 #[cfg(test)]
 mod tests;
 pub mod tree;
+pub mod vault;
 pub mod view;
 
 use heard::{Heard, Reply, short};
@@ -59,6 +64,13 @@ pub struct Extensions {
     turn: u64,
     instances: u64,
     heard: mpsc::Sender<(String, u64, Heard)>,
+    /// The extensions folder, read again after an add, a remove or an enable.
+    root: PathBuf,
+    vault: Arc<dyn vault::Vault>,
+    /// How each extension last ended: none when stopped on purpose, else why it failed.
+    ended: HashMap<String, Option<String>>,
+    /// Settings changes counted per extension, so only the last of a burst is sent.
+    changes: HashMap<String, u64>,
 }
 
 impl Global for Extensions {}
@@ -68,6 +80,10 @@ pub fn init(cx: &mut App) {
     let root = match crate::identity::config_dir() {
         Ok(config) => config.join("extensions"),
         Err(error) => return log::error!("ext: no config folder: {error:#}"),
+    };
+    let vault = match vault::system() {
+        Ok(vault) => vault,
+        Err(error) => return log::error!("ext: no secret store: {error:#}"),
     };
     let (heard, mut hearing) = mpsc::channel(BEHIND);
     cx.set_global(Extensions {
@@ -79,15 +95,12 @@ pub fn init(cx: &mut App) {
         turn: 0,
         instances: 0,
         heard,
+        root,
+        vault,
+        ended: HashMap::new(),
+        changes: HashMap::new(),
     });
-    let reading = cx
-        .background_executor()
-        .spawn(async move { (manifest::discover(&root), root) });
-    cx.spawn(async move |cx| {
-        let ((list, problems), root) = reading.await;
-        cx.update(|cx| found(list, problems, &root, cx));
-    })
-    .detach();
+    control::rediscover(cx);
     cx.spawn(async move |cx| {
         while let Some((id, turn, heard)) = hearing.next().await {
             cx.update(|cx| hear(&id, turn, heard, cx));
@@ -105,9 +118,21 @@ pub fn init(cx: &mut App) {
     .detach();
 }
 
-/// The manifests are read: the sidebar shows them, waiting views open, and a window tells what was skipped.
-fn found(list: Vec<Manifest>, problems: Vec<String>, root: &std::path::Path, cx: &mut App) {
-    log::info!("ext: {} extensions found in {}", list.len(), root.display());
+/// The manifests are read: one no longer listed stops, the sidebar shows them, waiting views open, and a window tells what was skipped.
+fn found(list: Vec<Manifest>, problems: Vec<String>, cx: &mut App) {
+    let all = cx.global::<Extensions>();
+    log::info!(
+        "ext: {} extensions found in {}",
+        list.len(),
+        all.root.display()
+    );
+    let gone: Vec<String> = (all.hosts.keys())
+        .filter(|id| !list.iter().any(|manifest| manifest.id == **id))
+        .cloned()
+        .collect();
+    for id in gone {
+        stop(&id, "it was removed", cx);
+    }
     let all = cx.global_mut::<Extensions>();
     all.list = Some(list);
     all.problems = problems;
@@ -171,7 +196,7 @@ pub fn close(instance: &str, idle: bool, cx: &mut App) {
     tell(&ext, "view/close", &json!({"instance": instance}), cx);
     if idle && views_of(&ext, cx).is_empty() {
         log::info!("ext: {ext}'s last view closed; it stops");
-        stop(&ext, "its last view closed", cx);
+        control::halt(&ext, "its last view closed", cx);
     }
 }
 
@@ -182,6 +207,10 @@ pub fn call(ext: &str, method: &str, params: &Value, cx: &mut App) -> oneshot::R
         let _ = answer.send(Err(format!("no extension is called {ext}")));
         return answered;
     };
+    if !control::enabled(ext, cx) {
+        let _ = answer.send(Err(format!("{ext} is disabled")));
+        return answered;
+    }
     if !cx.global::<Extensions>().hosts.contains_key(ext) {
         start(&manifest, cx);
     }
@@ -241,7 +270,7 @@ fn tell(ext: &str, method: &str, params: &Value, cx: &mut App) {
     }
 }
 
-/// Starts `manifest`'s process, its first call `initialize`.
+/// Starts `manifest`'s process, its first call `initialize` with its settings once their secrets are read.
 fn start(manifest: &Manifest, cx: &mut App) {
     let language = crate::settings::SettingsStore::get(cx).language.tag();
     let all = cx.global_mut::<Extensions>();
@@ -255,12 +284,6 @@ fn start(manifest: &Manifest, cx: &mut App) {
         let _ = futures::executor::block_on(heard.send((named.clone(), turn, said)));
     });
     let process = Process::start(manifest, process::login_path, sink);
-    let params = json!({
-        "protocol": PROTOCOL,
-        "host": {"name": crate::identity::NAME, "version": crate::updates::VERSION},
-        "locale": language,
-    });
-    process.send(rpc::call(0, "initialize", &params));
     let host = Host {
         turn,
         process,
@@ -270,6 +293,11 @@ fn start(manifest: &Manifest, cx: &mut App) {
         pending: HashMap::new(),
     };
     all.hosts.insert(id.clone(), host);
+    all.ended.remove(&id);
+    control::with_settings(&id, turn, cx, move |settings, host| {
+        let params = control::initialize(language, settings);
+        host.process.send(rpc::call(0, "initialize", &params));
+    });
     deadline(cx, move |cx| {
         let waits = (cx.global::<Extensions>().hosts.get(&id))
             .is_some_and(|host| host.turn == turn && !host.ready);
@@ -402,11 +430,19 @@ fn stop(id: &str, why: &str, cx: &mut App) {
     end(id, why, cx);
 }
 
-/// Extension `id` ended: its calls fail, and its views show why.
+/// Extension `id` failed: its calls fail, and its views show why.
 fn end(id: &str, why: &str, cx: &mut App) {
-    let Some(host) = cx.global_mut::<Extensions>().hosts.remove(id) else {
+    finish(id, why, true, cx);
+}
+
+/// Extension `id` ended, `failed` or on purpose: its calls fail, and its views show why.
+fn finish(id: &str, why: &str, failed: bool, cx: &mut App) {
+    let all = cx.global_mut::<Extensions>();
+    let Some(host) = all.hosts.remove(id) else {
         return;
     };
+    all.ended
+        .insert(id.to_string(), failed.then(|| why.to_string()));
     log::info!("ext: {id} is gone: {}", short(why));
     for (_, waiting) in host.pending {
         let _ = waiting.send(Err(why.to_string()));

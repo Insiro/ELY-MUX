@@ -1,22 +1,24 @@
+mod extensions;
 mod picture;
 mod profiles;
+mod program;
 mod store;
 pub mod window;
 
 use std::{
-    env,
-    ffi::OsStr,
+    collections::BTreeMap,
     ops::RangeInclusive,
     path::{Path, PathBuf},
 };
 
-use anyhow::Context as _;
 use serde::{Deserialize, Serialize};
 
 use crate::themes;
 
+pub use extensions::ExtChoice;
 pub use picture::{PictureAxis, PictureLength, PicturePosition, PictureRepeat, PictureSize};
 pub use profiles::{Profile, command_line, words};
+pub use program::{program_path, program_path_in};
 pub use store::{SettingsStore, load, save};
 
 /// Where new sessions start: home, the shown folder, `start_folder`.
@@ -225,6 +227,8 @@ pub struct Settings {
     pub window_height: f32,
     /// Where the main window was left.
     pub window_place: Option<Place>,
+    /// Each extension's choices by id; passwords live in the system's secret store.
+    pub extensions: BTreeMap<String, ExtChoice>,
 }
 
 /// A display's gpui uuid, and the window's top-left from its origin.
@@ -301,6 +305,7 @@ impl Default for Settings {
             window_width: 1200.0,
             window_height: 760.0,
             window_place: None,
+            extensions: BTreeMap::new(),
         }
     }
 }
@@ -396,7 +401,7 @@ impl Settings {
             self.start_in != StartIn::Folder || !self.start_folder.is_empty(),
             "start_in is folder, but start_folder names none"
         );
-        Ok(())
+        extensions::check(&self.extensions)
     }
 }
 
@@ -426,60 +431,6 @@ pub fn start_folder(folder: &str) -> anyhow::Result<PathBuf> {
         "start_folder is {folder:?}, which names no folder"
     );
     Ok(path.to_path_buf())
-}
-
-/// The program `shell` names, as a session starts it: a file at a full path, or the first in `PATH`'s full folders.
-pub fn program_path(shell: &str) -> anyhow::Result<String> {
-    program_path_in(shell, &env::var_os("PATH").unwrap_or_default())
-}
-
-/// The program `shell` names, in `folders` as `PATH` lists them.
-pub fn program_path_in(shell: &str, folders: &impl AsRef<OsStr>) -> anyhow::Result<String> {
-    find(shell, folders.as_ref(), cfg!(windows))
-}
-
-/// `shell`'s program, or the first one named so in `folders`, listed as `PATH` lists them; with `exe`, as on Windows, a name without an extension means name.exe.
-fn find(shell: &str, folders: &OsStr, exe: bool) -> anyhow::Result<String> {
-    let path = Path::new(shell);
-    // A relative path, or a relative folder, would hang on each session's own folder.
-    let found = if path.is_absolute() {
-        program(path).then(|| path.to_path_buf())
-    } else if path.components().count() == 1 {
-        let name = if exe && !shell.contains('.') {
-            format!("{shell}.exe")
-        } else {
-            shell.to_string()
-        };
-        env::split_paths(folders)
-            .filter(|folder| folder.is_absolute())
-            .map(|folder| folder.join(&name))
-            .find(|file| program(file))
-    } else {
-        None
-    };
-    let found = found.with_context(|| format!("shell is {shell:?}, which names no program"))?;
-    let text = found.to_str().with_context(|| {
-        format!(
-            "shell is {shell:?}, found at {}, which is not UTF-8",
-            found.display()
-        )
-    })?;
-    Ok(text.to_string())
-}
-
-/// Whether `path` is a file the running user may run, as the system answers, ACLs too.
-#[cfg(unix)]
-fn program(path: &Path) -> bool {
-    use std::{ffi::CString, os::unix::ffi::OsStrExt};
-    let Ok(name) = CString::new(path.as_os_str().as_bytes()) else {
-        return false;
-    };
-    path.is_file() && unsafe { libc::access(name.as_ptr(), libc::X_OK) } == 0
-}
-
-#[cfg(not(unix))]
-fn program(path: &Path) -> bool {
-    path.is_file()
 }
 
 fn within<T: PartialOrd + std::fmt::Display>(

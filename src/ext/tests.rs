@@ -14,6 +14,7 @@ use super::{
 
 #[cfg(unix)]
 mod host;
+mod settings;
 mod tree;
 
 /// A temporary folder, removed when it goes.
