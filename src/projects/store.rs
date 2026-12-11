@@ -30,7 +30,7 @@ pub struct State {
     /// The left column's groups, which projects name by place; absent in files from before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub groups: Vec<SavedGroup>,
-    /// The extension sections shut in the left column, each `id#place`.
+    /// The extensions and sections shut in the left column, each an id or `id#place`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shut_sections: Vec<String>,
 }

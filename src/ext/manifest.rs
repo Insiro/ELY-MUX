@@ -26,6 +26,8 @@ pub const FILE: &str = "extension.json";
 pub struct Manifest {
     pub id: String,
     pub name: String,
+    /// The sidebar row's icon above its sections.
+    pub icon: IconName,
     pub version: String,
     pub command: Vec<String>,
     /// The folder it runs in, inside or beside its own.
@@ -55,6 +57,8 @@ pub struct Item {
 struct Raw {
     id: String,
     name: String,
+    #[serde(default)]
+    icon: Option<String>,
     version: String,
     protocol: u64,
     command: Vec<String>,
@@ -180,6 +184,7 @@ pub fn parse(text: &str, folder: &Path) -> anyhow::Result<Manifest> {
     Ok(Manifest {
         id: raw.id,
         name: raw.name,
+        icon: icon(raw.icon.as_deref()),
         version: raw.version,
         command: raw.command,
         cwd,
