@@ -1,4 +1,9 @@
-use super::*;
+use std::{env, ffi::OsStr};
+
+use super::{
+    program::{find, program},
+    *,
+};
 
 #[test]
 fn defaults_are_valid() {

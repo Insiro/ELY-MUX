@@ -329,6 +329,29 @@ impl Render for ExtView {
                     .child(state)
                     .into_any_element()
             }
+            Phase::Disabled => {
+                let ext = self.ext.clone();
+                let button = Button::new("ext-enable", text(cx, "et.ext.enable", &[]))
+                    .icon(IconName::Power)
+                    .on_click(move |_, _, cx| {
+                        if let Err(error) = super::control::set_enabled(&ext, true, cx) {
+                            log::error!("ext: {ext} stays disabled: {error:#}");
+                        }
+                    });
+                let state = EmptyState::new(
+                    "ext-disabled",
+                    IconName::Puzzle,
+                    text(cx, "et.ext.disabled", &[]),
+                )
+                .action(button);
+                div()
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(state)
+                    .into_any_element()
+            }
             Phase::Shown(node) => {
                 let paint = Paint {
                     view: self,

@@ -124,7 +124,10 @@ impl Workspace {
             _ => None,
         });
         let mut drawn = Vec::new();
-        for manifest in crate::ext::list(cx) {
+        let enabled = crate::ext::list(cx)
+            .iter()
+            .filter(|manifest| crate::ext::control::enabled(&manifest.id, cx));
+        for manifest in enabled {
             for (at, section) in manifest.sections.iter().enumerate() {
                 let key = section_key(&manifest.id, at);
                 let open = !self.shut.contains(&key);

@@ -1,0 +1,43 @@
+//! What the user chose for each extension: whether it runs, and its settings' values but passwords.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+use crate::ext::{fields::sound_key, manifest::sound_id};
+
+/// One extension's choices; an extension the file leaves out is enabled with its defaults.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ExtChoice {
+    pub enabled: bool,
+    pub values: Map<String, Value>,
+}
+
+impl Default for ExtChoice {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            values: Map::new(),
+        }
+    }
+}
+
+/// Every id and key sound, every value a string, number or boolean; the error names it.
+pub fn check(extensions: &BTreeMap<String, ExtChoice>) -> anyhow::Result<()> {
+    for (id, choice) in extensions {
+        anyhow::ensure!(sound_id(id), "extensions holds {id:?}, no sound id");
+        for (key, value) in &choice.values {
+            anyhow::ensure!(
+                sound_key(key),
+                "extensions.{id} holds the key {key:?}, no sound key"
+            );
+            anyhow::ensure!(
+                value.is_string() || value.is_number() || value.is_boolean(),
+                "extensions.{id}.values.{key} is no string, number or boolean"
+            );
+        }
+    }
+    Ok(())
+}

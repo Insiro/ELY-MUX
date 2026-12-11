@@ -5,7 +5,7 @@ An extension is a program of the user's own, in any language, that describes vie
 ## Discovery
 
 - Each extension lives in a folder of its own: `<config>/extensions/<id>/extension.json`, where `<config>` is the variant's config folder (`~/Library/Application Support/ELY Mux` on macOS for the installed app, `ELY Mux Dev` for a dev run; `$XDG_CONFIG_HOME` or `~/.config` on Linux; `%APPDATA%` on Windows).
-- Manifests are read once, at start, off the main thread, from the first 64 folders by name; the sidebar shows their sections once read, and a tab restored before then waits for them. A manifest that does not read is skipped: its error, naming the file, goes to the log and shows once in a notice. It never stops the app. Nothing else runs until a view opens.
+- Manifests are read at start, off the main thread, and again after Settings › Extensions adds, removes, enables or disables one, from the first 64 folders by name; the sidebar shows their sections once read, and a tab restored before then waits for them. A manifest that does not read is skipped: its error, naming the file, goes to the log and shows once in a notice. It never stops the app. Nothing else runs until a view opens.
 
 ```json
 {
@@ -20,13 +20,21 @@ An extension is a program of the user's own, in any language, that describes vie
       { "view": "app-log", "label": "App log", "icon": "scroll-text" },
       { "view": "audit", "label": "Audit", "icon": "circle-alert" }
     ]}
+  ],
+  "settings": [
+    { "key": "endpoint", "label": "Endpoint", "kind": "text", "default": "https://logs.example", "group": "Server" },
+    { "key": "token", "label": "Token", "kind": "password", "help": "Kept in the system's secret store" },
+    { "key": "env", "label": "Environment", "kind": "select", "options": [{"value": "dev", "label": "Dev"}, {"value": "prd"}], "default": "dev" },
+    { "key": "pageSize", "label": "Page size", "kind": "number", "default": 50 },
+    { "key": "verbose", "label": "Verbose", "kind": "toggle" },
+    { "key": "cache", "label": "Cache folder", "kind": "path", "placeholder": "/tmp" }
   ]
 }
 ```
 
 | Key | Rule |
 | --- | --- |
-| `id` | 1 to 64 of ASCII letters, digits, `-`, `_`, `.`, not starting with `.`; equal to its folder's name. |
+| `id` | 1 to 64 of ASCII letters, digits, `-`, `_`, `.`, not starting with `.`, and not a name Windows keeps for a device (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`, in any case, with or without an extension); equal to its folder's name. View ids follow the same rule. |
 | `name` | Not blank. |
 | `version` | Any string. |
 | `protocol` | `1`. Any other number skips the manifest. |
@@ -35,9 +43,31 @@ An extension is a program of the user's own, in any language, that describes vie
 | `sections` | Optional list. Each has a non-blank `title` and at least one item. |
 | item `view` | An id as `id` above; unique within the extension, or the manifest is skipped. |
 | item `label` | Not blank; the sidebar row's and the tab's title. |
+| `settings` | Optional list of the extension's own settings, below. |
 | item `icon` | Optional Lucide name among Ely's bundled icons (`IconName::name`, e.g. `circle-alert`, `search`, `scroll-text`); an unknown name shows a puzzle piece, logged. |
 
 Unknown keys pass by, so later versions may add some. A manifest is at most 1 MiB.
+
+### Settings
+
+Each declared setting shows under its extension in Settings › Extensions, under its `group`'s heading in the order groups are first named, ungrouped ones first.
+
+| Key | Rule |
+| --- | --- |
+| `key` | 1 to 64 of ASCII letters, digits, `_`, `.`, `-`; unique within the extension. |
+| `label` | Not blank. |
+| `kind` | `text`, `password` (masked, with Show), `number`, `select`, `toggle` or `path` (with Browse). |
+| `options` | `[{"value", "label"}]`, a `select`'s choices, at least one; a missing label shows the value. |
+| `default` | Optional; it must suit the kind: a string, a finite number, a boolean, or one of a select's values. A `password` may have none. |
+| `placeholder`, `help`, `group` | Optional strings. |
+
+A bad setting skips the manifest, naming it. A value is a string for `text`, `password`, `path` and `select`, a number for `number` and a boolean for `toggle`. With no value saved, a setting takes its default, else `""` for the string kinds, `false` for `toggle`, and `null` for `number` and `select`; a saved value that no longer suits takes the default too. Text saves on Enter or on leaving its field; a select and a toggle at once; an empty number goes back to its default.
+
+Values live in `settings.json` under `extensions`, `{"<id>": {"enabled": true, "values": {"<key>": value}}}`; passwords never do, and a value found there under a key the manifest declares a password is dropped, its key logged. On macOS each password is a Keychain generic password, service `ELY Mux extension <id>`, account the key, labelled, accessible only while the Mac is unlocked and never synced to another device; it lives in the login keychain, since the data-protection keychain needs an entitlement an ad-hoc signed build cannot hold. Elsewhere passwords are stored in `<config>/extensions-secrets/<id>.json`, a file only the user can read (`0600` in a `0700` folder on Unix), not encrypted; the settings page says so under each password field. On Windows that file is guarded by the profile folder's ACL alone. Writes of one key land in order, the latest winning; an empty password removes it. The host logs keys and sizes of values, never a value and never a password's size.
+
+### Installing
+
+Settings › Extensions › Add extension… asks for a folder holding `extension.json`, checks the manifest, and links `<config>/extensions/<id>` to it, the id unused; the extensions folder itself, a folder inside it or one holding it is refused. On Windows a folder link needs Developer Mode or an administrator, and the refusal says so; a junction made by hand (`mklink /J`) counts as a link. Remove takes away only such a link, then the extension's passwords and its entry in `settings.json`; a real folder in the extensions folder is refused, its path named, and never deleted. A disabled extension (`enabled: false`) shows no sidebar section; its process stops, and its tabs show Enable. Reload stops a running extension and opens its views again; with none open, it starts the process alone.
 
 `command[0]`: a full path runs as it is; a path with a separator (`./bin/tool`) lies in the extension's folder; a bare name is the first file of that name the user may run on the login shell's `PATH` (on Windows also `NAME.exe`, `.cmd`, `.bat`). The login shell is asked once a run, off the main thread; if it gives nothing, ELY Mux's own `PATH` stands in. The child runs with that `PATH` and ELY Mux's other variables, less those of ELY Mux's own start and sessions: `XDG_ACTIVATION_TOKEN`, `DESKTOP_STARTUP_ID`, `ELY_MUX_VARIANT`, every `ELY_*` and `HERDR_*`, and `CLAUDE_CODE_SSE_PORT`. Nothing is added.
 
@@ -59,12 +89,13 @@ Unknown keys pass by, so later versions may add some. A manifest is at most 1 Mi
 
 ## Lifecycle
 
-1. host → `initialize` `{"protocol": 1, "host": {"name": "ELY Mux", "version": "0.2.3"}, "locale": "en-US"}` → result `{"protocol": 1}`. Any other protocol, an error or no `protocol` ends the extension, and its views show why. `locale` is the interface's language tag, `en-US` or `zh-CN`, for information only. Calls asked before the answer wait and go after it, in order. A second answer to `initialize` is logged and dropped.
+1. host → `initialize` `{"protocol": 1, "host": {"name": "ELY Mux", "version": "0.2.3"}, "locale": "en-US", "settings": {"endpoint": "https://logs.example", "token": "…"}}` → result `{"protocol": 1}`. `settings` holds every declared key, defaults applied, passwords included, `{}` when none are declared; the host reads the passwords before it sends `initialize`, and if the store fails the extension ends with why, its views offering Retry. `initialize`'s 30 s start when it is sent. Any other protocol, an error or no `protocol` ends the extension, and its views show why. `locale` is the interface's language tag, `en-US` or `zh-CN`, for information only. Calls asked before the answer wait and go after it, in order. A second answer to `initialize` is logged and dropped.
 2. host → `view/open` `{"view": "app-log", "instance": "v1"}` → result: a **tree**. `instance` is a fresh string the host picks for each opened tab. A `null` result or an error shows the error with Retry. A tab whose extension is not installed says so, without Retry.
 3. host → `view/action` `{"instance": "v1", "action": "search", "values": {...}}` → result: a tree, which replaces the view, or `null` for no change. An error shows in a banner over the view, which keeps its tree.
 4. ext → notification `view/update` `{"instance": "v1", "tree": {...}}`, at any time, an action under way too.
 5. host → notification `view/close` `{"instance": "v1"}` when the tab closes or reloads.
-6. ext → notification `notify` `{"level": "info" | "warn" | "error", "message": "..."}`, optional: a banner over each open view of that extension until dismissed.
+6. host → notification `settings/changed` `{"settings": {...}}`, every declared key as in `initialize`, 300 ms after the last change in Settings while the extension runs. An extension that is not running hears its settings at its next `initialize`.
+7. ext → notification `notify` `{"level": "info" | "warn" | "error", "message": "..."}`, optional: a banner over each open view of that extension until dismissed.
 
 Trees apply per instance in the order they arrive, the latest winning: an action's answer is just another tree. Actions may run side by side on one instance; the host never serializes them, and the UI never waits on them, showing Working… while any runs. An answer that lands after its view reloaded or failed passes by.
 
@@ -90,7 +121,7 @@ Every call, `initialize` among them, has 30 s to be answered. Past that the exte
 
 ### End
 
-The extension runs as the leader of its own process group. When its last view closes, a call passes its deadline or `initialize` fails, the host closes its stdin; if any of its group still runs 2 s later, SIGTERM goes to the group, and SIGKILL 2 s after that. When ELY Mux quits, it closes the stdin and sends SIGTERM to the group at once, then SIGKILL 2 s later if ELY Mux still runs. When the leader exits on its own, what it left in its group gets SIGTERM, then SIGKILL 2 s later. Nothing waits on the main thread. Windows has no groups: TerminateProcess ends the leader alone. A process that ends on its own fails every call under way and shows its exit in each open view, with Retry, which starts it again.
+The extension runs as the leader of its own process group. When its last view closes, it is disabled or reloaded, it is removed, a call passes its deadline or `initialize` fails, the host closes its stdin; if any of its group still runs 2 s later, SIGTERM goes to the group, and SIGKILL 2 s after that. When ELY Mux quits, it closes the stdin and sends SIGTERM to the group at once, then SIGKILL 2 s later if ELY Mux still runs. When the leader exits on its own, what it left in its group gets SIGTERM, then SIGKILL 2 s later. Nothing waits on the main thread. Windows has no groups: TerminateProcess ends the leader alone. A process that ends on its own fails every call under way and shows its exit in each open view, with Retry, which starts it again.
 
 ## Tree
 

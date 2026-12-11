@@ -25,6 +25,8 @@ pub enum Phase {
     Shown(Node),
     /// Why it failed, and whether Retry may help.
     Failed(String, bool),
+    /// Its extension is turned off; Enable opens it.
+    Disabled,
 }
 
 /// What the view tells its tab.
@@ -125,6 +127,10 @@ impl ExtView {
             cx.emit(ExtEvent::Changed);
             return cx.notify();
         }
+        if !super::control::enabled(&self.ext, cx) {
+            log::info!("ext: {} is disabled; view {} waits", self.ext, self.view);
+            return self.disable(cx);
+        }
         let instance = match self.instance.clone() {
             Some(instance) => instance,
             None => {
@@ -161,6 +167,19 @@ impl ExtView {
         cx.notify();
     }
 
+    /// Its extension turned off: the instance closes and the view waits to be enabled.
+    pub fn disable(&mut self, cx: &mut Context<Self>) {
+        if let Some(instance) = self.instance.take() {
+            super::close(&instance, true, cx);
+        }
+        self.serial += 1;
+        self.busy = 0;
+        self.phase = Phase::Disabled;
+        super::wait_for_list(cx.entity().downgrade(), cx);
+        cx.emit(ExtEvent::Changed);
+        cx.notify();
+    }
+
     /// Closes the instance and opens the view afresh.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         if let Some(instance) = self.instance.take() {
@@ -184,7 +203,7 @@ impl ExtView {
 
     /// The extension ended: an open view shows why, with Retry.
     pub fn crashed(&mut self, why: &str, cx: &mut Context<Self>) {
-        if !matches!(self.phase, Phase::Idle) {
+        if !matches!(self.phase, Phase::Idle | Phase::Disabled) {
             self.fail(why.to_string(), cx);
         }
     }

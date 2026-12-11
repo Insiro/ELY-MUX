@@ -24,6 +24,7 @@ mod agents;
 mod appearance;
 #[cfg(windows)]
 mod explorer;
+mod extensions;
 mod ide;
 mod picture;
 mod terminal;
@@ -35,10 +36,11 @@ actions!(elyterminal, [OpenSettings, CloseSettings]);
 const CONTEXT: &str = "Settings";
 
 /// Each category's key, its name's key and its icon.
-const SECTIONS: [(&str, &str, IconName); 3] = [
+const SECTIONS: [(&str, &str, IconName); 4] = [
     ("appearance", "et.settings.appearance", IconName::Palette),
     ("terminal", "et.settings.terminal", IconName::Terminal),
     ("agents", "et.settings.agents", IconName::Bot),
+    ("extensions", "et.settings.extensions", IconName::Puzzle),
 ];
 
 /// Cmd-, opens the settings, Cmd-W closes them; off macOS Ctrl-, and Ctrl-Shift-W, as Ghostty's.
@@ -129,8 +131,10 @@ pub struct SettingsWindow {
     _typed: [Subscription; 3],
     _settings: Subscription,
     _updates: Subscription,
+    _extensions: Subscription,
     _language: Subscription,
     usage: usage::Page,
+    extensions: extensions::Page,
     _blink: Task<()>,
 }
 
@@ -215,8 +219,10 @@ impl SettingsWindow {
             _typed: typed,
             _settings: cx.observe_global::<SettingsStore>(|_, cx| cx.notify()),
             _updates: cx.observe_global::<Updates>(|_, cx| cx.notify()),
+            _extensions: cx.observe_global::<crate::ext::Extensions>(|_, cx| cx.notify()),
             _language: cx.observe_global_in::<I18n>(window, Self::speak),
             usage: usage::Page::new(cx),
+            extensions: extensions::Page::default(),
             _blink: Self::blink(cx),
         }
     }
@@ -417,6 +423,10 @@ impl Render for SettingsWindow {
             }
             "terminal" => self.terminal(cx).into_any_element(),
             "agents" => self.agents_page(cx).into_any_element(),
+            "extensions" => {
+                self.follow_extensions(window, cx);
+                self.extensions_page(cx).into_any_element()
+            }
             other => unreachable!("settings: no section {other}"),
         };
         let page = div()
@@ -472,5 +482,6 @@ impl Render for SettingsWindow {
                     .child(FocusScope::new(&self.focus).root().size_full().child(shell)),
             )
             .children(self.usage_dialog(cx))
+            .children(self.extension_dialog(cx))
     }
 }

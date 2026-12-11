@@ -217,3 +217,33 @@ fn a_program_resolves_by_path_folder_or_search() {
         "a file without the run bit"
     );
 }
+
+#[test]
+fn a_fake_extension_hears_its_settings_at_initialize_and_each_change() {
+    let script = r#"
+while IFS= read -r line; do
+  printf '%s\n' "$line" >> heard
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"initialize"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"protocol":1}}\n' "$id" ;;
+    *'"view/open"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"type":"loading"}}\n' "$id" ;;
+  esac
+done
+"#;
+    let fake = fake("settings", script);
+    let first = json!({"host": "localhost", "token": "s3cret"});
+    let init = crate::ext::control::initialize("en-US", first.clone());
+    fake.call(0, "initialize", init);
+    let changed = crate::ext::control::changed(json!({"host": "remote", "token": "s3cret"}));
+    assert!(fake.process.send(rpc::notice("settings/changed", &changed)));
+    fake.call(1, "view/open", json!({"view": "v", "instance": "v1"}));
+    let heard = std::fs::read_to_string(fake._temp.0.join("fake/heard")).expect("what it heard");
+    let heard: Vec<Value> = (heard.lines())
+        .map(|line| serde_json::from_str(line).expect("JSON"))
+        .collect();
+    assert_eq!(heard[0]["params"]["settings"], first);
+    assert_eq!(heard[1]["method"], "settings/changed");
+    assert!(heard[1].get("id").is_none(), "a notification");
+    assert_eq!(heard[1]["params"]["settings"]["host"], "remote");
+    fake.process.stop(Duration::from_secs(5));
+}
