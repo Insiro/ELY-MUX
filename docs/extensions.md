@@ -34,7 +34,7 @@ An extension is a program of the user's own, in any language, that describes vie
 
 | Key | Rule |
 | --- | --- |
-| `id` | 1 to 64 of ASCII letters, digits, `-`, `_`, `.`, not starting with `.`; equal to its folder's name. |
+| `id` | 1 to 64 of ASCII letters, digits, `-`, `_`, `.`, not starting with `.`, and not a name Windows keeps for a device (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`, in any case, with or without an extension); equal to its folder's name. View ids follow the same rule. |
 | `name` | Not blank. |
 | `version` | Any string. |
 | `protocol` | `1`. Any other number skips the manifest. |
@@ -58,16 +58,16 @@ Each declared setting shows under its extension in Settings › Extensions, unde
 | `label` | Not blank. |
 | `kind` | `text`, `password` (masked, with Show), `number`, `select`, `toggle` or `path` (with Browse). |
 | `options` | `[{"value", "label"}]`, a `select`'s choices, at least one; a missing label shows the value. |
-| `default` | Optional; it must suit the kind: a string, a finite number, a boolean, or one of a select's values. |
+| `default` | Optional; it must suit the kind: a string, a finite number, a boolean, or one of a select's values. A `password` may have none. |
 | `placeholder`, `help`, `group` | Optional strings. |
 
 A bad setting skips the manifest, naming it. A value is a string for `text`, `password`, `path` and `select`, a number for `number` and a boolean for `toggle`. With no value saved, a setting takes its default, else `""` for the string kinds, `false` for `toggle`, and `null` for `number` and `select`; a saved value that no longer suits takes the default too. Text saves on Enter or on leaving its field; a select and a toggle at once; an empty number goes back to its default.
 
-Values live in `settings.json` under `extensions`, `{"<id>": {"enabled": true, "values": {"<key>": value}}}`; passwords never do. On macOS each password is a Keychain generic password, service `ELY Mux extension <id>`, account the key; elsewhere `<config>/extensions-secrets/<id>.json`, mode `0600` in a `0700` folder on Unix, written whole through a temp file. An empty password removes it. The host logs keys and sizes, never values.
+Values live in `settings.json` under `extensions`, `{"<id>": {"enabled": true, "values": {"<key>": value}}}`; passwords never do, and a value found there under a key the manifest declares a password is dropped, its key logged. On macOS each password is a Keychain generic password, service `ELY Mux extension <id>`, account the key, labelled, accessible only while the Mac is unlocked and never synced to another device; it lives in the login keychain, since the data-protection keychain needs an entitlement an ad-hoc signed build cannot hold. Elsewhere passwords are stored in `<config>/extensions-secrets/<id>.json`, a file only the user can read (`0600` in a `0700` folder on Unix), not encrypted; the settings page says so under each password field. On Windows that file is guarded by the profile folder's ACL alone. Writes of one key land in order, the latest winning; an empty password removes it. The host logs keys and sizes of values, never a value and never a password's size.
 
 ### Installing
 
-Settings › Extensions › Add extension… asks for a folder holding `extension.json`, checks the manifest, and links `<config>/extensions/<id>` to it, the id unused. Remove takes away only such a link; a real folder in the extensions folder is refused, its path named, and never deleted. Remove leaves the extension's values and passwords. A disabled extension (`enabled: false`) shows no sidebar section; its process stops, and its tabs show Enable.
+Settings › Extensions › Add extension… asks for a folder holding `extension.json`, checks the manifest, and links `<config>/extensions/<id>` to it, the id unused; the extensions folder itself, a folder inside it or one holding it is refused. On Windows a folder link needs Developer Mode or an administrator, and the refusal says so; a junction made by hand (`mklink /J`) counts as a link. Remove takes away only such a link, then the extension's passwords and its entry in `settings.json`; a real folder in the extensions folder is refused, its path named, and never deleted. A disabled extension (`enabled: false`) shows no sidebar section; its process stops, and its tabs show Enable. Reload stops a running extension and opens its views again; with none open, it starts the process alone.
 
 `command[0]`: a full path runs as it is; a path with a separator (`./bin/tool`) lies in the extension's folder; a bare name is the first file of that name the user may run on the login shell's `PATH` (on Windows also `NAME.exe`, `.cmd`, `.bat`). The login shell is asked once a run, off the main thread; if it gives nothing, ELY Mux's own `PATH` stands in. The child runs with that `PATH` and ELY Mux's other variables, less those of ELY Mux's own start and sessions: `XDG_ACTIVATION_TOKEN`, `DESKTOP_STARTUP_ID`, `ELY_MUX_VARIANT`, every `ELY_*` and `HERDR_*`, and `CLAUDE_CODE_SSE_PORT`. Nothing is added.
 
@@ -89,7 +89,7 @@ Settings › Extensions › Add extension… asks for a folder holding `extensio
 
 ## Lifecycle
 
-1. host → `initialize` `{"protocol": 1, "host": {"name": "ELY Mux", "version": "0.2.3"}, "locale": "en-US", "settings": {"endpoint": "https://logs.example", "token": "…"}}` → result `{"protocol": 1}`. `settings` holds every declared key, defaults applied, passwords included, `{}` when none are declared; the host reads the passwords before it sends `initialize`, and if the store fails the extension ends with why. Any other protocol, an error or no `protocol` ends the extension, and its views show why. `locale` is the interface's language tag, `en-US` or `zh-CN`, for information only. Calls asked before the answer wait and go after it, in order. A second answer to `initialize` is logged and dropped.
+1. host → `initialize` `{"protocol": 1, "host": {"name": "ELY Mux", "version": "0.2.3"}, "locale": "en-US", "settings": {"endpoint": "https://logs.example", "token": "…"}}` → result `{"protocol": 1}`. `settings` holds every declared key, defaults applied, passwords included, `{}` when none are declared; the host reads the passwords before it sends `initialize`, and if the store fails the extension ends with why, its views offering Retry. `initialize`'s 30 s start when it is sent. Any other protocol, an error or no `protocol` ends the extension, and its views show why. `locale` is the interface's language tag, `en-US` or `zh-CN`, for information only. Calls asked before the answer wait and go after it, in order. A second answer to `initialize` is logged and dropped.
 2. host → `view/open` `{"view": "app-log", "instance": "v1"}` → result: a **tree**. `instance` is a fresh string the host picks for each opened tab. A `null` result or an error shows the error with Retry. A tab whose extension is not installed says so, without Retry.
 3. host → `view/action` `{"instance": "v1", "action": "search", "values": {...}}` → result: a tree, which replaces the view, or `null` for no change. An error shows in a banner over the view, which keeps its tree.
 4. ext → notification `view/update` `{"instance": "v1", "tree": {...}}`, at any time, an action under way too.
