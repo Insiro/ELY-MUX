@@ -1,12 +1,13 @@
 //! A table in the look of Ely's: a header, rows with hairlines, the selected one lit, a press sent.
 
 use ely_gpui_component::{
+    forms::{Checkbox, Switch},
     i18n::text,
     theme::{ActiveTheme, TextSize},
 };
 use gpui::{
-    AnyElement, App, Div, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
+    AnyElement, App, Div, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement,
+    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px, rems,
 };
 
 use super::{Paint, said};
@@ -30,6 +31,11 @@ fn cell(column: &Column) -> Div {
     }
 }
 
+/// The box of a multi-select table's checkboxes.
+fn mark() -> Div {
+    div().flex_none().w(rems(2.)).px_2().py_1()
+}
+
 pub(super) fn draw(paint: &Paint, table: &Table, path: &str, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let colors = &theme.colors;
@@ -40,16 +46,25 @@ pub(super) fn draw(paint: &Paint, table: &Table, path: &str, cx: &App) -> AnyEle
         .text_size(theme.text_size(TextSize::Xs))
         .font_weight(FontWeight::MEDIUM)
         .text_color(colors.fg_muted)
+        .when(table.multi, |head| head.child(mark()))
         .children(
             table
                 .columns
                 .iter()
                 .map(|column| cell(column).child(column.label.clone())),
         );
-    let selected = paint.view.tables.get(&table.id).or(table.selected.as_ref());
+    let selected = paint
+        .view
+        .held
+        .tables
+        .get(&table.id)
+        .unwrap_or(&table.selected);
     let rows = table.rows.iter().take(ROWS).enumerate().map(|(at, row)| {
-        let lit = selected == Some(&row.key);
-        let cells = table.columns.iter().map(|column| {
+        let lit = selected.contains(&row.key);
+        let cells = table.columns.iter().enumerate().map(|(col, column)| {
+            if column.toggle {
+                return toggle(paint, table, row, column, &format!("{path}.{at}.{col}"));
+            }
             let value = row.cells.get(&column.key).map(shown).unwrap_or_default();
             cell(column)
                 .when(column.mono, |cell| {
@@ -57,6 +72,10 @@ pub(super) fn draw(paint: &Paint, table: &Table, path: &str, cx: &App) -> AnyEle
                 })
                 .child(value)
         });
+        // The row's press flips its mark, so the checkbox only shows it.
+        let marked = table
+            .multi
+            .then(|| mark().child(Checkbox::new(paint.id(&format!("{path}.{at}.m")), lit)));
         let (entity, id, key, action) = (
             paint.entity.clone(),
             table.id.clone(),
@@ -71,12 +90,13 @@ pub(super) fn draw(paint: &Paint, table: &Table, path: &str, cx: &App) -> AnyEle
             .text_color(colors.fg)
             .cursor_pointer()
             .hover(|row| row.bg(colors.hover))
-            .when(lit, |row| row.bg(colors.selection))
+            .when(lit && !table.multi, |row| row.bg(colors.selection))
             .on_click(move |_, _, cx| {
                 entity.update(cx, |view, cx| {
                     view.press_row(&id, &key, action.as_deref(), cx)
                 })
             })
+            .children(marked)
             .children(cells)
     });
     let empty = table.rows.is_empty().then(|| {
@@ -107,4 +127,29 @@ pub(super) fn draw(paint: &Paint, table: &Table, path: &str, cx: &App) -> AnyEle
         .children(empty)
         .children(capped)
         .into_any_element()
+}
+
+/// A toggle cell: a switch whose press stays its own, not the row's.
+fn toggle(
+    paint: &Paint,
+    table: &Table,
+    row: &crate::ext::tree::Row,
+    column: &Column,
+    path: &str,
+) -> Div {
+    let key = (table.id.clone(), row.key.clone(), column.key.clone());
+    let on = (paint.view.held.cells.get(&key).copied())
+        .or_else(|| row.cells.get(&column.key).and_then(|value| value.as_bool()))
+        .unwrap_or(false);
+    let entity = paint.entity.clone();
+    let action = table.cell_action.clone().unwrap_or_default();
+    let switch = Switch::new(paint.id(path), on).on_change(move |on, _, cx| {
+        let (table, row, col) = &key;
+        entity.update(cx, |view, cx| {
+            view.toggle_cell(table, row, col, on, &action, cx)
+        })
+    });
+    cell(column)
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(switch)
 }
