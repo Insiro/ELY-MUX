@@ -47,4 +47,11 @@ pub const MESSAGES: &[(&str, &str)] = &[
         "et.ext.secret_file",
         "保存在仅你可读的文件（0600）中，未加密。",
     ),
+    ("et.ext.add_entry", "添加"),
+    ("et.ext.untitled", "未命名"),
+    ("et.ext.move_up", "上移"),
+    ("et.ext.move_down", "下移"),
+    ("et.ext.remove_entry", "移除"),
+    ("et.ext.remove_entry_title", "移除 {name}？"),
+    ("et.ext.remove_entry_body", "将移除此条目及其密码。"),
 ];

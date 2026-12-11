@@ -1,4 +1,4 @@
-//! Extension tabs: a view opened once per home, the left column's sections that list them, and their ⋯ menu.
+//! Extension tabs: a view opened once per home, the left column's extensions and sections that list them, and their ⋯ menu.
 
 use ely_gpui_component::{
     i18n::text,
@@ -97,12 +97,12 @@ impl Workspace {
         id
     }
 
-    /// Opens or shuts the left column's section `key`.
+    /// Opens or shuts the left column's extension or section `key`.
     fn toggle_section(&mut self, key: String, cx: &mut Context<Self>) {
         match self.shut.remove(&key) {
-            true => log::info!("app: extension section {key} opens"),
+            true => log::info!("app: extension row {key} opens"),
             false => {
-                log::info!("app: extension section {key} shuts");
+                log::info!("app: extension row {key} shuts");
                 self.shut.insert(key);
             }
         }
@@ -110,14 +110,14 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The shut sections `workspace.json` keeps.
+    /// The shut extensions and sections `workspace.json` keeps.
     pub(super) fn save_sections(&self, state: &mut State) {
         let mut shut: Vec<String> = self.shut.iter().cloned().collect();
         shut.sort();
         state.shut_sections = shut;
     }
 
-    /// The left column's extension sections, below the projects: each a heading that opens and shuts, and its views.
+    /// The left column's extensions, below the projects: each a row that opens and shuts, its sections under it, each a heading that opens and shuts, and its views.
     pub(super) fn ext_sections(&self, cx: &Context<Self>) -> Vec<AnyElement> {
         let shown = self.current().and_then(|tab| match &tab.body {
             Body::Ext(view) => Some((view.read(cx).ext.clone(), view.read(cx).view.clone())),
@@ -127,24 +127,13 @@ impl Workspace {
         let enabled = crate::ext::list(cx)
             .iter()
             .filter(|manifest| crate::ext::control::enabled(&manifest.id, cx));
-        for manifest in enabled {
+        for manifest in enabled.filter(|manifest| !manifest.sections.is_empty()) {
+            let mut sections = Vec::new();
             for (at, section) in manifest.sections.iter().enumerate() {
                 let key = section_key(&manifest.id, at);
                 let open = !self.shut.contains(&key);
                 let name = format!("ext:{key}");
-                let toggle = cx.entity();
-                let flipped = key.clone();
-                let head = ListItem::new(
-                    gpui::ElementId::Name(name.clone().into()),
-                    section.title.clone(),
-                )
-                .leading(Disclosure::new(
-                    gpui::ElementId::Name(format!("{name}:open").into()),
-                    open,
-                ))
-                .on_click(move |_, _, cx| {
-                    toggle.update(cx, |this, cx| this.toggle_section(flipped.clone(), cx))
-                });
+                let head = self.opener(&name, section.title.clone(), None, open, key, cx);
                 let items = section.items.iter().map(|item| {
                     let chosen = (manifest.id.clone(), item.view.clone(), item.label.clone());
                     let lit = shown
@@ -161,19 +150,56 @@ impl Workspace {
                 });
                 let body =
                     Collapsible::new(gpui::ElementId::Name(format!("{name}:items").into()), open)
-                        .children(items);
-                drawn.push(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .pt_2()
-                        .child(head)
-                        .child(body)
-                        .into_any_element(),
-                );
+                        .child(div().pl_3().children(items));
+                sections.push(div().flex().flex_col().pt_1().child(head).child(body));
             }
+            let key = manifest.id.clone();
+            let open = !self.shut.contains(&key);
+            let name = format!("ext:{key}");
+            let (title, icon) = (manifest.name.clone(), Some(manifest.icon));
+            let head = self.opener(&name, title, icon, open, key, cx);
+            let body = Collapsible::new(
+                gpui::ElementId::Name(format!("{name}:sections").into()),
+                open,
+            )
+            .child(div().pl_3().children(sections));
+            drawn.push(
+                div()
+                    .flex()
+                    .flex_col()
+                    .pt_2()
+                    .child(head)
+                    .child(body)
+                    .into_any_element(),
+            );
         }
         drawn
+    }
+
+    /// A row named `title` that opens and shuts what `key` names, its icon after the disclosure.
+    fn opener(
+        &self,
+        name: &str,
+        title: String,
+        icon: Option<IconName>,
+        open: bool,
+        key: String,
+        cx: &Context<Self>,
+    ) -> ListItem {
+        let toggle = cx.entity();
+        let disclosure =
+            Disclosure::new(gpui::ElementId::Name(format!("{name}:open").into()), open);
+        let leading = div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(disclosure)
+            .children(icon.map(Icon::new));
+        ListItem::new(gpui::ElementId::Name(name.to_string().into()), title)
+            .leading(leading)
+            .on_click(move |_, _, cx| {
+                toggle.update(cx, |this, cx| this.toggle_section(key.clone(), cx))
+            })
     }
 }
 

@@ -118,7 +118,7 @@ pub fn restart(id: &str, cx: &mut App) {
 
 /// Extension `id` is removed: its passwords and its choices go.
 pub fn forget(manifest: &Manifest, cx: &mut App) {
-    kept::forget(&manifest.id, &manifest.settings, cx);
+    kept::forget(&manifest.id, cx);
     let id = manifest.id.clone();
     match SettingsStore::update(cx, |settings| {
         settings.extensions.remove(&id);
@@ -128,7 +128,7 @@ pub fn forget(manifest: &Manifest, cx: &mut App) {
     }
 }
 
-/// Drops from the settings any value a manifest declares a password, which belongs in the secret store alone.
+/// Drops from the settings any value a manifest declares a password, a list entry's too, which belongs in the secret store alone.
 pub(super) fn drop_saved_passwords(list: &[Manifest], cx: &mut App) {
     let saved = &SettingsStore::get(cx).extensions;
     let mut found = Vec::new();
@@ -136,20 +136,18 @@ pub(super) fn drop_saved_passwords(list: &[Manifest], cx: &mut App) {
         let Some(choice) = saved.get(&manifest.id) else {
             continue;
         };
-        for field in &manifest.settings {
-            if field.kind == super::fields::Kind::Password && choice.values.contains_key(&field.key)
-            {
-                found.push((manifest.id.clone(), field.key.clone()));
-            }
+        let mut values = choice.values.clone();
+        for key in super::fields::drop_passwords(&manifest.settings, &mut values) {
+            found.push((manifest.id.clone(), key));
         }
     }
     if found.is_empty() {
         return;
     }
     let dropped = SettingsStore::update(cx, |settings| {
-        for (id, key) in &found {
-            if let Some(choice) = settings.extensions.get_mut(id) {
-                choice.values.remove(key);
+        for manifest in list {
+            if let Some(choice) = settings.extensions.get_mut(&manifest.id) {
+                super::fields::drop_passwords(&manifest.settings, &mut choice.values);
             }
         }
     });

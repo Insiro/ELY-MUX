@@ -1,4 +1,4 @@
-//! An extension's own settings as the manifest declares them: a field each, saved on Enter or leaving it once edited; passwords in the secret store.
+//! An extension's own settings as the manifest declares them: a field each, a list entry's too, saved on Enter or leaving it once edited; passwords in the secret store.
 
 use std::collections::HashMap;
 
@@ -6,7 +6,7 @@ use ely_gpui_component::{
     forms::{InputEvent, TextInput},
     i18n::text,
 };
-use gpui::{App, AppContext, Context, Entity, SharedString, Subscription, Window};
+use gpui::{App, AppContext, Context, Entity, Focusable, SharedString, Subscription, Window};
 use serde_json::{Map, Value};
 use zeroize::Zeroizing;
 
@@ -14,19 +14,31 @@ use super::super::SettingsWindow;
 use crate::{
     ext::{
         control,
-        fields::{Field, Kind, fits},
+        fields::{self, Field, Kind, account, entries, fits},
         kept,
         manifest::Manifest,
     },
     settings::SettingsStore,
 };
 
+/// The list entry a field belongs to.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Entry {
+    pub list: String,
+    pub id: String,
+}
+
 /// A typed setting's field, whether it was edited since saved, and why the last edit did not save.
 pub struct Typed {
-    pub(super) key: String,
+    /// Its key, or its account inside a list entry.
+    pub(super) slot: String,
+    key: String,
+    entry: Option<Entry>,
     pub(super) kind: Kind,
     pub(super) input: Entity<TextInput>,
     dirty: bool,
+    /// The saved text it shows, none for a password.
+    shown: String,
     pub(super) refused: Option<SharedString>,
     _typed: Subscription,
 }
@@ -57,19 +69,57 @@ pub(super) fn shown(field: &Field, saved: &Map<String, Value>) -> String {
     }
 }
 
-/// The saved values of `manifest`'s text, number and path settings.
+/// Each setting `fields` declares, a list entry's too, with its slot, its entry and the values it shows from.
+pub(super) type Slot<'a> = (String, &'a Field, Option<Entry>, &'a Map<String, Value>);
+
+/// Every slot of `fields` over `saved`; a malformed list has none.
+pub(super) fn slots<'a>(fields: &'a [Field], saved: &'a Map<String, Value>) -> Vec<Slot<'a>> {
+    let mut found = Vec::new();
+    for field in fields {
+        if field.kind != Kind::List {
+            found.push((field.key.clone(), field, None, saved));
+            continue;
+        }
+        let listed = saved.get(&field.key).and_then(entries).unwrap_or_default();
+        for (id, values) in listed {
+            for sub in &field.fields {
+                let entry = Entry {
+                    list: field.key.clone(),
+                    id: id.to_string(),
+                };
+                found.push((account(&field.key, id, &sub.key), sub, Some(entry), values));
+            }
+        }
+    }
+    found
+}
+
+/// Whether a field of `kind` is a text field of its own.
+fn typed_kind(kind: Kind) -> bool {
+    matches!(kind, Kind::Text | Kind::Number | Kind::Path)
+}
+
+/// `ext`'s saved values.
+pub(super) fn saved_values(ext: &str, cx: &App) -> Map<String, Value> {
+    let saved = SettingsStore::get(cx).extensions.get(ext);
+    saved
+        .map(|choice| choice.values.clone())
+        .unwrap_or_default()
+}
+
+/// The saved values of `manifest`'s text, number, path and list settings.
 fn typed_values(manifest: &Manifest, cx: &App) -> Map<String, Value> {
     let saved = SettingsStore::get(cx).extensions.get(&manifest.id);
     let saved = saved.map(|choice| &choice.values);
     let typed = (manifest.settings.iter())
-        .filter(|field| matches!(field.kind, Kind::Text | Kind::Number | Kind::Path));
+        .filter(|field| typed_kind(field.kind) || field.kind == Kind::List);
     typed
         .filter_map(|field| Some((field.key.clone(), saved?.get(&field.key)?.clone())))
         .collect()
 }
 
 impl SettingsWindow {
-    /// Fields for each extension listed: made again when its declared settings change, its text fields when their saved values change elsewhere; a gone one's go.
+    /// Fields for each extension listed: made again when its declared settings change; a text field kept while edited or unchanged, else made again; a gone one's go.
     pub(in super::super) fn follow_extensions(
         &mut self,
         window: &mut Window,
@@ -88,10 +138,25 @@ impl SettingsWindow {
                 continue;
             }
             let mut typed = Vec::new();
-            for field in &manifest.settings {
-                if matches!(field.kind, Kind::Text | Kind::Number | Kind::Path) {
-                    let value = shown(field, &values);
-                    typed.push(self.typed(&manifest.id, field, value, window, cx));
+            let (mut passwords, mut kept) = (Vec::new(), Vec::new());
+            let old = made
+                .filter(|_| !fresh)
+                .map_or(&[][..], |inputs| &inputs.typed[..]);
+            for (slot, field, entry, from) in slots(&manifest.settings, &values) {
+                match field.kind {
+                    Kind::Password => passwords.push(slot),
+                    kind if typed_kind(kind) => {
+                        let value = shown(field, from);
+                        let same = |t: &Typed| t.slot == slot && (t.dirty || t.shown == value);
+                        if old.iter().any(same) {
+                            kept.push(slot);
+                            continue;
+                        }
+                        let made =
+                            self.typed(&manifest.id, (slot, entry), field, value, window, cx);
+                        typed.push(made);
+                    }
+                    _ => {}
                 }
             }
             let page = &mut self.extensions.fields;
@@ -101,9 +166,17 @@ impl SettingsWindow {
                         "settings: {}'s fields show its saved values again",
                         manifest.id
                     );
-                    inputs.typed.retain(|kept| kept.kind == Kind::Password);
+                    inputs.typed.retain(|typed| match typed.kind {
+                        Kind::Password => passwords.contains(&typed.slot),
+                        _ => kept.contains(&typed.slot),
+                    });
+                    let missing = (passwords.iter())
+                        .any(|slot| !inputs.typed.iter().any(|typed| typed.slot == *slot));
                     inputs.typed.extend(typed);
                     inputs.values = values;
+                    if missing {
+                        self.read_secrets(manifest, cx);
+                    }
                 }
                 None => {
                     let inputs = Inputs {
@@ -117,16 +190,23 @@ impl SettingsWindow {
                 }
             }
         }
+        if let Some((ext, slot)) = self.extensions.focus.take() {
+            match self.typed_mut(&ext, &slot) {
+                Some(typed) => window.focus(&typed.input.focus_handle(cx), cx),
+                None => log::debug!("settings: {ext}'s new entry has no text field to focus"),
+            }
+        }
         let read: Vec<(String, kept::Read)> = self.extensions.fields.read.drain().collect();
         for (id, read) in read {
             self.secrets_read(&id, read, window, cx);
         }
     }
 
-    /// A text field holding `value`, saved on Enter or on leaving it once edited.
+    /// A text field of `slot` holding `value`, saved on Enter or on leaving it once edited.
     fn typed(
         &self,
         ext: &str,
+        (slot, entry): (String, Option<Entry>),
         field: &Field,
         value: String,
         window: &mut Window,
@@ -134,6 +214,7 @@ impl SettingsWindow {
     ) -> Typed {
         let placeholder = field.placeholder.clone().unwrap_or_default();
         let masked = field.kind == Kind::Password;
+        let shown = if masked { String::new() } else { value.clone() };
         let input = cx.new(|cx| {
             let mut input = TextInput::new(window, cx).placeholder(placeholder);
             if masked {
@@ -142,7 +223,7 @@ impl SettingsWindow {
             input.set_text(value, cx);
             input
         });
-        let (ext, key) = (ext.to_string(), field.key.clone());
+        let (ext, key) = (ext.to_string(), slot.clone());
         let _typed = cx.subscribe(&input, move |this, _, event: &InputEvent, cx| match event {
             InputEvent::Changed => {
                 if let Some(typed) = this.typed_mut(&ext, &key) {
@@ -153,10 +234,13 @@ impl SettingsWindow {
             InputEvent::Focus => {}
         });
         Typed {
+            slot,
             key: field.key.clone(),
+            entry,
             kind: field.kind,
             input,
             dirty: false,
+            shown,
             refused: None,
             _typed,
         }
@@ -164,7 +248,8 @@ impl SettingsWindow {
 
     /// Asks the store for `manifest`'s passwords; they come back to the next draw.
     pub(super) fn read_secrets(&mut self, manifest: &Manifest, cx: &mut Context<Self>) {
-        if !manifest.settings.iter().any(|f| f.kind == Kind::Password) {
+        let saved = saved_values(&manifest.id, cx);
+        if fields::accounts(&manifest.settings, &saved).is_empty() {
             return;
         }
         if let Some(inputs) = self.extensions.fields.inputs.get_mut(&manifest.id) {
@@ -200,31 +285,42 @@ impl SettingsWindow {
                 return cx.notify();
             }
         };
-        let made: Vec<Typed> = (fields.iter())
-            .filter(|field| field.kind == Kind::Password)
-            .map(|field| {
-                let value = Zeroizing::new(shown(field, &secrets));
-                self.typed(id, field, value.to_string(), window, cx)
+        let saved = saved_values(id, cx);
+        let editing: Vec<String> = (self.extensions.fields.inputs.get(id).into_iter())
+            .flat_map(|inputs| &inputs.typed)
+            .filter(|typed| typed.kind == Kind::Password && typed.dirty)
+            .map(|typed| typed.slot.clone())
+            .collect();
+        let made: Vec<Typed> = (slots(&fields, &saved).into_iter())
+            .filter(|(slot, field, ..)| field.kind == Kind::Password && !editing.contains(slot))
+            .map(|(slot, field, entry, _)| {
+                let value = secrets
+                    .get(&slot)
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                self.typed(id, (slot, entry), field, value.to_string(), window, cx)
             })
             .collect();
         drop(secrets);
         if let Some(inputs) = self.extensions.fields.inputs.get_mut(id) {
-            inputs.typed.retain(|kept| kept.kind != Kind::Password);
+            inputs
+                .typed
+                .retain(|kept| kept.kind != Kind::Password || kept.dirty);
             inputs.typed.extend(made);
         }
         cx.notify();
     }
 
-    /// Saves the field `key` of `ext` once edited: a password to the store off the main thread, the rest to the settings.
-    pub(super) fn commit(&mut self, ext: &str, key: &str, cx: &mut Context<Self>) {
-        let Some(typed) = self.typed_mut(ext, key).filter(|typed| typed.dirty) else {
+    /// Saves the field `slot` of `ext` once edited: a password to the store off the main thread, the rest to the settings.
+    pub(super) fn commit(&mut self, ext: &str, slot: &str, cx: &mut Context<Self>) {
+        let Some(typed) = self.typed_mut(ext, slot).filter(|typed| typed.dirty) else {
             return;
         };
         let now = Zeroizing::new(typed.input.read(cx).text().to_string());
         let value = match typed.kind {
             Kind::Password => {
                 typed.dirty = false;
-                return self.keep_secret(ext, key, now, cx);
+                return self.keep_secret(ext, slot, now, cx);
             }
             Kind::Number if now.trim().is_empty() => None,
             Kind::Number => match now.trim().parse::<f64>() {
@@ -236,21 +332,28 @@ impl SettingsWindow {
             },
             _ => Some(Value::String(now.to_string())),
         };
-        let refused = put(ext, key, value, cx).err();
+        let refused = match typed.entry.clone() {
+            None => put(ext, &typed.key.clone(), value, cx),
+            Some(entry) => super::list::put_entry(ext, &entry, &typed.key.clone(), value, cx),
+        }
+        .err();
         let saved = crate::ext::find(ext, cx).map(|manifest| typed_values(manifest, cx));
         if let Some(inputs) = self.extensions.fields.inputs.get_mut(ext) {
             inputs.values = saved.unwrap_or_default();
         }
-        if let Some(typed) = self.typed_mut(ext, key) {
+        if let Some(typed) = self.typed_mut(ext, slot) {
             typed.dirty = refused.is_some();
+            if refused.is_none() {
+                typed.shown = now.to_string();
+            }
             typed.refused = refused;
         }
         cx.notify();
     }
 
-    fn typed_mut(&mut self, ext: &str, key: &str) -> Option<&mut Typed> {
+    fn typed_mut(&mut self, ext: &str, slot: &str) -> Option<&mut Typed> {
         let inputs = self.extensions.fields.inputs.get_mut(ext)?;
-        inputs.typed.iter_mut().find(|typed| typed.key == key)
+        inputs.typed.iter_mut().find(|typed| typed.slot == slot)
     }
 
     /// Keeps a password in the store off the main thread, the latest write winning, then tells the extension.

@@ -100,7 +100,7 @@ pub struct Workspace {
     /// The projects the left column lists, in order, and their groups.
     projects: Vec<Project>,
     groups: Vec<sidebar::Group>,
-    /// The extension sections the left column shuts, each `id#place`.
+    /// The extensions and sections the left column shuts, each an id or `id#place`.
     shut: std::collections::HashSet<String>,
     next_project: u64,
     /// When an activation last listed every project's worktrees.

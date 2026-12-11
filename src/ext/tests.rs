@@ -14,6 +14,7 @@ use super::{
 
 #[cfg(unix)]
 mod host;
+mod lists;
 mod settings;
 mod tree;
 
