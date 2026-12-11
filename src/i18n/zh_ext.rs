@@ -62,4 +62,12 @@ pub const MESSAGES: &[(&str, &str)] = &[
         "et.ext.empty_hint",
         "打开它的一个视图，或在主文件夹中打开终端。",
     ),
+    ("et.ext.off", "已停用"),
+    ("et.ext.gone", "未安装"),
+    ("et.ext.lingering", "侧边栏中的遗留条目"),
+    (
+        "et.ext.lingering_hint",
+        "这些扩展已移除或停用，但其条目仍有标签页。",
+    ),
+    ("et.ext.remove_entry_tabs", "移除条目"),
 ];

@@ -59,7 +59,7 @@ impl Workspace {
         let Home::Tree { project, .. } = &tab.home else {
             return None;
         };
-        let project = self.projects.iter().find(|p| p.folder == *project)?;
+        let project = (self.projects.iter()).find(|p| p.ext.is_none() && p.folder == *project)?;
         let choices = view_choices(project, session.viewed.as_deref());
         if choices.is_empty() {
             return None;

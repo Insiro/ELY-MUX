@@ -90,6 +90,11 @@ impl Project {
         }
     }
 
+    /// `home` is one of its own.
+    pub fn holds(&self, home: &Home) -> bool {
+        holds(&self.folder, self.ext.as_ref().map(|e| e.id.as_str()), home)
+    }
+
     /// Its row, whose mark gathers its homes; `open` as it shows its worktrees.
     pub fn row(&self, open: bool) -> Row {
         match &self.ext {
@@ -198,15 +203,24 @@ pub(super) fn children<'a>(
     rows
 }
 
-/// The tabs that live in project `folder`'s homes.
+/// The tabs that live in `project`'s homes.
 pub(super) fn tabs_of<'a>(
     tabs: impl IntoIterator<Item = (TabId, &'a Home)>,
-    folder: &Path,
+    project: &Project,
 ) -> Vec<TabId> {
     tabs.into_iter()
-        .filter(|(_, home)| matches!(home, Home::Tree { project, .. } if project == folder))
+        .filter(|(_, home)| project.holds(home))
         .map(|(id, _)| id)
         .collect()
+}
+
+/// `home` is one of a project's at `folder`, or extension `ext`'s own.
+fn holds(folder: &Path, ext: Option<&str>, home: &Home) -> bool {
+    match (ext, home) {
+        (Some(id), Home::Ext(of)) => id == of,
+        (None, Home::Tree { project, .. }) => project == folder,
+        _ => false,
+    }
 }
 
 impl Workspace {
@@ -406,7 +420,8 @@ impl Workspace {
             return;
         };
         let folder = self.projects[at].folder.clone();
-        let inside = |home: &Home| matches!(home, Home::Tree { project, .. } if *project == folder);
+        let ext = (self.projects[at].ext.as_ref()).map(|ext| ext.id.clone());
+        let inside = |home: &Home| holds(&folder, ext.as_deref(), home);
         let asked = match &self.asking {
             Some(Asking::RenameProject { id: asked, .. } | Asking::RemoveProject { id: asked }) => {
                 *asked == id
@@ -420,7 +435,10 @@ impl Workspace {
         if inside(&self.selected) {
             self.select_home(Home::Others, window, cx);
         }
-        let closing = tabs_of(self.tabs.iter().map(|tab| (tab.id, &tab.home)), &folder);
+        let closing = tabs_of(
+            self.tabs.iter().map(|tab| (tab.id, &tab.home)),
+            &self.projects[at],
+        );
         log::info!(
             "app: project {} removed, {} tabs close",
             folder.display(),

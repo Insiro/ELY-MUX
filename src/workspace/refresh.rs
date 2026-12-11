@@ -69,7 +69,7 @@ impl Workspace {
         let found = self
             .projects
             .iter()
-            .find(|project| project.folder == folder);
+            .find(|project| project.ext.is_none() && project.folder == folder);
         if let Some(id) = found.map(|project| project.id) {
             self.refresh(id, cx);
         }

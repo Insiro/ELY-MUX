@@ -187,13 +187,11 @@ impl Workspace {
             );
         }
         let (projects, dormant, selected) = parts(state, &mut self.next_project);
+        // Entries count as unread until `sync_exts` follows the extensions.
+        self.synced.seen = None;
         self.parked = parked;
         super::parked::cap(&mut self.parked);
-        self.drop_parked(|home| match home {
-            Home::Tree { project, .. } => !projects.iter().any(|kept| kept.folder == *project),
-            Home::Ext(_) => !projects.iter().any(|kept| kept.home() == *home),
-            Home::Others => false,
-        });
+        self.drop_parked(|home| *home != Home::Others && !projects.iter().any(|p| p.holds(home)));
         log::info!(
             "workspace: {} projects and {} homes of saved tabs restored",
             projects.len(),
@@ -225,6 +223,10 @@ impl Workspace {
             self.open((&shell, Vec::new()), start, (home, None), None, window, cx)?;
             pending = self.current_id().map(|id| (id, folder));
         } else {
+            // An extension's home waits for its extension to be read, Others meanwhile.
+            if let Home::Ext(_) = &selected {
+                self.synced.pending = Some(selected.clone());
+            }
             self.select_home(selected, window, cx);
             if self.tabs.is_empty() && self.dormant.is_empty() {
                 self.new_tab(window, cx)?;

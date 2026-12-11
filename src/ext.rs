@@ -72,6 +72,8 @@ pub struct Extensions {
     ended: HashMap<String, Option<String>>,
     /// Settings changes counted per extension, so only the last of a burst is sent.
     changes: HashMap<String, u64>,
+    /// Counts reads, enables and removals, so the sidebar follows only a change.
+    generation: u64,
 }
 
 impl Global for Extensions {}
@@ -100,6 +102,7 @@ pub fn init(cx: &mut App) {
         kept: kept::Kept::new(vault),
         ended: HashMap::new(),
         changes: HashMap::new(),
+        generation: 0,
     });
     control::rediscover(cx);
     cx.spawn(async move |cx| {
@@ -147,6 +150,7 @@ fn found(list: Vec<Manifest>, problems: Vec<String>, cx: &mut App) {
     control::drop_saved_passwords(&list, cx);
     let all = cx.global_mut::<Extensions>();
     all.list = Some(list);
+    all.generation += 1;
     all.problems = problems;
     for view in std::mem::take(&mut all.waiting) {
         let _ = view.update(cx, |view, cx| view.open(cx));
@@ -166,6 +170,12 @@ pub fn wait_for_list(view: WeakEntity<ExtView>, cx: &mut App) {
     if cx.has_global::<Extensions>() {
         cx.global_mut::<Extensions>().waiting.push(view);
     }
+}
+
+/// How many times the extensions read, turned on or off, or went, once read.
+pub fn generation(cx: &App) -> Option<u64> {
+    let all = cx.try_global::<Extensions>()?;
+    all.list.is_some().then_some(all.generation)
 }
 
 /// The extensions the sidebar lists.

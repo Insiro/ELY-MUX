@@ -65,4 +65,12 @@ pub const MESSAGES: &[(&str, &str)] = &[
         "et.ext.empty_hint",
         "Open one of its views, or a terminal in your home folder.",
     ),
+    ("et.ext.off", "Disabled"),
+    ("et.ext.gone", "Not installed"),
+    ("et.ext.lingering", "Left in the sidebar"),
+    (
+        "et.ext.lingering_hint",
+        "These extensions are gone or disabled, and their entries still hold tabs.",
+    ),
+    ("et.ext.remove_entry_tabs", "Remove entry"),
 ];

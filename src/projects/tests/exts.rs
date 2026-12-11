@@ -81,6 +81,14 @@ fn an_entry_that_nests_or_repeats_makes_the_file_unusable() {
         }),
     );
     corrupt(
+        "ws-ext-spaces",
+        &json(|state| {
+            let mut acme = entry("acme", vec![view("acme", "a")]);
+            acme.spaces.push(acme.spaces[0].clone());
+            state.projects.push(acme);
+        }),
+    );
+    corrupt(
         "ws-ext-id",
         &json(|state| state.projects.push(entry(".bad", Vec::new()))),
     );

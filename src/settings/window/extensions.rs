@@ -27,14 +27,15 @@ pub mod fields;
 mod list;
 mod rows;
 
-/// Opens the settings on this page, as an extension's entry asks.
-pub fn open(cx: &mut App) {
+/// Opens the settings on this page, extension `id` first, as its entry asks.
+pub fn open(id: &str, cx: &mut App) {
     super::open_window(cx);
     let open = (cx.windows().into_iter()).find_map(|window| window.downcast::<SettingsWindow>());
     let turned = open.map(|window| {
         window.update(cx, |this, _, cx| {
-            log::info!("settings: open extensions");
+            log::info!("settings: open extensions at {id}");
             this.section = "extensions".into();
+            this.extensions.first = Some(id.to_string());
             cx.notify();
         })
     });
@@ -54,6 +55,8 @@ pub struct Page {
     open: std::collections::HashSet<String>,
     focus: Option<(String, String)>,
     trouble: Option<SharedString>,
+    /// The extension an entry's menu asked for, drawn first.
+    first: Option<String>,
 }
 
 impl SettingsWindow {
@@ -70,7 +73,10 @@ impl SettingsWindow {
             .then(|| Caption::new(text(cx, "et.ext.none", &[])));
         let trouble =
             (self.extensions.trouble.clone()).map(|why| InlineMessage::new(Severity::Danger, why));
-        let sections = list.iter().map(|manifest| self.extension(manifest, cx));
+        let first = self.extensions.first.as_deref();
+        let (asked, rest): (Vec<_>, Vec<_>) =
+            list.iter().partition(|m| Some(m.id.as_str()) == first);
+        let sections = (asked.into_iter().chain(rest)).map(|manifest| self.extension(manifest, cx));
         div()
             .flex()
             .flex_col()
@@ -79,6 +85,7 @@ impl SettingsWindow {
             .children(trouble)
             .children(none)
             .children(sections)
+            .children(lingering(cx))
     }
 
     /// One extension: where it lies, its state, its switch, its buttons, and its settings.
@@ -180,6 +187,35 @@ impl SettingsWindow {
                 .into_any_element(),
         )
     }
+}
+
+/// The entries left in the sidebar with tabs though their extension went or is off, each with Remove entry, which closes their tabs.
+fn lingering(cx: &Context<SettingsWindow>) -> Option<SettingsSection> {
+    let left = crate::workspace::lingering(cx);
+    if left.is_empty() {
+        return None;
+    }
+    let this = cx.entity();
+    let section = SettingsSection::new(text(cx, "et.ext.lingering", &[])).description(text(
+        cx,
+        "et.ext.lingering_hint",
+        &[],
+    ));
+    let rows = left.into_iter().map(|(id, name)| {
+        let this = this.clone();
+        let remove = button(
+            ("ext-entry-remove", &id),
+            text(cx, "et.ext.remove_entry_tabs", &[]),
+            IconName::Trash2,
+        )
+        .on_click(move |_, _, cx| {
+            log::info!("settings: {id}'s entry is removed");
+            crate::workspace::drop_entry(&id, cx);
+            this.update(cx, |_, cx| cx.notify());
+        });
+        SettingsRow::new(name).control(remove)
+    });
+    Some(rows.fold(section, SettingsSection::row))
 }
 
 fn button(id: (&'static str, &str), label: SharedString, icon: IconName) -> Button {

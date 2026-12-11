@@ -39,6 +39,10 @@ pub(super) use groups::{Group, orphan};
 impl Workspace {
     /// Selects `home`, waking its saved tabs, showing the tab it showed last, else nothing.
     pub(super) fn select_home(&mut self, home: Home, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.reachable(&home) {
+            log::info!("app: {home:?} has no row; Others is selected");
+            return self.select_home(Home::Others, window, cx);
+        }
         let woken = self.wake(&home, window, cx);
         match woken.or_else(|| self.shown.get(&home).copied()) {
             Some(id) => self.show(id, window, cx),
@@ -82,7 +86,7 @@ impl Workspace {
     fn members(&self, id: u64) -> impl Iterator<Item = &Project> + Clone {
         (self.projects.iter())
             .filter(move |p| p.group == Some(id))
-            .filter(|p| p.ext.as_ref().is_none_or(|ext| ext.live))
+            .filter(|p| self.row_shown(p))
     }
 
     /// A shut group's mark: its projects' most pressing tab's.

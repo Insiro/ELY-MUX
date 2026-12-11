@@ -3,6 +3,7 @@
 use std::time::Instant;
 
 use ely_gpui_component::{
+    i18n::text,
     layout::Collapsible,
     lists::ListItem,
     menus::ContextMenu,
@@ -47,12 +48,22 @@ impl Workspace {
                 .child(Disclosure::new(("ext-open", id as usize), project.open))
         });
         let icon = manifest.map_or(IconName::Puzzle, |manifest| manifest.icon);
+        let muted = cx.theme().colors.fg_muted;
+        // Shown while it holds tabs though gone or disabled: muted, saying why.
+        let note = (!ext.live).then(|| match manifest {
+            Some(_) => text(cx, "et.ext.off", &[]),
+            None => text(cx, "et.ext.gone", &[]),
+        });
+        let icon = match note {
+            Some(_) => Icon::new(icon).color(muted),
+            None => Icon::new(icon),
+        };
         let leading = div()
             .flex()
             .items_center()
             .gap_1()
             .child(slot(disclosure, cx))
-            .child(Icon::new(icon));
+            .child(icon);
         let (select, chosen) = (workspace.clone(), home.clone());
         let mut item = ListItem::new(("ext", id as usize), project.label())
             .leading(leading)
@@ -60,6 +71,9 @@ impl Workspace {
             .on_click(move |_, window, cx| {
                 select.update(cx, |this, cx| this.select_home(chosen.clone(), window, cx))
             });
+        if let Some(note) = note {
+            item = item.description(note.to_string());
+        }
         if let Some(mark) = self.marks(&project.row(false), now, cx) {
             item = item.trailing(mark);
         }
@@ -74,7 +88,6 @@ impl Workspace {
                 Body::Ext(view) => Some(view.read(cx).view.clone()),
                 _ => None,
             });
-        let muted = cx.theme().colors.fg_muted;
         let rows = sections.iter().enumerate().map(|(at, section)| {
             let title = div()
                 .px_2()

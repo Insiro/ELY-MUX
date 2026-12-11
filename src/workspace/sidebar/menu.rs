@@ -226,19 +226,19 @@ pub(super) fn ext(
         });
     let views =
         (!sections.is_empty()).then(|| MenuItem::submenu(text(cx, "et.ext.open_view", &[]), views));
-    let reloaded = id.to_string();
+    let (reloaded, asked) = (id.to_string(), id.to_string());
     let menu = (views.into_iter())
         .fold(Menu::new(), Menu::item)
         .item(new_terminal(workspace, project.home(), cx))
         .item(
             MenuItem::new(text(cx, "et.ext.reload_extension", &[]))
                 .icon(IconName::RotateCw)
-                .on_click(move |_, cx| crate::ext::control::reload(&reloaded, cx)),
+                .on_click(move |_, cx| crate::ext::control::restart(&reloaded, cx)),
         )
         .item(
             MenuItem::new(text(cx, "et.ext.settings", &[]))
                 .icon(IconName::Settings)
-                .on_click(|_, cx| crate::settings::window::extensions::open(cx)),
+                .on_click(move |_, cx| crate::settings::window::extensions::open(&asked, cx)),
         );
     let grouped: Vec<MenuItem> = grouping(workspace, (project, groups), false, cx).collect();
     match grouped.is_empty() {

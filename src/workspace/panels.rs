@@ -139,8 +139,7 @@ impl Workspace {
         let kept = (self.panels.iter())
             .map(|(home, panel)| (home, panel.tab, panel.preview.as_ref().map(path)));
         let projects = |home: &Home| match home {
-            Home::Tree { project, .. } => self.projects.iter().any(|p| p.folder == *project),
-            Home::Ext(_) => self.projects.iter().any(|p| p.home() == *home),
+            Home::Tree { .. } | Home::Ext(_) => self.projects.iter().any(|p| p.holds(home)),
             Home::Others => true,
         };
         let mut saved: Vec<SavedPanel> = std::iter::once(current)

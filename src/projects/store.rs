@@ -261,10 +261,16 @@ impl State {
         if project.parent.is_some() || holds {
             return Err(format!("extension `{id}` nests with a project"));
         }
+        if project.spaces.len() > 1 {
+            return Err(format!(
+                "extension `{id}` keeps {} tab lists",
+                project.spaces.len()
+            ));
+        }
         Ok(())
     }
 
-    /// Moves each extension tab kept in a project's or Others' home, as builds before 2026-12-11 kept them, into its extension's entry, made last with `folder`'s folder where none stands; a view twice in one entry keeps its first tab. How many moved.
+    /// Moves extension tabs from older homes into their entries, made last as needed; how many.
     pub fn migrate_ext(&mut self, folder: impl Fn(&str) -> PathBuf) -> usize {
         let mut moved: Vec<SavedTab> = Vec::new();
         let plain = self.projects.iter_mut().filter(|p| p.extension.is_none());
@@ -315,8 +321,9 @@ impl State {
             }
             let tabs = &mut entry.spaces[0].tabs;
             let twin = |t: &SavedTab| matches!(t, SavedTab::Ext { extension: e, view: v, .. } if e == extension && v == view);
-            if !tabs.iter().any(twin) {
-                tabs.push(tab);
+            match tabs.iter().any(twin) {
+                true => log::info!("workspace: a second tab of view {view} of {extension} dropped"),
+                false => tabs.push(tab),
             }
         }
         for project in &mut self.projects {

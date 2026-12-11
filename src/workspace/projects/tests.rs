@@ -110,7 +110,26 @@ fn removing_a_project_closes_only_its_tabs() {
         .iter()
         .enumerate()
         .map(|(at, home)| (TabId(at as u64), home));
-    assert_eq!(tabs_of(tabs, Path::new("/p/app")), [TabId(0), TabId(2)]);
+    assert_eq!(
+        tabs_of(tabs.clone(), &project(Trees::Plain)),
+        [TabId(0), TabId(2)]
+    );
+    let mut acme = project(Trees::Plain);
+    acme.ext = Some(Ext {
+        id: "acme".into(),
+        name: "Acme".into(),
+        live: true,
+    });
+    let ext = [Home::Ext("acme".into()), Home::Ext("beta".into())];
+    let ext = ext
+        .iter()
+        .enumerate()
+        .map(|(at, home)| (TabId(at as u64), home));
+    assert_eq!(tabs_of(ext, &acme), [TabId(0)]);
+    assert!(
+        tabs_of(tabs, &acme).is_empty(),
+        "an entry holds no project's tabs"
+    );
 }
 
 #[test]

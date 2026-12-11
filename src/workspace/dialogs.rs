@@ -180,10 +180,7 @@ impl Workspace {
             Asking::RemoveProject { id } => {
                 let id = *id;
                 let project = self.project(id)?;
-                let open = tabs_of(
-                    self.tabs.iter().map(|tab| (tab.id, &tab.home)),
-                    &project.folder,
-                );
+                let open = tabs_of(self.tabs.iter().map(|tab| (tab.id, &tab.home)), project);
                 let label = project.label();
                 let title = text(cx, "et.projects.remove_title", &[("name", &label)]);
                 let message = match open.len() {

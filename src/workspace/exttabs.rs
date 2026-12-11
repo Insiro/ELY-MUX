@@ -1,6 +1,4 @@
-//! Extension tabs: a view opened once in its extension's home, the entries kept in step with the extensions found, and their ⋯ menu.
-
-use std::path::PathBuf;
+//! Extension tabs: a view opened once in its extension's home, the home with none, and their ⋯ menu.
 
 use ely_gpui_component::{
     buttons::{Button, ButtonVariant},
@@ -15,7 +13,7 @@ use gpui::{
 
 use super::{
     Workspace,
-    projects::{Ext, Listing, Project, Trees, notice},
+    projects::notice,
     tabs::{Body, Tab},
 };
 use crate::{
@@ -42,6 +40,9 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let home = Home::Ext(ext.clone());
+        if !self.reachable(&home) {
+            return log::info!("app: {ext} has no row; view {view} stays shut");
+        }
         if self.selected != home {
             self.select_home(home.clone(), window, cx);
         }
@@ -95,71 +96,6 @@ impl Workspace {
             body: Body::Ext(shown),
         });
         id
-    }
-
-    /// Keeps the entries in step with the extensions read: each found gets one, last, and shows while enabled; one missing or disabled hides, its tabs kept, and stops being selected.
-    pub(super) fn sync_exts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !crate::ext::discovered(cx) {
-            return;
-        }
-        let found: Vec<(String, String, PathBuf, bool)> = (crate::ext::list(cx).iter())
-            .map(|m| {
-                let on = crate::ext::control::enabled(&m.id, cx);
-                (m.id.clone(), m.name.clone(), m.folder.clone(), on)
-            })
-            .collect();
-        let mut added = false;
-        for (id, name, folder, _) in &found {
-            let known = (self.projects.iter()).any(|p| p.ext.as_ref().is_some_and(|e| e.id == *id));
-            if known {
-                continue;
-            }
-            log::info!("app: extension {id} gets an entry in the left column");
-            let ext = Ext {
-                id: id.clone(),
-                name: name.clone(),
-                live: false,
-            };
-            self.projects.push(Project {
-                id: self.next_project,
-                folder: folder.clone(),
-                name: None,
-                open: true,
-                trees: Trees::Plain,
-                listing: Listing::default(),
-                group: None,
-                parent: None,
-                show_trees: false,
-                ext: Some(ext),
-            });
-            self.next_project += 1;
-            added = true;
-        }
-        let mut turned = false;
-        for ext in self.projects.iter_mut().filter_map(|p| p.ext.as_mut()) {
-            let now = found.iter().find(|(id, ..)| *id == ext.id);
-            if let Some((_, name, ..)) = now {
-                ext.name.clone_from(name);
-            }
-            let live = now.is_some_and(|(.., on)| *on);
-            if ext.live != live {
-                log::info!("app: extension {}'s entry shows: {live}", ext.id);
-                ext.live = live;
-                turned = true;
-            }
-        }
-        let selected = &self.selected;
-        let hidden = |p: &Project| p.home() == *selected && p.ext.as_ref().is_some_and(|e| !e.live);
-        if self.projects.iter().any(hidden) {
-            log::info!("app: the selected extension hides; Others is selected");
-            self.select_home(Home::Others, window, cx);
-        }
-        if added {
-            self.dirty(cx);
-        }
-        if added || turned {
-            cx.notify();
-        }
     }
 }
 
