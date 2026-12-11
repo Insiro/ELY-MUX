@@ -133,10 +133,24 @@ pub fn write(
     .detach();
 }
 
-/// Forgets every password of `ext`, as it is removed.
-pub fn forget(ext: &str, fields: &[Field], cx: &mut App) {
-    let all = accounts(ext, fields, cx);
-    forget_accounts(ext, all, cx);
+/// Forgets every secret `ext` holds, whatever the manifest declares now, as it is removed.
+pub fn forget(ext: &str, cx: &mut App) {
+    if !cx.has_global::<Extensions>() {
+        return log::error!("ext: {ext}'s secrets stay: extensions did not start");
+    }
+    let kept = &mut cx.global_mut::<Extensions>().kept;
+    *kept.epochs.entry(ext.to_string()).or_default() += 1;
+    let (vault, lock, named) = (kept.vault.clone(), kept.lock.clone(), ext.to_string());
+    let forgetting = cx.background_executor().spawn(async move {
+        let _held = lock.lock().unwrap_or_else(|poison| poison.into_inner());
+        vault.forget(&named)
+    });
+    let ext = ext.to_string();
+    cx.spawn(async move |_| match forgetting.await {
+        Ok(()) => log::info!("ext: {ext}'s secrets are forgotten"),
+        Err(error) => log::error!("ext: {ext}'s secrets stay: {error:#}"),
+    })
+    .detach();
 }
 
 /// Forgets `ext`'s secrets under `accounts`, off the main thread.

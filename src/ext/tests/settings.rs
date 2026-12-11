@@ -118,7 +118,7 @@ fn extension_choices_round_trip_and_an_old_file_loads() {
     );
     named(
         r#"{"extensions": {"logs": {"values": {"k": [1]}}}}"#,
-        "no string",
+        "k[0] is no object",
     );
     let enabled: ExtChoice = serde_json::from_str("{}").expect("an empty choice");
     assert!(enabled.enabled, "an extension is on unless turned off");

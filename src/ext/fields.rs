@@ -1,6 +1,6 @@
 //! An extension's settings as its manifest declares them, and their values with the defaults.
 
-use anyhow::ensure;
+use anyhow::{bail, ensure};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
@@ -35,6 +35,15 @@ pub struct Field {
     pub item_label: Option<String>,
     /// A list's fields.
     pub fields: Vec<Field>,
+    /// A list field's condition to show in its entry's card.
+    pub when: Option<When>,
+}
+
+/// A list field shown only while a select of its entry holds one of `is`.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct When {
+    pub field: String,
+    pub is: Vec<String>,
 }
 
 /// A setting as the manifest writes it.
@@ -57,6 +66,8 @@ pub struct RawField {
     item_label: Option<String>,
     #[serde(default)]
     fields: Vec<RawField>,
+    #[serde(default)]
+    when: Option<When>,
 }
 
 #[derive(Deserialize)]
@@ -97,6 +108,10 @@ fn parse_in(raw: Vec<RawField>, inside: Option<&str>) -> anyhow::Result<Vec<Fiel
             "setting {key} is declared twice"
         );
         ensure!(!field.label.trim().is_empty(), "setting {key} has no label");
+        ensure!(
+            inside.is_some() || field.when.is_none(),
+            "setting {key} has a when, which only a list's field may"
+        );
         let options: Vec<(String, String)> = (field.options.into_iter())
             .map(|option| {
                 let label = option.label.unwrap_or_else(|| option.value.clone());
@@ -147,6 +162,7 @@ fn parse_in(raw: Vec<RawField>, inside: Option<&str>) -> anyhow::Result<Vec<Fiel
             group: field.group.filter(|group| !group.trim().is_empty()),
             item_label: field.item_label,
             fields: listed,
+            when: field.when,
         };
         ensure!(
             made.kind != Kind::Password || made.default.is_none(),
@@ -160,7 +176,47 @@ fn parse_in(raw: Vec<RawField>, inside: Option<&str>) -> anyhow::Result<Vec<Fiel
         }
         fields.push(made);
     }
+    if let Some(list) = inside {
+        for field in &fields {
+            conditioned(list, field, &fields)?;
+        }
+    }
     Ok(fields)
+}
+
+/// Checks `field`'s `when` among its list's `fields`: another select of them, and values among its options.
+fn conditioned(list: &str, field: &Field, fields: &[Field]) -> anyhow::Result<()> {
+    let Some(when) = &field.when else {
+        return Ok(());
+    };
+    let key = format!("{list}.{}", field.key);
+    let target = fields.iter().find(|other| other.key == when.field);
+    let Some(target) = target.filter(|t| t.kind == Kind::Select && t.key != field.key) else {
+        bail!("setting {key}'s when names no other select of its list");
+    };
+    ensure!(!when.is.is_empty(), "setting {key}'s when lists no value");
+    for value in &when.is {
+        ensure!(
+            target.options.iter().any(|(option, _)| option == value),
+            "setting {key}'s when names {value:?}, no option of {}",
+            target.key
+        );
+    }
+    Ok(())
+}
+
+/// Whether list field `field` shows in an entry holding `values`, among its list's `fields`.
+pub fn shows(field: &Field, fields: &[Field], values: &Map<String, Value>) -> bool {
+    let Some(when) = &field.when else {
+        return true;
+    };
+    let target = fields.iter().find(|other| other.key == when.field);
+    let chosen = target.and_then(|target| {
+        (values.get(&target.key).filter(|value| fits(target, value)))
+            .or(target.default.as_ref())
+            .and_then(Value::as_str)
+    });
+    chosen.is_some_and(|chosen| when.is.iter().any(|value| value == chosen))
 }
 
 /// Whether `value` suits `field`: a string, a finite number, a boolean, or one of a select's values.
@@ -188,7 +244,7 @@ pub fn blank(kind: Kind) -> Value {
 
 /// Where the secret store keeps the password `field` of `list`'s entry `id`.
 pub fn account(list: &str, id: &str, field: &str) -> String {
-    format!("{list}.{id}.{field}")
+    format!("{list}/{id}/{field}")
 }
 
 /// A list's entries with their ids, or none when it is malformed: no array, an entry no object, or an id missing, unsound or twice.

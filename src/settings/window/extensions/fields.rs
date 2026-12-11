@@ -37,6 +37,8 @@ pub struct Typed {
     pub(super) kind: Kind,
     pub(super) input: Entity<TextInput>,
     dirty: bool,
+    /// The saved text it shows, none for a password.
+    shown: String,
     pub(super) refused: Option<SharedString>,
     _typed: Subscription,
 }
@@ -117,7 +119,7 @@ fn typed_values(manifest: &Manifest, cx: &App) -> Map<String, Value> {
 }
 
 impl SettingsWindow {
-    /// Fields for each extension listed: made again when its declared settings change, its text fields when their saved values change elsewhere; a gone one's go.
+    /// Fields for each extension listed: made again when its declared settings change; a text field kept while edited or unchanged, else made again; a gone one's go.
     pub(in super::super) fn follow_extensions(
         &mut self,
         window: &mut Window,
@@ -136,12 +138,20 @@ impl SettingsWindow {
                 continue;
             }
             let mut typed = Vec::new();
-            let mut passwords = Vec::new();
+            let (mut passwords, mut kept) = (Vec::new(), Vec::new());
+            let old = made
+                .filter(|_| !fresh)
+                .map_or(&[][..], |inputs| &inputs.typed[..]);
             for (slot, field, entry, from) in slots(&manifest.settings, &values) {
                 match field.kind {
                     Kind::Password => passwords.push(slot),
                     kind if typed_kind(kind) => {
                         let value = shown(field, from);
+                        let same = |t: &Typed| t.slot == slot && (t.dirty || t.shown == value);
+                        if old.iter().any(same) {
+                            kept.push(slot);
+                            continue;
+                        }
                         let made =
                             self.typed(&manifest.id, (slot, entry), field, value, window, cx);
                         typed.push(made);
@@ -156,10 +166,10 @@ impl SettingsWindow {
                         "settings: {}'s fields show its saved values again",
                         manifest.id
                     );
-                    let kept = |typed: &Typed| typed.kind == Kind::Password;
-                    inputs
-                        .typed
-                        .retain(|typed| kept(typed) && passwords.contains(&typed.slot));
+                    inputs.typed.retain(|typed| match typed.kind {
+                        Kind::Password => passwords.contains(&typed.slot),
+                        _ => kept.contains(&typed.slot),
+                    });
                     let missing = (passwords.iter())
                         .any(|slot| !inputs.typed.iter().any(|typed| typed.slot == *slot));
                     inputs.typed.extend(typed);
@@ -204,6 +214,7 @@ impl SettingsWindow {
     ) -> Typed {
         let placeholder = field.placeholder.clone().unwrap_or_default();
         let masked = field.kind == Kind::Password;
+        let shown = if masked { String::new() } else { value.clone() };
         let input = cx.new(|cx| {
             let mut input = TextInput::new(window, cx).placeholder(placeholder);
             if masked {
@@ -229,6 +240,7 @@ impl SettingsWindow {
             kind: field.kind,
             input,
             dirty: false,
+            shown,
             refused: None,
             _typed,
         }
@@ -331,6 +343,9 @@ impl SettingsWindow {
         }
         if let Some(typed) = self.typed_mut(ext, slot) {
             typed.dirty = refused.is_some();
+            if refused.is_none() {
+                typed.shown = now.to_string();
+            }
             typed.refused = refused;
         }
         cx.notify();

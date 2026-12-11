@@ -118,7 +118,7 @@ pub fn restart(id: &str, cx: &mut App) {
 
 /// Extension `id` is removed: its passwords and its choices go.
 pub fn forget(manifest: &Manifest, cx: &mut App) {
-    kept::forget(&manifest.id, &manifest.settings, cx);
+    kept::forget(&manifest.id, cx);
     let id = manifest.id.clone();
     match SettingsStore::update(cx, |settings| {
         settings.extensions.remove(&id);

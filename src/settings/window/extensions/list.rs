@@ -21,7 +21,7 @@ use super::{
 };
 use crate::{
     ext::{
-        fields::{Field, Kind, account, entries, entry_accounts},
+        fields::{Field, Kind, account, entries, entry_accounts, shows},
         kept,
         manifest::Manifest,
     },
@@ -42,7 +42,7 @@ fn card(ext: &str, list: &str, id: &str) -> String {
     format!("{ext}/{list}/{id}")
 }
 
-/// Saves `ext`'s list `list` after `change`, which says whether it found what it changes; a malformed list starts empty.
+/// Saves `ext`'s list `list` after `change`, which says whether it found what it changes; a malformed list is refused.
 fn edit(
     ext: &str,
     list: &str,
@@ -52,12 +52,16 @@ fn edit(
     let saved = SettingsStore::get(cx).extensions.get(ext);
     let saved = saved.and_then(|choice| choice.values.get(list));
     let mut listed = match saved {
-        Some(value) if entries(value).is_some() => value.as_array().cloned().unwrap_or_default(),
-        Some(_) => {
-            log::warn!("settings: {ext}'s {list} is malformed; it starts empty");
-            Vec::new()
-        }
         None => Vec::new(),
+        Some(value) => match (entries(value), value.as_array()) {
+            (Some(_), Some(listed)) => listed.clone(),
+            _ => {
+                log::error!("settings: {ext}'s {list} is malformed; it is not edited");
+                return Err(
+                    format!("settings: {ext}'s {list} is malformed in settings.json").into(),
+                );
+            }
+        },
     };
     if !change(&mut listed) {
         return Err(format!("settings: {ext}'s {list} no longer holds that entry").into());
@@ -147,7 +151,7 @@ impl SettingsWindow {
             .filter(|title| !title.trim().is_empty())
             .map(|title| SharedString::from(title.to_string()))
             .unwrap_or_else(|| text(cx, "et.ext.untitled", &[]));
-        let name = format!("ext-{}", account(&ext, &field.key, id));
+        let name = format!("ext-{key}");
         let this = cx.entity();
         let toggled = key.clone();
         let opener = div()
@@ -212,7 +216,8 @@ impl SettingsWindow {
             list: field.key.clone(),
             id: id.to_string(),
         };
-        let rows = field.fields.iter().map(|sub| {
+        let shown = (field.fields.iter()).filter(|sub| shows(sub, &field.fields, values));
+        let rows = shown.map(|sub| {
             let control = self.control(manifest, inputs, sub, values, Some(&entry), cx);
             let mut row = SettingsRow::new(sub.label.clone()).control(control);
             if let Some(help) = &sub.help {

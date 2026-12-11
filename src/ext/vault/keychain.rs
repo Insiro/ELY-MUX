@@ -49,8 +49,8 @@ fn service(ext: &str) -> String {
     format!("{} extension {ext}", crate::identity::NAME)
 }
 
-/// The item's class, service and account, with `more`.
-fn query(ext: &str, key: &str, more: &[(CFType, CFType)]) -> CFDictionary<CFType, CFType> {
+/// The items' class and service, the account `key` if any, with `more`.
+fn query(ext: &str, key: Option<&str>, more: &[(CFType, CFType)]) -> CFDictionary<CFType, CFType> {
     let service = service(ext);
     // SAFETY: the constants are Security's own, read after the framework links.
     let mut pairs = unsafe {
@@ -60,9 +60,13 @@ fn query(ext: &str, key: &str, more: &[(CFType, CFType)]) -> CFDictionary<CFType
                 constant(kSecAttrService),
                 CFString::new(&service).as_CFType(),
             ),
-            (constant(kSecAttrAccount), CFString::new(key).as_CFType()),
         ]
     };
+    if let Some(key) = key {
+        // SAFETY: the constant is Security's own.
+        let account = unsafe { constant(kSecAttrAccount) };
+        pairs.push((account, CFString::new(key).as_CFType()));
+    }
     pairs.extend(more.iter().cloned());
     CFDictionary::from_CFType_pairs(&pairs)
 }
@@ -79,7 +83,7 @@ impl Vault for Keychain {
                 (constant(kSecMatchLimit), constant(kSecMatchLimitOne)),
             ]
         };
-        let asked = query(ext, key, &more);
+        let asked = query(ext, Some(key), &more);
         let mut found: CFTypeRef = std::ptr::null();
         // SAFETY: a valid dictionary, and a place for the one result.
         let status = unsafe { SecItemCopyMatching(asked.as_concrete_TypeRef(), &mut found) };
@@ -99,7 +103,7 @@ impl Vault for Keychain {
     }
 
     fn write(&self, ext: &str, key: &str, value: &str) -> anyhow::Result<()> {
-        let item = query(ext, key, &[]);
+        let item = query(ext, Some(key), &[]);
         if value.is_empty() {
             // SAFETY: a valid dictionary.
             let status = unsafe { SecItemDelete(item.as_concrete_TypeRef()) };
@@ -133,7 +137,7 @@ impl Vault for Keychain {
                     ),
                 ]
             };
-            let added = query(ext, key, &more);
+            let added = query(ext, Some(key), &more);
             // SAFETY: a valid dictionary; no result is asked.
             status = unsafe { SecItemAdd(added.as_concrete_TypeRef(), std::ptr::null_mut()) };
         }
@@ -141,6 +145,17 @@ impl Vault for Keychain {
             bail!("ext: {ext}'s Keychain item {key} is not kept, status {status}");
         }
         log::info!("ext: {ext}'s secret {key} is kept in the Keychain");
+        Ok(())
+    }
+
+    fn forget(&self, ext: &str) -> anyhow::Result<()> {
+        let items = query(ext, None, &[]);
+        // SAFETY: a valid dictionary; a generic password's delete takes every match.
+        let status = unsafe { SecItemDelete(items.as_concrete_TypeRef()) };
+        if status != SUCCESS && status != NOT_FOUND {
+            bail!("ext: {ext}'s Keychain items are not removed, status {status}");
+        }
+        log::info!("ext: {ext}'s Keychain items are forgotten");
         Ok(())
     }
 }
