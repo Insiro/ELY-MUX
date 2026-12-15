@@ -1,8 +1,15 @@
 //! An archive's listings through the system's tar or unzip, read before anything unpacks: names, types and sizes.
 
-use std::{path::Path, process::Command};
+use std::{
+    fs,
+    io::Read as _,
+    path::Path,
+    process::{Command, Stdio},
+    thread,
+    time::Duration,
+};
 
-use anyhow::{Context as _, ensure};
+use anyhow::{Context as _, bail, ensure};
 
 use super::{Kind, MOST_ENTRIES, MOST_UNPACKED};
 
@@ -22,7 +29,7 @@ impl Kind {
     pub(super) fn detail(self, archive: &Path) -> Command {
         match self.zip_by_unzip() {
             true => tool("unzip", &["-Z"], archive),
-            false => tool("tar", &["-tvf"], archive),
+            false => tool("tar", &["--numeric-owner", "-tvf"], archive),
         }
     }
 
@@ -61,6 +68,55 @@ pub(super) fn run(mut command: Command) -> anyhow::Result<String> {
         String::from_utf8_lossy(&output.stderr).trim()
     );
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// Runs an extraction while watching what it writes, killed once `into` holds more than 1 GiB, as a zip whose directory lies would.
+pub(super) fn watched(mut command: Command, into: &Path) -> anyhow::Result<()> {
+    let program = command.get_program().to_string_lossy().into_owned();
+    let mut child = (command.stdout(Stdio::null()).stderr(Stdio::piped()).spawn())
+        .with_context(|| format!("ext: {program} did not start"))?;
+    let mut stderr = child.stderr.take().context("ext: no stderr to read")?;
+    let said = thread::spawn(move || {
+        let mut text = String::new();
+        let _ = stderr.read_to_string(&mut text);
+        text
+    });
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if held(into) > MOST_UNPACKED {
+            let _ = child.kill();
+            let _ = child.wait();
+            bail!("ext: the archive unpacked past {MOST_UNPACKED} bytes; {program} is stopped");
+        }
+        thread::sleep(Duration::from_millis(200));
+    };
+    let said = said.join().unwrap_or_default();
+    ensure!(
+        status.success(),
+        "ext: {program} failed, {status}: {}",
+        said.trim()
+    );
+    Ok(())
+}
+
+/// The bytes `folder`'s files hold now, links not followed; what does not read counts none.
+pub fn held(folder: &Path) -> u64 {
+    let (mut bytes, mut stack) = (0u64, vec![folder.to_path_buf()]);
+    while let Some(folder) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&folder) else {
+            continue;
+        };
+        for entry in entries.filter_map(Result::ok) {
+            match entry.path().symlink_metadata() {
+                Ok(meta) if meta.is_dir() => stack.push(entry.path()),
+                Ok(meta) => bytes = bytes.saturating_add(meta.len()),
+                Err(_) => {}
+            }
+        }
+    }
+    bytes
 }
 
 /// Every entry's name stays inside: none absolute, with a `:`, climbing with `..` or, on Windows, a device's name; 20,000 at most.
@@ -110,7 +166,7 @@ pub fn check_detail(kind: Kind, listing: &str) -> anyhow::Result<u64> {
     Ok(bytes)
 }
 
-/// A file's size in its verbose line: unzip's fourth field, GNU tar's third after `owner/group`, bsdtar's fifth.
+/// A file's size in its verbose line, owners numeric so none holds a space: unzip's fourth field, GNU tar's third after `uid/gid`, bsdtar's fifth.
 fn size(kind: Kind, line: &str) -> anyhow::Result<u64> {
     let fields: Vec<&str> = line.split_whitespace().collect();
     let at = match kind.zip_by_unzip() {

@@ -1,5 +1,6 @@
 //! Install from archive…: a zip or tar.gz unpacked off the main thread, placed as a new extension, or after a question in place of its earlier archive.
 
+use anyhow::Context as _;
 use ely_gpui_component::{
     buttons::{Button, ButtonVariant},
     i18n::text,
@@ -149,12 +150,16 @@ fn place(
     };
     let id = unpacked.manifest.id.clone();
     let placing = cx.background_executor().spawn(async move {
-        let placed = control::left(exit).and_then(|()| unpack::place(unpacked));
-        (placed, discover(&root))
+        let gone = control::left(exit);
+        let gone_ok = gone.is_ok();
+        let placed = gone
+            .context("it stays stopped; Reload starts it once its process is gone")
+            .and_then(|()| unpack::place(unpacked));
+        (placed, gone_ok, discover(&root))
     });
     let this = this.clone();
     cx.spawn(async move |cx| {
-        let (placed, read) = placing.await;
+        let (placed, gone, read) = placing.await;
         cx.update(|cx| match placed {
             Ok(_) => {
                 control::installed(&id, busy, read, cx);
@@ -164,7 +169,7 @@ fn place(
                 });
             }
             Err(error) => {
-                if busy {
+                if busy && gone {
                     control::restart(&id, cx);
                 }
                 failed(&this, error, cx);

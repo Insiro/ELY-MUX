@@ -224,6 +224,11 @@ fn a_listing_that_unpacks_past_a_gib_is_refused() {
         "GNU tar's sizes"
     );
     let unreadable = "-rw-r--r-- 0 u g many Dec 1 ./a\n";
+    let spaced = "-rw-r--r-- 0 John Doe staff 999999999999 Dec 1 ./a\n";
+    assert!(
+        unpack::check_detail(Kind::TarGz, spaced).is_err(),
+        "a spaced owner reads no size"
+    );
     assert!(
         unpack::check_detail(Kind::TarGz, unreadable).is_err(),
         "no size, no install"
@@ -293,6 +298,39 @@ fn stale_scratch_folders_are_swept_and_never_read() {
     extension(&root.join(".remove-1-2/logs"), "logs", "1.0.0");
     let (found, problems) = discover(&root);
     assert!(found.is_empty() && problems.is_empty(), "{problems:?}");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("a clock")
+        .as_nanos();
+    let live = format!(".unpack-{}-{now}", std::process::id());
+    fs::create_dir_all(root.join(&live)).expect("a live scratch");
     unpack::sweep(&root);
-    assert!(scratch_left(&root).is_empty());
+    assert_eq!(
+        scratch_left(&root),
+        vec![live],
+        "a live run's scratch stays"
+    );
+}
+
+#[test]
+fn a_stranded_old_folder_is_put_back_only_where_nothing_stands() {
+    let temp = Temp::new("archive-stranded");
+    let root = temp.0.join("extensions");
+    extension(&root.join(".stranded-logs-5/old"), "logs", "1.0.0");
+    extension(&root.join(".stranded-taken-6/old"), "taken", "1.0.0");
+    extension(&root.join("taken"), "taken", "2.0.0");
+    unpack::sweep(&root);
+    assert_eq!(
+        fs::read_to_string(root.join("logs/dist/main.js")).expect("back"),
+        "1.0.0"
+    );
+    assert_eq!(
+        scratch_left(&root),
+        vec![".stranded-taken-6".to_string()],
+        "a taken id keeps it"
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("taken/dist/main.js")).expect("kept"),
+        "2.0.0"
+    );
 }

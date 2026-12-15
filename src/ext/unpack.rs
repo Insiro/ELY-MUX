@@ -4,7 +4,6 @@ use std::{
     fs,
     io::{self, ErrorKind, Read as _},
     path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 use anyhow::{Context as _, bail, ensure};
@@ -13,9 +12,11 @@ use serde_json::Value;
 use super::manifest::{self, Manifest, parse};
 
 mod listing;
+mod sweep;
 
 use listing::run;
 pub use listing::{check_detail, check_names};
+pub use sweep::sweep;
 
 /// The file an archive's install leaves in its folder, which marks it as ELY's to replace or delete.
 pub const MARK: &str = ".ely-archive";
@@ -106,7 +107,7 @@ pub fn unpack(root: &Path, archive: &Path) -> anyhow::Result<Unpacked> {
     log::info!("ext: the archive lists {bytes} bytes of files, none a link");
     let into = scratch.0.join("x");
     fs::create_dir(&into).with_context(|| format!("ext: cannot create {}", into.display()))?;
-    run(kind.extract(&copy, &into))?;
+    listing::watched(kind.extract(&copy, &into), &into)?;
     log::info!(
         "ext: {} is unpacked into {}",
         archive.display(),
@@ -182,8 +183,11 @@ pub fn place(unpacked: Unpacked) -> anyhow::Result<Manifest> {
             let old = scratch.0.join("old");
             if let Err(error) = swap(&target, &folder, &old, |from, to| fs::rename(from, to)) {
                 if let Swap::Stranded(_) = &error {
-                    let kept = scratch.keep();
-                    log::error!("ext: {id}'s old folder stays in {}", kept.display());
+                    let kept = sweep::strand(scratch.keep(), root, id).join("old");
+                    log::error!("ext: {id}'s old folder stays at {}", kept.display());
+                    return Err(anyhow::Error::from(error)).with_context(|| {
+                        format!("ext: the old {id} is kept at {}", kept.display())
+                    });
                 }
                 return Err(error.into());
             }
@@ -253,23 +257,6 @@ pub fn delete(root: &Path, id: &str) -> anyhow::Result<PathBuf> {
     Ok(folder)
 }
 
-/// Deletes the scratch folders a run left behind; only at start, when none is in use.
-pub fn sweep(root: &Path) {
-    let Ok(entries) = fs::read_dir(root) else {
-        return;
-    };
-    for entry in entries.filter_map(Result::ok) {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if !(name.starts_with(".unpack-") || name.starts_with(".remove-")) {
-            continue;
-        }
-        match fs::remove_dir_all(entry.path()) {
-            Ok(()) => log::info!("ext: a stale {name} is deleted"),
-            Err(error) => log::error!("ext: a stale {name} stays: {error}"),
-        }
-    }
-}
-
 /// Whether `folder` was installed from an archive: a real folder holding the mark.
 pub fn archived(folder: &Path) -> bool {
     let real = fs::symlink_metadata(folder).is_ok_and(|meta| meta.is_dir());
@@ -313,8 +300,7 @@ fn before(target: &Path) -> anyhow::Result<Before> {
 
 /// A fresh hidden folder in `root`, which no discovery reads as an extension.
 fn scratch(root: &Path, what: &str) -> anyhow::Result<Scratch> {
-    let nanos = (SystemTime::now().duration_since(UNIX_EPOCH)).map_or(0, |d| d.as_nanos());
-    let path = root.join(format!(".{what}-{}-{nanos}", std::process::id()));
+    let path = root.join(format!(".{what}-{}-{}", std::process::id(), sweep::nanos()));
     fs::create_dir(&path).with_context(|| format!("ext: cannot create {}", path.display()))?;
     Ok(Scratch(path))
 }

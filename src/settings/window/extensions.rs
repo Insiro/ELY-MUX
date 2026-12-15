@@ -1,5 +1,6 @@
 //! Settings › Extensions: each extension found, its state and switch, Reload, Open folder and Remove, its own settings, Add extension… and Install from archive….
 
+use anyhow::Context as _;
 use ely_gpui_component::{
     buttons::{Button, ButtonVariant},
     feedback::InlineMessage,
@@ -282,7 +283,7 @@ fn remove(this: &Entity<SettingsWindow>, id: String, cx: &mut App) {
     let this = this.clone();
     let (_, exit) = control::halt_for_folder(&id, "it is removed", cx);
     let removing = cx.background_executor().spawn(async move {
-        control::left(exit)?;
+        control::left(exit).context("it stays stopped; Reload starts it")?;
         install::remove(&root, &id)
     });
     cx.spawn(async move |cx| {

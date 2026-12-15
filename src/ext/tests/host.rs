@@ -250,7 +250,7 @@ done
 
 #[test]
 fn a_halted_extension_is_waited_on_until_it_leaves() {
-    let deaf = fake_deaf();
+    let deaf = fake("leave", "trap '' HUP\nwhile :; do sleep 1; done\n");
     let exit = deaf.process.exit();
     std::thread::sleep(Duration::from_millis(500));
     assert!(
