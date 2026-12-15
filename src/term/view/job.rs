@@ -1,13 +1,33 @@
 //! The job a terminal's shell runs, ended and followed by a line typed for it.
 
 use super::*;
+use crate::term::Quote;
+
+/// What empties the line a shell's editor holds: Ctrl-U in a POSIX shell, Escape in PowerShell and cmd.
+pub fn clearing(quote: Quote) -> &'static [u8] {
+    match quote {
+        Quote::Posix => b"\x15",
+        Quote::PowerShell | Quote::Cmd => b"\x1b",
+    }
+}
+
+/// `words` as one line `quote`'s shell runs, each kept literal; PowerShell calls a quoted program through `&`.
+pub fn line_text(words: &[String], quote: Quote) -> anyhow::Result<String> {
+    let paths: Vec<PathBuf> = words.iter().map(PathBuf::from).collect();
+    let line = super::super::drop::typed(&paths, quote)?;
+    let line = line.trim_end();
+    Ok(match quote {
+        Quote::PowerShell => format!("& {line}"),
+        Quote::Posix | Quote::Cmd => line.to_string(),
+    })
+}
 
 impl TerminalView {
     /// The job leading the terminal, other than its own program: its process group and its leader's arguments.
     #[cfg(unix)]
     pub fn job(&self) -> Option<(i32, Vec<String>)> {
         self.pty.job().unwrap_or_else(|error| {
-            log::warn!(
+            log::debug!(
                 "terminal {}: its foreground does not read: {error}",
                 self.pty.pid
             );
@@ -37,12 +57,52 @@ impl TerminalView {
         anyhow::bail!("process group {group}: Windows ends no job by group")
     }
 
+    /// Whether its program marks prompts or commands, as an integrated shell does.
+    pub fn integrated(&self) -> bool {
+        self.started || self.done > 0 || !matches!(self.shell, super::super::click::Shell::Busy)
+    }
+
+    /// Empties the line the shell's editor holds, as its own key does.
+    pub fn clear_line(&self) {
+        log::debug!("terminal {}: its line is emptied", self.pty.pid);
+        self.type_bytes(clearing(self.pty.quote));
+    }
+
     /// Types `words` as one line, each kept literal for the session's shell, then Enter.
     pub fn type_line(&self, words: &[String]) -> anyhow::Result<()> {
-        let paths: Vec<PathBuf> = words.iter().map(PathBuf::from).collect();
-        let line = super::super::drop::typed(&paths, self.pty.quote)?;
-        log::info!("terminal {}: types {:?}", self.pty.pid, line.trim_end());
-        self.type_bytes(format!("{}\r", line.trim_end()).as_bytes());
+        let line = line_text(words, self.pty.quote)?;
+        log::info!(
+            "terminal {}: types a line of {} words",
+            self.pty.pid,
+            words.len()
+        );
+        self.type_bytes(format!("{line}\r").as_bytes());
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn words(words: &[&str]) -> Vec<String> {
+        words.iter().map(|word| word.to_string()).collect()
+    }
+
+    #[test]
+    fn a_line_runs_in_each_shell_as_typed() {
+        let line = words(&["claude", "--model", "opus[1m]", "--resume", "ab-1"]);
+        let posix = line_text(&line, Quote::Posix).expect("posix");
+        assert_eq!(posix, "claude --model opus\\[1m\\] --resume ab-1");
+        let pwsh = line_text(&line, Quote::PowerShell).expect("pwsh");
+        assert_eq!(pwsh, "& 'claude' '--model' 'opus[1m]' '--resume' 'ab-1'");
+        let cmd = line_text(&line, Quote::Cmd).expect("cmd");
+        assert_eq!(
+            cmd,
+            "\"claude\" \"--model\" \"opus[1m]\" \"--resume\" \"ab-1\""
+        );
+        assert!(line_text(&words(&["a\nb"]), Quote::Posix).is_err());
+        assert_eq!(clearing(Quote::Posix), b"\x15");
+        assert_eq!(clearing(Quote::PowerShell), b"\x1b");
     }
 }

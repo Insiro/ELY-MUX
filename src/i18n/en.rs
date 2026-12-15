@@ -303,6 +303,14 @@ pub const MESSAGES: &[(&str, &str)] = &[
         "et.claude.restart_busy",
         "The shell runs a command this system cannot end; end it first.",
     ),
+    (
+        "et.claude.restart_running",
+        "A restart of this tab is already under way.",
+    ),
+    (
+        "et.claude.restart_not_prompt",
+        "The shell did not come back to its prompt after the agent ended, so nothing was typed.",
+    ),
     ("et.projects.others", "Others"),
     ("et.projects.title", "Projects"),
     ("et.projects.add", "Add project"),

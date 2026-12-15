@@ -288,6 +288,11 @@ pub const MESSAGES: &[(&str, &str)] = &[
         "et.claude.restart_busy",
         "Shell 正在运行一个此系统无法结束的命令；请先结束它。",
     ),
+    ("et.claude.restart_running", "此标签页的重启已在进行中。"),
+    (
+        "et.claude.restart_not_prompt",
+        "智能体结束后 Shell 未回到提示符，因此未输入任何内容。",
+    ),
     ("et.projects.others", "其他"),
     ("et.projects.title", "项目"),
     ("et.projects.add", "添加项目"),

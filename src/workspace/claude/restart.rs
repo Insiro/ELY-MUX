@@ -1,9 +1,6 @@
 //! A tab's Claude, or Codex, ended and started again on its session.
 
-use std::{
-    path::Path,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 use ely_gpui_component::i18n::text;
 use gpui::{Context, Window};
@@ -12,7 +9,7 @@ use super::super::{Workspace, dialogs::Asking, projects::notice};
 use crate::{
     agents::Agent,
     projects::{TabId, claude::Watch},
-    sessions::{Hooked, Need, Session},
+    sessions::{Hooked, Job, Need, Session},
     term::shell::Start,
 };
 
@@ -25,101 +22,27 @@ const START: Duration = Duration::from_secs(5);
 /// How often a restart looks again.
 const STEP: Duration = Duration::from_millis(100);
 
-/// The programs that run an agent's script.
-const RUNTIMES: [&str; 2] = ["node", "bun"];
+/// How long the shell's editor has to take its line's clearing before the line.
+const SETTLE: Duration = Duration::from_millis(150);
 
-/// Claude's flags a restart keeps, each with a value.
-const VALUED: [&str; 2] = ["--model", "--permission-mode"];
+/// How long a busy tab's job, read as the strip draws, is trusted.
+const SEEN: Duration = Duration::from_secs(2);
 
-/// Claude's flags a restart keeps alone.
-const BARE: [&str; 1] = ["--dangerously-skip-permissions"];
+mod args;
 
-/// Whether `arg` names a program called `name`.
-fn named(arg: &str, name: &str) -> bool {
-    Path::new(arg).file_name().is_some_and(|file| file == name)
-}
+use args::{CLAUDE, CODEX, Cut, agent_at, flags, job_of, kept, line, named, respawned};
 
-/// Where `agent`'s own arguments start in a job's: past its program, run itself or by node or bun.
-pub(in crate::workspace) fn agent_at(args: &[String], agent: Agent) -> Option<usize> {
-    match args {
-        [first, ..] if named(first, agent.word()) => Some(1),
-        [first, second, ..]
-            if RUNTIMES.iter().any(|runtime| named(first, runtime))
-                && named(second, agent.word()) =>
-        {
-            Some(2)
-        }
-        _ => None,
+/// Logs what a restart carries over: flag names alone, since a value may be a secret.
+fn tell(tab: TabId, agent: Agent, kept: &[String], cut: &Cut) {
+    let names = flags(kept);
+    log::info!(
+        "app: tab {} restarts {} with {names:?}",
+        tab.0,
+        agent.word()
+    );
+    for flag in names.iter().filter(|flag| cut.dangerous.contains(flag)) {
+        log::info!("app: tab {}'s restart carries {flag}", tab.0);
     }
-}
-
-/// The model and permission flags among Claude's `args`.
-pub(in crate::workspace) fn kept(args: &[String]) -> Vec<String> {
-    let mut kept = Vec::new();
-    let mut args = args.iter();
-    while let Some(arg) = args.next() {
-        if BARE.contains(&arg.as_str()) {
-            kept.push(arg.clone());
-        } else if VALUED.contains(&arg.as_str()) {
-            if let Some(value) = args.next() {
-                kept.extend([arg.clone(), value.clone()]);
-            }
-        } else if VALUED
-            .iter()
-            .any(|flag| arg.starts_with(&format!("{flag}=")))
-        {
-            kept.push(arg.clone());
-        }
-    }
-    kept
-}
-
-/// What a restart runs: Claude resuming `id`, else the folder's last session, or Codex resuming `id`.
-pub(in crate::workspace) fn line(agent: Agent, id: Option<&str>, kept: Vec<String>) -> Vec<String> {
-    let words = |words: &[&str]| {
-        words
-            .iter()
-            .map(|word| word.to_string())
-            .collect::<Vec<_>>()
-    };
-    match (agent, id) {
-        (Agent::Claude, id) => {
-            let mut line = words(&["claude"]);
-            line.extend(kept);
-            match id {
-                Some(id) => line.extend(words(&["--resume", id])),
-                None => line.push("--continue".into()),
-            }
-            line
-        }
-        (Agent::Codex, Some(id)) => words(&["codex", "-c", "tui.resume_cwd=current", "resume", id]),
-        (Agent::Codex, None) => words(&["codex", "resume", "--last"]),
-    }
-}
-
-/// A tab's own `claude` arguments again, resuming `id`, else continuing: those that named a session go.
-pub(in crate::workspace) fn respawned(args: &[String], id: Option<&str>) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut args = args.iter().peekable();
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "--continue" | "-c" => {}
-            "--session-id" => {
-                args.next();
-            }
-            // Its value is optional: without one Claude opens its picker.
-            "--resume" | "-r" => {
-                args.next_if(|next| !next.starts_with('-'));
-            }
-            _ if arg.starts_with("--resume=") || arg.starts_with("--session-id=") => {}
-            _ => out.push(arg.clone()),
-        }
-    }
-    match id {
-        Some(id) => out.extend(["--resume".to_string(), id.to_string()]),
-        None => out.push("--continue".into()),
-    }
-    out
 }
 
 /// Whether `session`'s program is `claude` itself, with no shell around it.
@@ -135,20 +58,58 @@ fn held(session: &Session, agent: Agent) -> Option<String> {
     }
 }
 
+/// The agent a restart of `session`, its shell running `job`, starts again.
+fn agent_of(session: &Session, job: Job) -> Option<Agent> {
+    match job {
+        Job::Agent(agent) => Some(agent),
+        Job::Idle if session.claude.is_some() => Some(Agent::Claude),
+        Job::Idle if session.codex.is_some() => Some(Agent::Codex),
+        Job::Idle | Job::Other | Job::Hidden => None,
+    }
+}
+
+/// The cut for `agent`'s arguments.
+fn cut(agent: Agent) -> &'static Cut {
+    match agent {
+        Agent::Claude => &CLAUDE,
+        Agent::Codex => &CODEX,
+    }
+}
+
+/// Tells why a restart did not happen.
+fn refuse(key: &str, window: &mut Window, cx: &mut gpui::App) {
+    let why = text(cx, key, &[]);
+    notice(
+        "et.claude.restart_failed",
+        anyhow::anyhow!("{why}"),
+        window,
+        cx,
+    );
+}
+
 impl Workspace {
-    /// The agent tab `id`'s menu offers to restart: one whose session it knows, its own `claude`, or a `claude` its shell runs.
+    /// The agent tab `id`'s menu offers to restart: its own `claude`, or one its integrated shell runs or knows the session of; none past what the system can end.
     pub(in crate::workspace) fn restartable(&self, id: TabId, cx: &gpui::App) -> Option<Agent> {
         let session = self.tabs[self.index(id)?].term()?;
-        if session.claude.is_some() || direct(session) {
-            return Some(Agent::Claude);
-        }
-        if session.codex.is_some() {
-            return Some(Agent::Codex);
+        if direct(session) {
+            return cfg!(unix).then_some(Agent::Claude);
         }
         let view = session.terminal.read(cx);
-        // Only a busy shell's job is read, so an idle tab costs nothing as the strip draws.
-        let (_, args) = view.job().filter(|_| view.busy())?;
-        agent_at(&args, Agent::Claude).map(|_| Agent::Claude)
+        if !session.reports || !view.integrated() {
+            return None;
+        }
+        let busy = view.busy();
+        let job = match session.job.get() {
+            _ if !busy => Job::Idle,
+            // A busy tab's job is read once in a while, not at each frame.
+            Some((done, at, job)) if done == view.done() && at.elapsed() < SEEN => job,
+            _ => {
+                let job = job_of(busy, view.job().as_ref());
+                session.job.set(Some((view.done(), Instant::now(), job)));
+                job
+            }
+        };
+        agent_of(session, job)
     }
 
     /// Restarts tab `id`'s agent, asking first while it works or waits on the user.
@@ -172,51 +133,37 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(agent) = self.restartable(id, cx) else {
-            let why = text(cx, "et.claude.restart_none", &[]);
-            return notice(
-                "et.claude.restart_failed",
-                anyhow::anyhow!("{why}"),
-                window,
-                cx,
-            );
-        };
         let Some(session) = self.index(id).and_then(|at| self.tabs[at].term()) else {
             return;
         };
-        let session_id = held(session, agent);
+        if session.restarting {
+            log::warn!("app: tab {} restarts already", id.0);
+            return refuse("et.claude.restart_running", window, cx);
+        }
         if direct(session) {
-            return self.respawn(id, session_id, window, cx);
+            return self.respawn(id, window, cx);
         }
         let view = session.terminal.read(cx);
-        let job = view.job();
-        let args = job
-            .as_ref()
-            .map(|(_, args)| args.as_slice())
-            .unwrap_or_default();
-        let at = agent_at(args, agent);
-        // A job of another program is the user's: it is never ended for the agent.
-        if job.is_some() && at.is_none() {
-            log::warn!("app: tab {} runs {args:?}, not {}", id.0, agent.word());
-            let why = text(cx, "et.claude.restart_other", &[]);
-            return notice(
-                "et.claude.restart_failed",
-                anyhow::anyhow!("{why}"),
-                window,
-                cx,
-            );
+        if !session.reports || !view.integrated() {
+            log::warn!("app: tab {}'s program has no shell integration", id.0);
+            return refuse("et.claude.restart_other", window, cx);
         }
-        // Windows shows no job to end, so a command still running is left to the user.
-        if job.is_none() && view.busy() {
-            log::warn!("app: tab {}'s shell runs a command no group names", id.0);
-            let why = text(cx, "et.claude.restart_busy", &[]);
-            let error = anyhow::anyhow!("{why}");
-            return notice("et.claude.restart_failed", error, window, cx);
-        }
-        let flags = match (agent, at) {
-            (Agent::Claude, Some(at)) => kept(&args[at..]),
-            _ => Vec::new(),
+        let found = view.job();
+        let job = job_of(view.busy(), found.as_ref());
+        let Some(agent) = agent_of(session, job) else {
+            log::warn!("app: tab {} runs {job:?}, no agent to restart", id.0);
+            let key = match job {
+                Job::Idle => "et.claude.restart_none",
+                Job::Hidden => "et.claude.restart_busy",
+                Job::Agent(_) | Job::Other => "et.claude.restart_other",
+            };
+            return refuse(key, window, cx);
         };
+        let session_id = held(session, agent);
+        let group = found.as_ref().map(|(group, _)| *group);
+        let args = found.map(|(_, args)| args).unwrap_or_default();
+        let kept = agent_at(&args, agent).map_or_else(Vec::new, |at| kept(&args[at..], cut(agent)));
+        tell(id, agent, &kept, cut(agent));
         if session_id.is_none() {
             log::warn!(
                 "app: tab {} knows no session id; {} continues its folder's last",
@@ -224,78 +171,97 @@ impl Workspace {
                 agent.word()
             );
         }
-        let line = line(agent, session_id.as_deref(), flags);
-        log::info!("app: tab {} restarts {} as {line:?}", id.0, agent.word());
-        if let Some((group, _)) = job
+        let line = line(agent, session_id.as_deref(), kept);
+        if let Some(group) = group
             && let Err(error) = view.terminate(group)
         {
             return notice("et.claude.restart_failed", error, window, cx);
         }
+        self.restarting(id, true);
         cx.spawn_in(window, async move |this, cx| {
-            let since = Instant::now();
-            loop {
-                cx.background_executor().timer(STEP).await;
-                let Ok(state) = this.update(cx, |this, cx| {
-                    let session = this.index(id).and_then(|at| this.tabs[at].term())?;
-                    let view = session.terminal.read(cx);
-                    // The shell holds the terminal again and marked the job's end.
-                    Some(view.job().is_none() && !view.busy())
-                }) else {
-                    return;
-                };
-                match state {
-                    None => return log::info!("app: tab {} closed while its agent ended", id.0),
-                    Some(true) => break,
-                    Some(false) if since.elapsed() < END => {}
-                    Some(false) => {
+            let typed = async {
+                let since = Instant::now();
+                loop {
+                    cx.background_executor().timer(STEP).await;
+                    let state = this.update(cx, |this, cx| {
+                        let session = this.index(id).and_then(|at| this.tabs[at].term())?;
+                        let view = session.terminal.read(cx);
+                        Some((view.job(), view.busy()))
+                    });
+                    match state.ok().flatten() {
+                        None => return log::info!("app: tab {} closed while its agent ended", id.0),
+                        Some((None, false)) => break,
+                        // The agent still runs, or the shell has yet to mark its end.
+                        Some((None, true)) => {}
+                        Some((Some((now, args)), _))
+                            if Some(now) == group && agent_at(&args, agent).is_some() => {}
+                        Some((Some((now, args)), _)) => {
+                            let program = args.first().cloned().unwrap_or_default();
+                            log::warn!("app: tab {}'s terminal went to group {now}, {program}, not its shell", id.0);
+                            let _ = this.update_in(cx, |_, window, cx| refuse("et.claude.restart_not_prompt", window, cx));
+                            return;
+                        }
+                    }
+                    if since.elapsed() >= END {
+                        log::warn!("app: tab {}'s agent did not end in {END:?}", id.0);
                         let _ = this.update_in(cx, |_, window, cx| {
                             let seconds = END.as_secs().to_string();
                             let why = text(cx, "et.claude.restart_slow", &[("seconds", &seconds)]);
-                            notice(
-                                "et.claude.restart_failed",
-                                anyhow::anyhow!("{why}"),
-                                window,
-                                cx,
-                            );
+                            notice("et.claude.restart_failed", anyhow::anyhow!("{why}"), window, cx);
                         });
                         return;
                     }
                 }
-            }
-            log::info!("app: tab {}'s agent ended in {:?}", id.0, since.elapsed());
-            let typed = this.update_in(cx, |this, window, cx| {
-                let session = this.index(id).and_then(|at| this.tabs[at].term())?;
-                let view = session.terminal.read(cx);
-                let before = (view.marked(), view.done());
-                if let Err(error) = view.type_line(&line) {
-                    notice("et.claude.restart_failed", error, window, cx);
-                    return None;
-                }
-                Some(before)
-            });
-            let Ok(Some((marked, done))) = typed else {
-                return;
-            };
-            let Some(session_id) = session_id else {
-                return;
-            };
-            // A shell that marks commands' starts gets the agent's watch at its C; one that does not keeps it until a D past this one.
-            let since = Instant::now();
-            while marked && since.elapsed() < START {
-                cx.background_executor().timer(STEP).await;
-                let busy = this.update(cx, |this, cx| {
+                log::info!("app: tab {}'s agent ended in {:?}", id.0, since.elapsed());
+                let cleared = this.update(cx, |this, cx| {
                     let session = this.index(id).and_then(|at| this.tabs[at].term())?;
-                    Some(session.terminal.read(cx).busy())
+                    session.terminal.read(cx).clear_line();
+                    Some(())
                 });
-                match busy {
-                    Ok(Some(true)) => break,
-                    Ok(Some(false)) => {}
-                    _ => return,
+                if cleared.ok().flatten().is_none() {
+                    return;
                 }
-            }
-            let _ = this.update(cx, |this, cx| this.rearm(id, agent, session_id, done, cx));
+                cx.background_executor().timer(SETTLE).await;
+                let typed = this.update_in(cx, |this, window, cx| {
+                    let session = this.index(id).and_then(|at| this.tabs[at].term())?;
+                    let view = session.terminal.read(cx);
+                    let before = (view.marked(), view.done());
+                    if let Err(error) = view.type_line(&line) {
+                        notice("et.claude.restart_failed", error, window, cx);
+                        return None;
+                    }
+                    Some(before)
+                });
+                let (Ok(Some((marked, done))), Some(session_id)) = (typed, session_id) else {
+                    return;
+                };
+                // A shell that marks commands' starts gets the agent's watch at its C; one that does not keeps it until a D past this one.
+                let since = Instant::now();
+                while marked && since.elapsed() < START {
+                    cx.background_executor().timer(STEP).await;
+                    let busy = this.update(cx, |this, cx| {
+                        let session = this.index(id).and_then(|at| this.tabs[at].term())?;
+                        Some(session.terminal.read(cx).busy())
+                    });
+                    match busy {
+                        Ok(Some(true)) => break,
+                        Ok(Some(false)) => {}
+                        _ => return,
+                    }
+                }
+                let _ = this.update(cx, |this, cx| this.rearm(id, agent, session_id, done, cx));
+            };
+            typed.await;
+            let _ = this.update(cx, |this, _| this.restarting(id, false));
         })
         .detach();
+    }
+
+    /// Marks tab `id` restarting or done.
+    fn restarting(&mut self, id: TabId, on: bool) {
+        if let Some(session) = self.index(id).and_then(|at| self.tabs[at].term_mut()) {
+            session.restarting = on;
+        }
     }
 
     /// Tab `id` runs `agent`'s session `session_id` again, its watch on the command running, else kept past `done` ends.
@@ -330,40 +296,30 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Tab `id`'s own `claude` ends, and a tab of it resuming `session_id` takes its place.
-    fn respawn(
-        &mut self,
-        id: TabId,
-        session_id: Option<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// Tab `id`'s own `claude` ends, and a tab of it resuming its session takes its place.
+    fn respawn(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
         let Some(at) = self.index(id) else {
             return;
         };
-        let (tab, shown) = (&self.tabs[at], self.current_id() == Some(id));
-        let Some(session) = tab.term() else {
+        let (home, index) = self.strip_place(at);
+        let shown = self.current_id() == Some(id);
+        let Some(session) = self.tabs[at].term() else {
             return;
         };
-        let home = tab.home.clone();
+        let session_id = session.claude.clone();
         let (shell, name) = (session.shell.clone(), session.name.clone());
-        let folder = session
-            .agent_folder
-            .clone()
-            .unwrap_or_else(|| session.folder.clone());
+        let folder = (session.agent_folder.clone()).unwrap_or_else(|| session.folder.clone());
         let args = respawned(&session.args, session_id.as_deref());
+        tell(id, Agent::Claude, &args, &CLAUDE);
         let view = session.terminal.read(cx);
         let Ok(group) = i32::try_from(view.pid()) else {
             return log::error!("app: tab {}'s program has no process group", id.0);
         };
-        log::info!(
-            "app: tab {} respawns {shell} with {args:?} in {}",
-            id.0,
-            folder.display()
-        );
+        log::info!("app: tab {} respawns {shell} in {}", id.0, folder.display());
         if let Err(error) = view.terminate(group) {
             return notice("et.claude.restart_failed", error, window, cx);
         }
+        self.restarting(id, true);
         cx.spawn_in(window, async move |this, cx| {
             let since = Instant::now();
             // Its program's end closes the tab.
@@ -372,7 +328,9 @@ impl Workspace {
                 .unwrap_or(false)
             {
                 if since.elapsed() >= END {
-                    let _ = this.update_in(cx, |_, window, cx| {
+                    log::warn!("app: tab {}'s claude did not end in {END:?}", id.0);
+                    let _ = this.update_in(cx, |this, window, cx| {
+                        this.restarting(id, false);
                         let seconds = END.as_secs().to_string();
                         let why = text(cx, "et.claude.restart_slow", &[("seconds", &seconds)]);
                         notice(
@@ -387,6 +345,7 @@ impl Workspace {
                 cx.background_executor().timer(STEP).await;
             }
             let _ = this.update_in(cx, |this, window, cx| {
+                this.forget_end(&home, index);
                 let program = (shell.as_str(), args);
                 let place = (home, None);
                 let new = match this.begin(program, Start::In(folder), place, None, window, cx) {

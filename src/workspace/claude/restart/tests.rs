@@ -23,38 +23,81 @@ fn a_job_s_agent_is_found_run_itself_or_by_node() {
 }
 
 #[test]
-fn a_restart_keeps_the_model_and_permission_flags_alone() {
+fn a_shell_s_job_reads_as_idle_an_agent_another_or_hidden() {
+    assert_eq!(job_of(false, None), Job::Idle);
+    assert_eq!(job_of(true, None), Job::Hidden, "Windows shows no group");
+    let claude = (7, strings(&["claude"]));
+    assert_eq!(job_of(true, Some(&claude)), Job::Agent(Agent::Claude));
+    let codex = (7, strings(&["node", "/x/codex", "resume"]));
+    assert_eq!(job_of(true, Some(&codex)), Job::Agent(Agent::Codex));
+    let tmux = (7, strings(&["tmux", "attach"]));
+    assert_eq!(job_of(true, Some(&tmux)), Job::Other);
+    assert_eq!(job_of(true, Some(&(7, Vec::new()))), Job::Other, "unread");
+}
+
+#[test]
+fn claude_keeps_its_flags_but_its_session_and_prompts() {
     let args = strings(&[
         "--model",
         "claude-opus-4-5[1m]",
+        "fix the bug",
         "--verbose",
+        "again",
         "--permission-mode=plan",
+        "--settings",
+        "/x/s.json",
         "--dangerously-skip-permissions",
         "--resume",
         ID,
-        "--model",
+        "-c",
+        "--session-id",
+        "x",
+        "-p",
     ]);
     let wanted = [
         "--model",
         "claude-opus-4-5[1m]",
+        "--verbose",
         "--permission-mode=plan",
+        "--settings",
+        "/x/s.json",
         "--dangerously-skip-permissions",
     ];
-    assert_eq!(kept(&args), strings(&wanted), "a flag with no value goes");
+    let kept = kept(&args, &CLAUDE);
+    assert_eq!(kept, strings(&wanted));
+    let names = [
+        "--model",
+        "--verbose",
+        "--permission-mode",
+        "--settings",
+        "--dangerously-skip-permissions",
+    ];
+    assert_eq!(flags(&kept), names, "no value reaches the log");
+}
+
+#[test]
+fn codex_keeps_its_flags_but_its_resume() {
+    let args = strings(&["-c", "model=o3", "--yolo", "resume", "--last", ID, "go on"]);
+    assert_eq!(kept(&args, &CODEX), strings(&["-c", "model=o3", "--yolo"]));
 }
 
 #[test]
 fn the_line_resumes_by_id_else_continues() {
     let flags = strings(&["--model", "opus"]);
     let line_by_id = line(Agent::Claude, Some(ID), flags.clone());
-    assert_eq!(
-        line_by_id,
-        strings(&["claude", "--model", "opus", "--resume", ID])
-    );
+    let wanted = ["claude", "--model", "opus", "--resume", ID];
+    assert_eq!(line_by_id, strings(&wanted));
     let last = line(Agent::Claude, None, flags);
     assert_eq!(last, strings(&["claude", "--model", "opus", "--continue"]));
-    let codex = line(Agent::Codex, Some(ID), Vec::new());
-    let wanted = ["codex", "-c", "tui.resume_cwd=current", "resume", ID];
+    let codex = line(Agent::Codex, Some(ID), strings(&["--yolo"]));
+    let wanted = [
+        "codex",
+        "--yolo",
+        "-c",
+        "tui.resume_cwd=current",
+        "resume",
+        ID,
+    ];
     assert_eq!(codex, strings(&wanted));
 }
 

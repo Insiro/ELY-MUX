@@ -72,10 +72,7 @@ impl Workspace {
             log::info!("workspace: tab {} ended while the app quits; kept", id.0);
             return;
         }
-        let home = self.tabs[at].home.clone();
-        let index = (self.tabs[..at].iter())
-            .filter(|tab| tab.home == home && (tab.term().is_some() || tab.doc().is_some()))
-            .count();
+        let (home, index) = self.strip_place(at);
         // Only a terminal's program ends.
         let Some(tab) = saved(&self.tabs[at].body, cx) else {
             return;
@@ -97,6 +94,29 @@ impl Workspace {
             .detach();
         }
         self.close(id, window, cx);
+    }
+
+    /// The home of the tab at `at` and its place among that home's saved tabs.
+    pub(in crate::workspace) fn strip_place(&self, at: usize) -> (Home, usize) {
+        let home = self.tabs[at].home.clone();
+        let index = (self.tabs[..at].iter())
+            .filter(|tab| tab.home == home && (tab.term().is_some() || tab.doc().is_some()))
+            .count();
+        (home, index)
+    }
+
+    /// Forgets the newest end at `index` of `home`, as a tab that takes its place is saved itself.
+    pub(in crate::workspace) fn forget_end(&mut self, home: &Home, index: usize) {
+        let Some(persist) = self.persist.as_mut() else {
+            return;
+        };
+        let found = (persist.ended.iter()).rposition(|end| &end.home == home && end.index == index);
+        if let Some(at) = found {
+            persist.ended.remove(at);
+            log::info!(
+                "workspace: an ended tab of {home:?} leaves the file; another takes its place"
+            );
+        }
     }
 
     /// Forgets the ends past their grace, and saves their removal.
