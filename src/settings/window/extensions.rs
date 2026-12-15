@@ -57,7 +57,7 @@ pub struct Page {
     focus: Option<(String, String)>,
     trouble: Option<SharedString>,
     /// An archive unpacked that waits on the question before it replaces its extension.
-    updating: Option<crate::ext::unpack::Unpacked>,
+    updating: Option<archive::Waiting>,
     /// The extension an entry's menu asked for, drawn first.
     first: Option<String>,
 }
@@ -273,16 +273,18 @@ fn add(this: &Entity<SettingsWindow>, window: &mut Window, cx: &mut App) {
         .detach();
 }
 
-/// Removes `id`'s link or archive's folder off the main thread, then its passwords and choices, then reads the extensions again.
+/// Stops `id`, waits off the main thread for it to leave, removes its link or archive's folder, then its passwords and choices, then reads the extensions again.
 fn remove(this: &Entity<SettingsWindow>, id: String, cx: &mut App) {
     let (Some(root), Some(manifest)) = (control::root(cx), crate::ext::find(&id, cx).cloned())
     else {
         return;
     };
     let this = this.clone();
-    let removing = cx
-        .background_executor()
-        .spawn(async move { install::remove(&root, &id) });
+    let (_, exit) = control::halt_for_folder(&id, "it is removed", cx);
+    let removing = cx.background_executor().spawn(async move {
+        control::left(exit)?;
+        install::remove(&root, &id)
+    });
     cx.spawn(async move |cx| {
         let removed = removing.await;
         cx.update(|cx| {

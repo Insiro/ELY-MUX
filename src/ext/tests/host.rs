@@ -247,3 +247,16 @@ done
     assert_eq!(heard[1]["params"]["settings"]["host"], "remote");
     fake.process.stop(Duration::from_secs(5));
 }
+
+#[test]
+fn a_halted_extension_is_waited_on_until_it_leaves() {
+    let deaf = fake_deaf();
+    let exit = deaf.process.exit();
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(
+        exit.wait(Duration::from_millis(100)).is_err(),
+        "it still runs"
+    );
+    deaf.process.stop(Duration::from_millis(200));
+    exit.wait(Duration::from_secs(8)).expect("it leaves");
+}

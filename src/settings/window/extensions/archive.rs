@@ -15,8 +15,33 @@ use super::super::SettingsWindow;
 use crate::ext::{
     control,
     manifest::discover,
+    process::Exit,
     unpack::{self, Before, Unpacked},
 };
+
+/// An unpacked archive awaiting the question; however it goes, its scratch folder is deleted off the main thread.
+pub struct Waiting(Option<Unpacked>);
+
+impl Waiting {
+    fn take(mut self) -> Option<Unpacked> {
+        self.0.take()
+    }
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        let Some(left) = self.0.take() else {
+            return;
+        };
+        log::info!("settings: {}'s update is dropped", left.manifest.id);
+        let cleaned = std::thread::Builder::new()
+            .name("ext-clean".into())
+            .spawn(move || drop(left));
+        if let Err(error) = cleaned {
+            log::error!("settings: no thread to clean an archive's folder: {error}");
+        }
+    }
+}
 
 impl SettingsWindow {
     /// The button beside Add extension….
@@ -31,7 +56,7 @@ impl SettingsWindow {
 
     /// The question before an archive replaces the extension it updates.
     pub(super) fn update_dialog(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        let unpacked = self.extensions.updating.as_ref()?;
+        let unpacked = self.extensions.updating.as_ref()?.0.as_ref()?;
         let this = cx.entity();
         let id = unpacked.manifest.id.clone();
         let old = (crate::ext::find(&id, cx)).map_or_else(String::new, |m| m.version.clone());
@@ -39,16 +64,11 @@ impl SettingsWindow {
         let closed = {
             let this = this.clone();
             move |_: &mut Window, cx: &mut App| {
-                let left = this.update(cx, |this, cx| {
+                this.update(cx, |this, cx| {
+                    log::info!("settings: an update is declined");
+                    this.extensions.updating = None;
                     cx.notify();
-                    this.extensions.updating.take()
                 });
-                if let Some(left) = left {
-                    log::info!("settings: {}'s update is declined", left.manifest.id);
-                    cx.background_executor()
-                        .spawn(async move { drop(left) })
-                        .detach();
-                }
             }
         };
         let title = text(cx, "et.ext.update_title", &[("id", &id)]);
@@ -59,9 +79,10 @@ impl SettingsWindow {
                 .destructive()
                 .on_confirm(move |_, cx| {
                     let taken = this.update(cx, |this, _| this.extensions.updating.take());
-                    if let Some(unpacked) = taken {
-                        let busy = control::halt_for_update(&unpacked.manifest.id, cx);
-                        place(&this, unpacked, busy, cx);
+                    if let Some(unpacked) = taken.and_then(Waiting::take) {
+                        let id = unpacked.manifest.id.clone();
+                        let (busy, exit) = control::halt_for_folder(&id, "it is updated", cx);
+                        place(&this, unpacked, (busy, exit), cx);
                     }
                 })
                 .into_any_element(),
@@ -101,12 +122,14 @@ fn choose(this: &Entity<SettingsWindow>, window: &mut Window, cx: &mut App) {
 /// A new extension goes in at once; an update waits on the question.
 fn unpacked_one(this: &Entity<SettingsWindow>, unpacked: anyhow::Result<Unpacked>, cx: &mut App) {
     match unpacked {
-        Ok(unpacked) if unpacked.before == Before::Nothing => place(this, unpacked, false, cx),
+        Ok(unpacked) if unpacked.before == Before::Nothing => {
+            place(this, unpacked, (false, None), cx)
+        }
         Ok(unpacked) => {
             log::info!("settings: {} asks before its update", unpacked.manifest.id);
             this.update(cx, |this, cx| {
                 this.extensions.trouble = None;
-                this.extensions.updating = Some(unpacked);
+                this.extensions.updating = Some(Waiting(Some(unpacked)));
                 cx.notify();
             });
         }
@@ -114,14 +137,19 @@ fn unpacked_one(this: &Entity<SettingsWindow>, unpacked: anyhow::Result<Unpacked
     }
 }
 
-/// Moves the archive's folder into place and reads the extensions folder off the main thread, then starts a busy extension again.
-fn place(this: &Entity<SettingsWindow>, unpacked: Unpacked, busy: bool, cx: &mut App) {
+/// Waits off the main thread for a halted extension to leave, moves the archive's folder into place and reads the extensions folder, then starts a busy extension again.
+fn place(
+    this: &Entity<SettingsWindow>,
+    unpacked: Unpacked,
+    (busy, exit): (bool, Option<Exit>),
+    cx: &mut App,
+) {
     let Some(root) = control::root(cx) else {
         return;
     };
     let id = unpacked.manifest.id.clone();
     let placing = cx.background_executor().spawn(async move {
-        let placed = unpack::place(unpacked);
+        let placed = control::left(exit).and_then(|()| unpack::place(unpacked));
         (placed, discover(&root))
     });
     let this = this.clone();

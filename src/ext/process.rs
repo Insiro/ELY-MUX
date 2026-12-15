@@ -104,6 +104,11 @@ impl Process {
         }
     }
 
+    /// What tells when this process and its group are gone.
+    pub fn exit(&self) -> Exit {
+        Exit(self.pid.clone())
+    }
+
     /// As the app quits: its input closes and its group is terminated at once, killed after `grace` if the app still runs.
     pub fn quit(&self, grace: Duration) {
         let _ = self.out.send(None);
@@ -117,6 +122,25 @@ impl Process {
                 signal(group, Signal::Kill);
             }
         });
+    }
+}
+
+/// A stopped process's handle, which waits until none of its group runs.
+#[derive(Clone)]
+pub struct Exit(Arc<Mutex<Pid>>);
+
+impl Exit {
+    /// Blocks until the process is gone, polling, or fails after `most`.
+    pub fn wait(&self, most: Duration) -> anyhow::Result<()> {
+        let since = Instant::now();
+        while let Some(group) = alive(&self.0) {
+            ensure!(
+                since.elapsed() < most,
+                "ext: pid {group} still runs after {most:?}"
+            );
+            thread::sleep(Duration::from_millis(50));
+        }
+        Ok(())
     }
 }
 

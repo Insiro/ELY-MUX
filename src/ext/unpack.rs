@@ -2,9 +2,8 @@
 
 use std::{
     fs,
-    io::ErrorKind,
+    io::{self, ErrorKind, Read as _},
     path::{Path, PathBuf},
-    process::Command,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -12,6 +11,11 @@ use anyhow::{Context as _, bail, ensure};
 use serde_json::Value;
 
 use super::manifest::{self, Manifest, parse};
+
+mod listing;
+
+use listing::run;
+pub use listing::{check_detail, check_names};
 
 /// The file an archive's install leaves in its folder, which marks it as ELY's to replace or delete.
 pub const MARK: &str = ".ely-archive";
@@ -41,6 +45,15 @@ pub enum Before {
 
 /// A folder inside the extensions folder, removed when it goes.
 struct Scratch(PathBuf);
+
+impl Scratch {
+    /// Keeps the folder, which holds what must not be lost, and names it.
+    fn keep(self) -> PathBuf {
+        let path = self.0.clone();
+        std::mem::forget(self);
+        path
+    }
+}
 
 impl Drop for Scratch {
     fn drop(&mut self) {
@@ -74,30 +87,26 @@ pub fn kind(archive: &Path) -> anyhow::Result<Kind> {
     }
 }
 
-/// Unpacks `archive` into a scratch folder in `root`, checks every entry and the manifest, and says what it would replace.
+/// Copies `archive` into a scratch folder in `root`, lists, unpacks and checks the copy, and says what it would replace.
 pub fn unpack(root: &Path, archive: &Path) -> anyhow::Result<Unpacked> {
     let kind = kind(archive)?;
-    let size = fs::metadata(archive)
-        .with_context(|| format!("ext: {} does not read", archive.display()))?
-        .len();
-    ensure!(
-        size <= MOST_BYTES,
-        "ext: {} holds {size} bytes, more than {MOST_BYTES}",
-        archive.display()
-    );
+    fs::create_dir_all(root).with_context(|| format!("ext: cannot create {}", root.display()))?;
+    let scratch = scratch(root, "unpack")?;
+    let copy = scratch.0.join(match kind {
+        Kind::Zip => "archive.zip",
+        Kind::TarGz => "archive.tar.gz",
+    });
+    let size = copy_bounded(archive, &copy)?;
     log::info!(
         "ext: unpacking {} ({kind:?}, {size} bytes)",
         archive.display()
     );
-    let names = run(kind.list(archive))?;
-    check_names(&names)?;
-    let detail = run(kind.detail(archive))?;
-    check_detail(kind, &detail)?;
-    fs::create_dir_all(root).with_context(|| format!("ext: cannot create {}", root.display()))?;
-    let scratch = scratch(root, "unpack")?;
+    check_names(&run(kind.list(&copy))?)?;
+    let bytes = check_detail(kind, &run(kind.detail(&copy))?)?;
+    log::info!("ext: the archive lists {bytes} bytes of files, none a link");
     let into = scratch.0.join("x");
     fs::create_dir(&into).with_context(|| format!("ext: cannot create {}", into.display()))?;
-    run(kind.extract(archive, &into))?;
+    run(kind.extract(&copy, &into))?;
     log::info!(
         "ext: {} is unpacked into {}",
         archive.display(),
@@ -114,8 +123,9 @@ pub fn unpack(root: &Path, archive: &Path) -> anyhow::Result<Unpacked> {
     let mut manifest = parse(&text, &root.join(&id))
         .with_context(|| format!("ext: {}'s manifest is refused", archive.display()))?;
     manifest.archived = true;
+    clash(root, &id)?;
     let before = before(&manifest.folder)?;
-    fs::write(folder.join(MARK), archive.display().to_string())
+    fs::write(folder.join(MARK), &manifest.version)
         .with_context(|| format!("ext: cannot mark {}", folder.display()))?;
     log::info!(
         "ext: {} {} unpacked, {before:?} at {}",
@@ -131,37 +141,101 @@ pub fn unpack(root: &Path, archive: &Path) -> anyhow::Result<Unpacked> {
     })
 }
 
+/// Copies at most 200 MB of `archive` to `copy`, so every tool reads the same bytes; the bytes copied.
+fn copy_bounded(archive: &Path, copy: &Path) -> anyhow::Result<u64> {
+    let from = fs::File::open(archive)
+        .with_context(|| format!("ext: {} does not open", archive.display()))?;
+    let mut to =
+        fs::File::create(copy).with_context(|| format!("ext: cannot create {}", copy.display()))?;
+    let size = io::copy(&mut from.take(MOST_BYTES + 1), &mut to)
+        .with_context(|| format!("ext: {} does not copy", archive.display()))?;
+    ensure!(
+        size <= MOST_BYTES,
+        "ext: {} holds more than {MOST_BYTES} bytes",
+        archive.display()
+    );
+    Ok(size)
+}
+
 /// Moves an unpacked archive to `<root>/<id>`, an earlier archive's folder swapped out and deleted; what stands there must not have changed.
 pub fn place(unpacked: Unpacked) -> anyhow::Result<Manifest> {
-    let target = unpacked.manifest.folder.clone();
+    let Unpacked {
+        scratch,
+        folder,
+        manifest,
+        before: was,
+    } = unpacked;
+    let target = manifest.folder.clone();
+    let root = target.parent().context("ext: the target has no folder")?;
+    clash(root, &manifest.id)?;
     let now = before(&target)?;
     ensure!(
-        now == unpacked.before,
+        now == was,
         "ext: {} changed while the install waited",
         target.display()
     );
-    let id = &unpacked.manifest.id;
+    let id = &manifest.id;
     match now {
-        Before::Nothing => fs::rename(&unpacked.folder, &target)
+        Before::Nothing => fs::rename(&folder, &target)
             .with_context(|| format!("ext: cannot move {id} to {}", target.display()))?,
         Before::Archive => {
-            let old = unpacked.scratch.0.join("old");
-            fs::rename(&target, &old)
-                .with_context(|| format!("ext: cannot move the old {}", target.display()))?;
-            if let Err(error) = fs::rename(&unpacked.folder, &target) {
-                let back = fs::rename(&old, &target);
-                log::error!("ext: {id} did not replace; the old one back: {back:?}");
-                return Err(error)
-                    .with_context(|| format!("ext: cannot move {id} to {}", target.display()));
+            let old = scratch.0.join("old");
+            if let Err(error) = swap(&target, &folder, &old, |from, to| fs::rename(from, to)) {
+                if let Swap::Stranded(_) = &error {
+                    let kept = scratch.keep();
+                    log::error!("ext: {id}'s old folder stays in {}", kept.display());
+                }
+                return Err(error.into());
             }
         }
     }
     log::info!(
         "ext: {id} {} installed at {}",
-        unpacked.manifest.version,
+        manifest.version,
         target.display()
     );
-    Ok(unpacked.manifest.clone())
+    Ok(manifest)
+}
+
+/// How a swap failed: undone, the old folder back, or stranded where it was moved.
+#[derive(Debug)]
+pub enum Swap {
+    Undone(anyhow::Error),
+    Stranded(anyhow::Error),
+}
+
+impl From<Swap> for anyhow::Error {
+    fn from(swap: Swap) -> Self {
+        match swap {
+            Swap::Undone(error) | Swap::Stranded(error) => error,
+        }
+    }
+}
+
+/// Moves `target` to `old` and `new` to `target`; a failed move in puts the old one back, and if that fails too says where it lies.
+pub fn swap(
+    target: &Path,
+    new: &Path,
+    old: &Path,
+    rename: impl Fn(&Path, &Path) -> io::Result<()>,
+) -> Result<(), Swap> {
+    rename(target, old).map_err(|error| {
+        Swap::Undone(
+            anyhow::Error::new(error)
+                .context(format!("ext: cannot move the old {}", target.display())),
+        )
+    })?;
+    let Err(error) = rename(new, target) else {
+        return Ok(());
+    };
+    let failed = format!("ext: cannot move the new folder to {}", target.display());
+    match rename(old, target) {
+        Ok(()) => Err(Swap::Undone(anyhow::Error::new(error).context(failed))),
+        Err(back) => Err(Swap::Stranded(anyhow::Error::new(error).context(format!(
+            "{failed}; the old one stays at {}, not moved back: {back}",
+            old.display()
+        )))),
+    }
 }
 
 /// Deletes `<root>/<id>`, an archive's folder, after moving it into a scratch folder, so no half of it is read as an extension.
@@ -179,10 +253,42 @@ pub fn delete(root: &Path, id: &str) -> anyhow::Result<PathBuf> {
     Ok(folder)
 }
 
+/// Deletes the scratch folders a run left behind; only at start, when none is in use.
+pub fn sweep(root: &Path) {
+    let Ok(entries) = fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.filter_map(Result::ok) {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !(name.starts_with(".unpack-") || name.starts_with(".remove-")) {
+            continue;
+        }
+        match fs::remove_dir_all(entry.path()) {
+            Ok(()) => log::info!("ext: a stale {name} is deleted"),
+            Err(error) => log::error!("ext: a stale {name} stays: {error}"),
+        }
+    }
+}
+
 /// Whether `folder` was installed from an archive: a real folder holding the mark.
 pub fn archived(folder: &Path) -> bool {
     let real = fs::symlink_metadata(folder).is_ok_and(|meta| meta.is_dir());
     real && fs::symlink_metadata(folder.join(MARK)).is_ok_and(|meta| meta.is_file())
+}
+
+/// Refuses an id that differs only in case from a name in `root`, which a case-blind disk would take for it.
+fn clash(root: &Path, id: &str) -> anyhow::Result<()> {
+    let Ok(entries) = fs::read_dir(root) else {
+        return Ok(());
+    };
+    for entry in entries.filter_map(Result::ok) {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        ensure!(
+            name == id || !name.eq_ignore_ascii_case(id),
+            "ext: {name} in the extensions folder differs from {id} only in case"
+        );
+    }
+    Ok(())
 }
 
 /// Nothing, an archive's folder, or a refusal: a link is a development folder, a folder without the mark the user's own.
@@ -213,99 +319,6 @@ fn scratch(root: &Path, what: &str) -> anyhow::Result<Scratch> {
     Ok(Scratch(path))
 }
 
-impl Kind {
-    /// The system's tool: bsdtar reads zip on macOS and Windows; Linux's GNU tar does not, so unzip.
-    fn zip_by_unzip(self) -> bool {
-        self == Kind::Zip && cfg!(target_os = "linux")
-    }
-
-    fn list(self, archive: &Path) -> Command {
-        match self.zip_by_unzip() {
-            true => tool("unzip", &["-Z1"], archive),
-            false => tool("tar", &["-tf"], archive),
-        }
-    }
-
-    fn detail(self, archive: &Path) -> Command {
-        match self.zip_by_unzip() {
-            true => tool("unzip", &["-Z"], archive),
-            false => tool("tar", &["-tvf"], archive),
-        }
-    }
-
-    fn extract(self, archive: &Path, into: &Path) -> Command {
-        let mut command = match self.zip_by_unzip() {
-            true => tool("unzip", &["-qq"], archive),
-            false => tool("tar", &["-xf"], archive),
-        };
-        command.arg(if self.zip_by_unzip() { "-d" } else { "-C" });
-        command.arg(into);
-        command
-    }
-}
-
-fn tool(program: &str, args: &[&str], archive: &Path) -> Command {
-    let mut command = Command::new(program);
-    #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(
-        &mut command,
-        crate::git::CREATE_NO_WINDOW,
-    );
-    command.args(args).arg(archive);
-    command
-}
-
-/// Runs a listing or an extraction; a failure names the tool and what it said.
-fn run(mut command: Command) -> anyhow::Result<String> {
-    let program = command.get_program().to_string_lossy().into_owned();
-    let output = command
-        .output()
-        .with_context(|| format!("ext: {program} did not start"))?;
-    ensure!(
-        output.status.success(),
-        "ext: {program} failed, {}: {}",
-        output.status,
-        String::from_utf8_lossy(&output.stderr).trim()
-    );
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
-}
-
-/// Every entry's name stays inside: none absolute, on a drive or climbing with `..`, and 20,000 at most.
-pub fn check_names(listing: &str) -> anyhow::Result<()> {
-    let names: Vec<&str> = listing.lines().filter(|line| !line.is_empty()).collect();
-    ensure!(
-        names.len() <= MOST_ENTRIES,
-        "ext: the archive holds {} entries, more than {MOST_ENTRIES}",
-        names.len()
-    );
-    ensure!(!names.is_empty(), "ext: the archive is empty");
-    for name in names {
-        let rooted = name.starts_with(['/', '\\']) || name.as_bytes().get(1) == Some(&b':');
-        let climbs = name.split(['/', '\\']).any(|part| part == "..");
-        ensure!(
-            !rooted && !climbs,
-            "ext: the archive's entry {name:?} lies outside it"
-        );
-    }
-    Ok(())
-}
-
-/// No entry is a link or a special file, by the type its verbose listing starts with.
-pub fn check_detail(kind: Kind, listing: &str) -> anyhow::Result<()> {
-    for line in listing.lines().filter(|line| !line.is_empty()) {
-        let first = line.chars().next().unwrap_or_default();
-        let refused = match kind.zip_by_unzip() {
-            true => first == 'l',
-            false => !matches!(first, '-' | 'd'),
-        };
-        ensure!(
-            !refused,
-            "ext: the archive holds a link or a special file: {line}"
-        );
-    }
-    Ok(())
-}
-
 /// The unpacked tree holds plain folders and files alone, none linked twice, within the bounds.
 fn check_tree(into: &Path) -> anyhow::Result<()> {
     let (mut count, mut bytes) = (0usize, 0u64);
@@ -330,6 +343,7 @@ fn check_tree(into: &Path) -> anyhow::Result<()> {
                 "ext: the archive holds a link or a special file: {}",
                 path.display()
             );
+            // Windows' metadata keeps no link count stable; its listing's `h` refuses hard links there.
             #[cfg(unix)]
             ensure!(
                 std::os::unix::fs::MetadataExt::nlink(&meta) == 1,

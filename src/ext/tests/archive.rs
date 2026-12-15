@@ -12,7 +12,7 @@ use super::Temp;
 use crate::ext::{
     install,
     manifest::{self, discover},
-    unpack::{self, Before, Kind},
+    unpack::{self, Before, Kind, Swap},
 };
 
 /// A folder holding a manifest of `id` at `version` and a file beside it.
@@ -58,6 +58,7 @@ fn names_outside_the_archive_are_refused() {
         "\\x",
         "C:/x",
         "a\\..\\x",
+        "a/f.js:hidden",
     ] {
         assert!(unpack::check_names(bad).is_err(), "{bad}");
     }
@@ -73,6 +74,7 @@ fn links_in_a_listing_are_refused() {
     assert!(unpack::check_detail(Kind::TarGz, tar).is_ok());
     let link = format!("{tar}lrwxr-xr-x 0 u g 0 Dec 1 ./l -> /etc\n");
     assert!(unpack::check_detail(Kind::TarGz, &link).is_err());
+    assert_eq!(unpack::check_detail(Kind::TarGz, tar).ok(), Some(3));
     let hard = format!("{tar}hrw-r--r-- 0 u g 0 Dec 1 ./g link to ./f\n");
     assert!(unpack::check_detail(Kind::TarGz, &hard).is_err());
     assert!(unpack::kind(Path::new("a.TGZ")).is_ok_and(|k| k == Kind::TarGz));
@@ -101,6 +103,8 @@ fn an_archive_installs_then_updates_and_is_deleted_whole() {
     unpack::place(second).expect("replaced");
     let main = fs::read_to_string(root.join("logs/dist/main.js")).expect("reads");
     assert_eq!(main, "2.0.0");
+    let mark = fs::read_to_string(root.join("logs").join(unpack::MARK)).expect("marked");
+    assert_eq!(mark, "2.0.0", "the mark holds the version");
     assert!(scratch_left(&root).is_empty(), "the old one is gone");
     install::remove(&root, "logs").expect("deleted");
     assert!(!root.join("logs").exists());
@@ -204,4 +208,91 @@ fn a_zip_installs() {
     let unpacked = unpack::unpack(&root, &archive).expect("unpacked");
     unpack::place(unpacked).expect("placed");
     assert!(root.join("logs/dist/main.js").is_file());
+}
+
+#[test]
+fn a_listing_that_unpacks_past_a_gib_is_refused() {
+    let big = "-rw-r--r-- 0 u g 600000000 Dec 1 ./a\n-rw-r--r-- 0 u g 600000000 Dec 1 ./b\n";
+    let refused = format!(
+        "{:#}",
+        unpack::check_detail(Kind::TarGz, big).expect_err("a bomb")
+    );
+    assert!(refused.contains("more than"), "{refused}");
+    let gnu = "-rw-r--r-- u/g 600000000 2026-12-01 10:00 a\n-rw-r--r-- u/g 600000000 2026-12-01 10:00 b\n";
+    assert!(
+        unpack::check_detail(Kind::TarGz, gnu).is_err(),
+        "GNU tar's sizes"
+    );
+    let unreadable = "-rw-r--r-- 0 u g many Dec 1 ./a\n";
+    assert!(
+        unpack::check_detail(Kind::TarGz, unreadable).is_err(),
+        "no size, no install"
+    );
+}
+
+#[test]
+fn a_failed_swap_puts_the_old_back_or_names_where_it_stays() {
+    let temp = Temp::new("archive-swap");
+    let (target, new, old) = (temp.0.join("logs"), temp.0.join("new"), temp.0.join("old"));
+    extension(&target, "logs", "1.0.0");
+    extension(&new, "logs", "2.0.0");
+    let calls = std::cell::Cell::new(0);
+    let second_fails = |from: &Path, to: &Path| {
+        calls.set(calls.get() + 1);
+        match calls.get() {
+            2 => Err(std::io::Error::other("refused")),
+            _ => fs::rename(from, to),
+        }
+    };
+    assert!(matches!(
+        unpack::swap(&target, &new, &old, second_fails),
+        Err(Swap::Undone(_))
+    ));
+    assert_eq!(
+        fs::read_to_string(target.join("dist/main.js")).expect("back"),
+        "1.0.0"
+    );
+    calls.set(0);
+    let only_first = |from: &Path, to: &Path| {
+        calls.set(calls.get() + 1);
+        match calls.get() {
+            1 => fs::rename(from, to),
+            _ => Err(std::io::Error::other("refused")),
+        }
+    };
+    let Err(Swap::Stranded(error)) = unpack::swap(&target, &new, &old, only_first) else {
+        panic!("stranded");
+    };
+    assert!(format!("{error:#}").contains(&old.display().to_string()));
+    assert!(old.join("dist/main.js").is_file(), "the old one is kept");
+}
+
+#[test]
+fn an_id_differing_only_in_case_is_refused() {
+    let temp = Temp::new("archive-case");
+    let root = temp.0.join("extensions");
+    extension(&root.join("LOGS"), "LOGS", "0.1.0");
+    let one = temp.0.join("one");
+    extension(&one, "logs", "1.0.0");
+    let refused = format!(
+        "{:#}",
+        unpack::unpack(&root, &pack(&one, "one"))
+            .err()
+            .expect("a clash")
+    );
+    assert!(refused.contains("only in case"), "{refused}");
+    assert!(root.join("LOGS/dist/main.js").is_file());
+    assert!(scratch_left(&root).is_empty());
+}
+
+#[test]
+fn stale_scratch_folders_are_swept_and_never_read() {
+    let temp = Temp::new("archive-sweep");
+    let root = temp.0.join("extensions");
+    extension(&root.join(".unpack-1-2"), ".unpack-1-2", "1.0.0");
+    extension(&root.join(".remove-1-2/logs"), "logs", "1.0.0");
+    let (found, problems) = discover(&root);
+    assert!(found.is_empty() && problems.is_empty(), "{problems:?}");
+    unpack::sweep(&root);
+    assert!(scratch_left(&root).is_empty());
 }
