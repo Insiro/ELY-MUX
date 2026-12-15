@@ -304,6 +304,36 @@ impl Pty {
     pub fn foreground(&self) -> std::io::Result<Option<i32>> {
         super::unix::foreground(&self.master)
     }
+
+    /// The job leading the terminal, while one other than its own program does: its group and its leader's arguments, empty when they do not read.
+    pub fn job(&self) -> std::io::Result<Option<(i32, Vec<String>)>> {
+        let Some(group) = self.foreground()? else {
+            return Ok(None);
+        };
+        if u32::try_from(group) == Ok(self.pid) {
+            return Ok(None);
+        }
+        let args = super::unix::args(group).unwrap_or_else(|error| {
+            log::debug!("terminal {}: job {group}'s arguments: {error}", self.pid);
+            Vec::new()
+        });
+        Ok(Some((group, args)))
+    }
+}
+
+/// Asks process group `group` to end, as SIGTERM does; 0 and 1, the caller's own group and init, are refused.
+#[cfg(unix)]
+pub fn terminate(group: i32) -> std::io::Result<()> {
+    if group <= 1 {
+        return Err(std::io::Error::other(format!(
+            "no process group {group} to end"
+        )));
+    }
+    // SAFETY: a plain call on a group id.
+    match unsafe { libc::kill(-group, libc::SIGTERM) } {
+        0 => Ok(()),
+        _ => Err(std::io::Error::last_os_error()),
+    }
 }
 
 #[cfg(all(test, unix))]

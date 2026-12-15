@@ -278,6 +278,39 @@ pub const MESSAGES: &[(&str, &str)] = &[
         "et.claude.not_started_body",
         "The shell never ran claude or codex, so the tab is a plain terminal now.",
     ),
+    ("et.claude.restart", "Restart Claude session"),
+    ("et.codex.restart", "Restart Codex session"),
+    ("et.claude.restart_title", "Restart the agent?"),
+    (
+        "et.claude.restart_body",
+        "It is still working or waits on you; restarting stops this turn. The conversation resumes by its id.",
+    ),
+    ("et.claude.restart_confirm", "Restart"),
+    ("et.claude.restart_failed", "Cannot restart the session"),
+    (
+        "et.claude.restart_slow",
+        "The agent did not exit within {seconds} seconds, so nothing was started; it may still be running.",
+    ),
+    (
+        "et.claude.restart_none",
+        "No Claude or Codex runs in this tab.",
+    ),
+    (
+        "et.claude.restart_other",
+        "The tab runs another program; end it first.",
+    ),
+    (
+        "et.claude.restart_busy",
+        "The shell runs a command this system cannot end; end it first.",
+    ),
+    (
+        "et.claude.restart_running",
+        "A restart of this tab is already under way.",
+    ),
+    (
+        "et.claude.restart_not_prompt",
+        "The shell did not come back to its prompt after the agent ended, so nothing was typed.",
+    ),
     ("et.projects.others", "Others"),
     ("et.projects.title", "Projects"),
     ("et.projects.add", "Add project"),

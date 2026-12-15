@@ -256,6 +256,8 @@ impl Workspace {
             bell: false,
             waiting: false,
             look: None,
+            restarting: false,
+            job: Default::default(),
             _events: events,
         };
         self.tabs.push(Tab {

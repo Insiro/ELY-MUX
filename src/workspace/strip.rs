@@ -61,7 +61,8 @@ impl Workspace {
             Body::Term(session) => {
                 let claude = session.claude.clone();
                 let full = SettingsStore::get(cx).session_menu;
-                let menu = menu::tab(&workspace, id, (full, claude), cx);
+                let restart = self.restartable(id, cx);
+                let menu = menu::tab(&workspace, id, (full, claude, restart), cx);
                 match self.view_menu(id, cx) {
                     Some(view) => menu.separator().item(view),
                     None => menu,

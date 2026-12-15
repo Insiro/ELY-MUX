@@ -63,7 +63,23 @@ pub struct Session {
     pub waiting: bool,
     /// The look its mark shows, and since when.
     pub look: Option<(Look, Instant)>,
+    /// A restart of its agent is under way.
+    pub restarting: bool,
+    /// What its busy shell's job was last read to run, at which count of ends and when.
+    pub job: std::cell::Cell<Option<(u64, Instant, Job)>>,
     pub _events: Subscription,
+}
+
+/// What a tab's shell runs, as a restart reads it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Job {
+    /// The shell reads at its prompt.
+    Idle,
+    Agent(crate::agents::Agent),
+    /// Another program, or one whose arguments do not read.
+    Other,
+    /// The shell runs a command no process group shows, as on Windows.
+    Hidden,
 }
 
 impl Session {

@@ -5,13 +5,13 @@ use ely_gpui_component::{
 };
 use gpui::{App, Entity};
 
-use crate::{projects::TabId, workspace::Workspace};
+use crate::{agents::Agent, projects::TabId, workspace::Workspace};
 
-/// What the strip's ⋯ offers for tab `id`, the one shown: a rename, with `full` a duplicate and a close, and Claude's id while it runs one.
+/// What the strip's ⋯ offers for tab `id`, the one shown: a rename, with `full` a duplicate and a close, Claude's id while it runs one, and a restart of its agent.
 pub fn tab(
     workspace: &Entity<Workspace>,
     id: TabId,
-    (full, claude): (bool, Option<String>),
+    (full, claude, restart): (bool, Option<String>, Option<Agent>),
     cx: &App,
 ) -> Menu {
     let (rename, duplicate, close) = (workspace.clone(), workspace.clone(), workspace.clone());
@@ -26,6 +26,20 @@ pub fn tab(
             MenuItem::new(text(cx, "et.claude.copy_id", &[]))
                 .icon(IconName::Copy)
                 .on_click(move |_, cx| copied.update(cx, |this, cx| this.copy_claude(id, cx))),
+        );
+    }
+    if let Some(agent) = restart {
+        let restarted = workspace.clone();
+        let key = match agent {
+            Agent::Claude => "et.claude.restart",
+            Agent::Codex => "et.codex.restart",
+        };
+        menu = menu.item(
+            MenuItem::new(text(cx, key, &[]))
+                .icon(IconName::RotateCw)
+                .on_click(move |window, cx| {
+                    restarted.update(cx, |this, cx| this.ask_restart(id, window, cx))
+                }),
         );
     }
     let parked = workspace.clone();

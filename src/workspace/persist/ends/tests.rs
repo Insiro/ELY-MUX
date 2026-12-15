@@ -26,6 +26,7 @@ fn a() -> Home {
 
 fn end(at: Instant, index: usize, shown: bool, name: &str) -> Ended {
     Ended {
+        id: TabId(index as u64),
         at,
         home: a(),
         index,
