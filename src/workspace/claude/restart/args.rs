@@ -7,48 +7,112 @@ use crate::{agents::Agent, sessions::Job};
 /// The programs that run an agent's script.
 const RUNTIMES: [&str; 2] = ["node", "bun"];
 
-/// What a restart takes out of an agent's arguments.
+/// How a restart reads an agent's arguments, as its `--help` lists them: a word no flag owns is a prompt, which goes.
 pub(in crate::workspace) struct Cut {
-    /// Flags that go alone.
-    bare: &'static [&'static str],
+    /// Flags that name a session or start another, which go alone.
+    drop: &'static [&'static str],
     /// Flags that go with their value.
-    valued: &'static [&'static str],
+    drop_one: &'static [&'static str],
     /// Flags that go with a value when one follows.
-    optional: &'static [&'static str],
-    /// Flags that take no value, so a word after them is a prompt, which goes.
-    boolean: &'static [&'static str],
+    drop_maybe: &'static [&'static str],
+    /// Flags kept with their value.
+    one: &'static [&'static str],
+    /// Flags kept with every word up to the next flag.
+    many: &'static [&'static str],
+    /// Flags kept with a value when one follows.
+    maybe: &'static [&'static str],
     /// Flags that skip the agent's permission questions, logged when carried.
     pub dangerous: &'static [&'static str],
 }
 
 pub(in crate::workspace) const CLAUDE: Cut = Cut {
-    bare: &["--continue", "-c", "--print", "-p"],
-    valued: &["--session-id"],
-    optional: &["--resume", "-r"],
-    boolean: &[
-        "--verbose",
-        "--debug",
-        "-d",
-        "--ide",
+    drop: &[
+        "--continue",
+        "-c",
+        "--print",
+        "-p",
         "--fork-session",
-        "--strict-mcp-config",
-        "--dangerously-skip-permissions",
-        "--allow-dangerously-skip-permissions",
+        "--bg",
+        "--background",
+        "--desktop",
     ],
+    drop_one: &["--session-id", "--environment"],
+    drop_maybe: &[
+        "--resume",
+        "-r",
+        "--cloud",
+        "--teleport",
+        "--from-pr",
+        "--worktree",
+        "-w",
+        "--tmux",
+    ],
+    one: &[
+        "--agent",
+        "--agents",
+        "--append-system-prompt",
+        "--autocompact",
+        "--debug-file",
+        "--effort",
+        "--fallback-model",
+        "--input-format",
+        "--json-schema",
+        "--max-budget-usd",
+        "--model",
+        "--name",
+        "-n",
+        "--output-format",
+        "--permission-mode",
+        "--permission-prompts",
+        "--plugin-dir",
+        "--plugin-url",
+        "--remote-control-session-name-prefix",
+        "--setting-sources",
+        "--settings",
+        "--system-prompt",
+        "--system-prompt-snapshot",
+    ],
+    many: &[
+        "--add-dir",
+        "--allowedTools",
+        "--allowed-tools",
+        "--disallowedTools",
+        "--disallowed-tools",
+        "--betas",
+        "--file",
+        "--mcp-config",
+        "--tools",
+    ],
+    maybe: &["--debug", "-d", "--prompt-suggestions", "--remote-control"],
     dangerous: &["--dangerously-skip-permissions"],
 };
 
 pub(in crate::workspace) const CODEX: Cut = Cut {
-    bare: &["--last", "--all"],
-    valued: &[],
-    optional: &[],
-    boolean: &[
-        "--full-auto",
-        "--search",
-        "--oss",
-        "--dangerously-bypass-approvals-and-sandbox",
-        "--yolo",
+    drop: &["--last", "--all", "--cloud", "--worktree"],
+    drop_one: &["--env"],
+    drop_maybe: &[],
+    one: &[
+        "-c",
+        "--config",
+        "--enable",
+        "--disable",
+        "--remote",
+        "--remote-auth-token-env",
+        "--local-provider",
+        "-m",
+        "--model",
+        "-p",
+        "--profile",
+        "-s",
+        "--sandbox",
+        "-C",
+        "--cd",
+        "--add-dir",
+        "-a",
+        "--ask-for-approval",
     ],
+    many: &["-i", "--image"],
+    maybe: &[],
     dangerous: &["--dangerously-bypass-approvals-and-sandbox", "--yolo"],
 };
 
@@ -83,31 +147,39 @@ pub(in crate::workspace) fn job_of(busy: bool, job: Option<&(i32, Vec<String>)>)
     }
 }
 
-/// An agent's `args` without those `cut` names or the prompts a session already holds.
+/// An agent's `args` without the session flags `cut` names or the prompts no flag owns; a flag's `=` form keeps its value.
 pub(in crate::workspace) fn kept(args: &[String], cut: &Cut) -> Vec<String> {
     let mut kept = Vec::new();
-    // Whether the last flag kept takes the next word as its value.
-    let mut valued = false;
     let mut args = args.iter().peekable();
     while let Some(arg) = args.next() {
-        let flag = arg.split('=').next().unwrap_or_default();
-        if cut.bare.contains(&arg.as_str()) {
-            valued = false;
-        } else if cut.valued.contains(&flag) {
-            if !arg.contains('=') {
-                args.next();
-            }
-            valued = false;
-        } else if cut.optional.contains(&flag) {
-            if !arg.contains('=') {
-                args.next_if(|next| !next.starts_with('-'));
-            }
-            valued = false;
-        } else if arg.starts_with('-') {
-            valued = !arg.contains('=') && !cut.boolean.contains(&arg.as_str());
+        if !arg.starts_with('-') {
+            continue;
+        }
+        let (flag, joined) = match arg.split_once('=') {
+            Some((flag, _)) => (flag, true),
+            None => (arg.as_str(), false),
+        };
+        let has = |list: &[&str]| list.contains(&flag);
+        let dropped = has(cut.drop) || has(cut.drop_one) || has(cut.drop_maybe);
+        if !dropped {
             kept.push(arg.clone());
-        } else if std::mem::take(&mut valued) {
-            kept.push(arg.clone());
+        }
+        if joined {
+            continue;
+        }
+        let value = |next: &&String| !next.starts_with('-');
+        if has(cut.one) || has(cut.drop_one) {
+            if let Some(next) = args.next().filter(|_| !dropped) {
+                kept.push(next.clone());
+            }
+        } else if has(cut.maybe) || has(cut.drop_maybe) {
+            if let Some(next) = args.next_if(value).filter(|_| !dropped) {
+                kept.push(next.clone());
+            }
+        } else if has(cut.many) {
+            while let Some(next) = args.next_if(value) {
+                kept.push(next.clone());
+            }
         }
     }
     kept

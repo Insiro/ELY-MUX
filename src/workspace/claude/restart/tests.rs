@@ -36,32 +36,45 @@ fn a_shell_s_job_reads_as_idle_an_agent_another_or_hidden() {
 }
 
 #[test]
-fn claude_keeps_its_flags_but_its_session_and_prompts() {
+fn claude_keeps_the_flags_its_help_lists_but_its_session_and_prompts() {
     let args = strings(&[
+        "fix the bug",
         "--model",
         "claude-opus-4-5[1m]",
-        "fix the bug",
         "--verbose",
         "again",
         "--permission-mode=plan",
+        "--add-dir",
+        "/a",
+        "/b",
         "--settings",
         "/x/s.json",
         "--dangerously-skip-permissions",
+        "--debug",
+        "api",
         "--resume",
         ID,
         "-c",
         "--session-id",
         "x",
+        "-w",
+        "tree",
         "-p",
+        "last words",
     ]);
     let wanted = [
         "--model",
         "claude-opus-4-5[1m]",
         "--verbose",
         "--permission-mode=plan",
+        "--add-dir",
+        "/a",
+        "/b",
         "--settings",
         "/x/s.json",
         "--dangerously-skip-permissions",
+        "--debug",
+        "api",
     ];
     let kept = kept(&args, &CLAUDE);
     assert_eq!(kept, strings(&wanted));
@@ -69,16 +82,43 @@ fn claude_keeps_its_flags_but_its_session_and_prompts() {
         "--model",
         "--verbose",
         "--permission-mode",
+        "--add-dir",
         "--settings",
         "--dangerously-skip-permissions",
+        "--debug",
     ];
     assert_eq!(flags(&kept), names, "no value reaches the log");
 }
 
 #[test]
 fn codex_keeps_its_flags_but_its_resume() {
-    let args = strings(&["-c", "model=o3", "--yolo", "resume", "--last", ID, "go on"]);
-    assert_eq!(kept(&args, &CODEX), strings(&["-c", "model=o3", "--yolo"]));
+    let args = strings(&[
+        "-c",
+        "model=o3",
+        "--yolo",
+        "-i",
+        "a.png",
+        "b.png",
+        "-s",
+        "read-only",
+        "resume",
+        "--last",
+        ID,
+        "go on",
+        "--env",
+        "e1",
+    ]);
+    let wanted = [
+        "-c",
+        "model=o3",
+        "--yolo",
+        "-i",
+        "a.png",
+        "b.png",
+        "-s",
+        "read-only",
+    ];
+    assert_eq!(kept(&args, &CODEX), strings(&wanted));
 }
 
 #[test]

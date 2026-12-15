@@ -13,6 +13,8 @@ pub(in crate::workspace) const GRACE: Duration = Duration::from_secs(5);
 /// A tab whose program ended, as it was saved: its home, its place in that home's strip and whether it showed.
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::workspace) struct Ended {
+    /// The tab it was, which a tab taking its place names.
+    pub id: TabId,
     pub at: Instant,
     pub home: Home,
     pub index: usize,
@@ -78,6 +80,7 @@ impl Workspace {
             return;
         };
         let end = Ended {
+            id,
             at: Instant::now(),
             shown: self.shown.get(&home) == Some(&id),
             tab,
@@ -97,7 +100,7 @@ impl Workspace {
     }
 
     /// The home of the tab at `at` and its place among that home's saved tabs.
-    pub(in crate::workspace) fn strip_place(&self, at: usize) -> (Home, usize) {
+    fn strip_place(&self, at: usize) -> (Home, usize) {
         let home = self.tabs[at].home.clone();
         let index = (self.tabs[..at].iter())
             .filter(|tab| tab.home == home && (tab.term().is_some() || tab.doc().is_some()))
@@ -105,18 +108,16 @@ impl Workspace {
         (home, index)
     }
 
-    /// Forgets the newest end at `index` of `home`, as a tab that takes its place is saved itself.
-    pub(in crate::workspace) fn forget_end(&mut self, home: &Home, index: usize) {
-        let Some(persist) = self.persist.as_mut() else {
-            return;
-        };
-        let found = (persist.ended.iter()).rposition(|end| &end.home == home && end.index == index);
-        if let Some(at) = found {
-            persist.ended.remove(at);
-            log::info!(
-                "workspace: an ended tab of {home:?} leaves the file; another takes its place"
-            );
-        }
+    /// Takes tab `id`'s end out of the file, as a tab taking its place is saved itself: its home and place there.
+    pub(in crate::workspace) fn take_end(&mut self, id: TabId) -> Option<(Home, usize)> {
+        let persist = self.persist.as_mut()?;
+        let at = persist.ended.iter().position(|end| end.id == id)?;
+        let end = persist.ended.remove(at);
+        log::info!(
+            "workspace: tab {}'s end leaves the file; another takes its place",
+            id.0
+        );
+        Some((end.home, end.index))
     }
 
     /// Forgets the ends past their grace, and saves their removal.

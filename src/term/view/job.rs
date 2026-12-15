@@ -3,11 +3,13 @@
 use super::*;
 use crate::term::Quote;
 
-/// What empties the line a shell's editor holds: Ctrl-U in a POSIX shell, Escape in PowerShell and cmd.
+/// What empties the line a shell's editor holds: Ctrl-U in a POSIX shell; in PowerShell Escape on Windows, Ctrl-A then Ctrl-K elsewhere, where its Emacs keys read Escape as Meta; Escape in cmd.
 pub fn clearing(quote: Quote) -> &'static [u8] {
     match quote {
         Quote::Posix => b"\x15",
-        Quote::PowerShell | Quote::Cmd => b"\x1b",
+        Quote::PowerShell if cfg!(windows) => b"\x1b",
+        Quote::PowerShell => b"\x01\x0b",
+        Quote::Cmd => b"\x1b",
     }
 }
 
@@ -103,6 +105,18 @@ mod tests {
         );
         assert!(line_text(&words(&["a\nb"]), Quote::Posix).is_err());
         assert_eq!(clearing(Quote::Posix), b"\x15");
+        assert_eq!(clearing(Quote::Cmd), b"\x1b");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn powershell_s_line_empties_at_escape_on_windows() {
         assert_eq!(clearing(Quote::PowerShell), b"\x1b");
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn powershell_s_line_empties_without_escape_elsewhere() {
+        assert_eq!(clearing(Quote::PowerShell), b"\x01\x0b");
     }
 }

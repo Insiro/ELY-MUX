@@ -8,7 +8,7 @@ use gpui::{Context, Window};
 use super::super::{Workspace, dialogs::Asking, projects::notice};
 use crate::{
     agents::Agent,
-    projects::{TabId, claude::Watch},
+    projects::{Home, TabId, claude::Watch},
     sessions::{Hooked, Job, Need, Session},
     term::shell::Start,
 };
@@ -296,12 +296,26 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Where a tab goes to stand `index`th among `home`'s saved tabs.
+    fn place_in(&self, home: &Home, index: usize) -> usize {
+        let places: Vec<usize> = (0..self.tabs.len())
+            .filter(|&at| {
+                let tab = &self.tabs[at];
+                &tab.home == home && (tab.term().is_some() || tab.doc().is_some())
+            })
+            .collect();
+        match places.get(index) {
+            Some(&at) => at,
+            None => places.last().map_or(self.tabs.len(), |last| last + 1),
+        }
+    }
+
     /// Tab `id`'s own `claude` ends, and a tab of it resuming its session takes its place.
     fn respawn(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
         let Some(at) = self.index(id) else {
             return;
         };
-        let (home, index) = self.strip_place(at);
+        let home = self.tabs[at].home.clone();
         let shown = self.current_id() == Some(id);
         let Some(session) = self.tabs[at].term() else {
             return;
@@ -345,15 +359,21 @@ impl Workspace {
                 cx.background_executor().timer(STEP).await;
             }
             let _ = this.update_in(cx, |this, window, cx| {
-                this.forget_end(&home, index);
+                // Where its end left it, as tabs may have moved since the restart began.
+                let ended = this.take_end(id);
+                let home = ended.as_ref().map_or(home, |(home, _)| home.clone());
                 let program = (shell.as_str(), args);
-                let place = (home, None);
+                let place = (home.clone(), None);
                 let new = match this.begin(program, Start::In(folder), place, None, window, cx) {
                     Ok(new) => new,
                     Err(error) => return notice("et.claude.restart_failed", error, window, cx),
                 };
                 let tab = this.tabs.pop().expect("the tab just added");
-                this.tabs.insert(at.min(this.tabs.len()), tab);
+                let to = match ended {
+                    Some((_, index)) => this.place_in(&home, index),
+                    None => at.min(this.tabs.len()),
+                };
+                this.tabs.insert(to, tab);
                 if let Some(session) = this.index(new).and_then(|at| this.tabs[at].term_mut()) {
                     (session.name, session.claude) = (name, session_id);
                 }
