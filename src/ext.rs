@@ -28,6 +28,7 @@ pub mod rpc;
 #[cfg(test)]
 mod tests;
 pub mod tree;
+pub mod unpack;
 pub mod vault;
 pub mod view;
 
@@ -104,7 +105,7 @@ pub fn init(cx: &mut App) {
         changes: HashMap::new(),
         generation: 0,
     });
-    control::rediscover(cx);
+    control::read(true, cx);
     cx.spawn(async move |cx| {
         while let Some((id, turn, heard)) = hearing.next().await {
             cx.update(|cx| hear(&id, turn, heard, cx));

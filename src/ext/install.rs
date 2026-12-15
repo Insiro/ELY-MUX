@@ -1,4 +1,4 @@
-//! An extension added as a link in the extensions folder to a folder of the user's, and removed by that link alone.
+//! An extension added as a link in the extensions folder to a folder of the user's, and removed by that link alone; an archive's folder is deleted whole.
 
 use std::{
     fs,
@@ -55,12 +55,15 @@ pub fn add(root: &Path, chosen: &Path) -> anyhow::Result<Manifest> {
     Ok(read)
 }
 
-/// Removes the link `<root>/<id>`, a junction on Windows too; a real folder is the user's own and is refused, never deleted.
+/// Removes the link `<root>/<id>`, a junction on Windows too, or an archive's folder whole; any other real folder is the user's own and is refused, never deleted.
 pub fn remove(root: &Path, id: &str) -> anyhow::Result<PathBuf> {
     ensure!(manifest::sound_id(id), "ext: id {id:?} is no sound id");
     let link = root.join(id);
     let meta =
         fs::symlink_metadata(&link).with_context(|| format!("ext: {} is gone", link.display()))?;
+    if !meta.file_type().is_symlink() && super::unpack::archived(&link) {
+        return super::unpack::delete(root, id);
+    }
     if !meta.file_type().is_symlink() {
         bail!(
             "ext: {} is a folder of its own, not a link; remove it yourself",

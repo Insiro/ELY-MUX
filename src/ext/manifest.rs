@@ -35,6 +35,8 @@ pub struct Manifest {
     pub folder: PathBuf,
     /// Where the folder points when it is a link, as Add extension makes it.
     pub link: Option<PathBuf>,
+    /// Whether an archive's install put it there, so an update may replace it and Remove may delete it.
+    pub archived: bool,
     pub sections: Vec<Section>,
     pub settings: Vec<Field>,
 }
@@ -95,7 +97,7 @@ pub fn sound_id(id: &str) -> bool {
 }
 
 /// Whether `name`, before its first dot, is CON, PRN, AUX, NUL, COM1 to COM9 or LPT1 to LPT9, in any case.
-fn reserved(name: &str) -> bool {
+pub fn reserved(name: &str) -> bool {
     let stem = name
         .split('.')
         .next()
@@ -190,6 +192,7 @@ pub fn parse(text: &str, folder: &Path) -> anyhow::Result<Manifest> {
         cwd,
         folder: folder.to_path_buf(),
         link: None,
+        archived: false,
         sections,
         settings,
     })
@@ -212,10 +215,11 @@ pub fn text(folder: &Path) -> anyhow::Result<String> {
 fn read(folder: &Path) -> anyhow::Result<Manifest> {
     let mut manifest = parse(&text(folder)?, folder)?;
     manifest.link = fs::read_link(folder).ok();
+    manifest.archived = super::unpack::archived(folder);
     Ok(manifest)
 }
 
-/// Every extension under `root`, by folder name, and a line for each manifest skipped; no folder means none.
+/// Every extension under `root`, by folder name, hidden folders passed by, and a line for each manifest skipped; no folder means none.
 pub fn discover(root: &Path) -> (Vec<Manifest>, Vec<String>) {
     let entries = match fs::read_dir(root) {
         Ok(entries) => entries,
@@ -231,6 +235,7 @@ pub fn discover(root: &Path) -> (Vec<Manifest>, Vec<String>) {
     };
     let mut folders: Vec<PathBuf> = entries
         .filter_map(Result::ok)
+        .filter(|entry| !entry.file_name().to_string_lossy().starts_with('.'))
         .map(|entry| entry.path())
         .filter(|path| path.is_dir())
         .collect();

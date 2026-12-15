@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use super::{
     Extensions, finish, found, kept,
     manifest::{self, Manifest},
+    process::Exit,
     stop, views_of,
 };
 use crate::settings::SettingsStore;
@@ -51,12 +52,20 @@ pub fn root(cx: &App) -> Option<std::path::PathBuf> {
 
 /// Reads the extensions folder again off the main thread.
 pub fn rediscover(cx: &mut App) {
+    read(false, cx);
+}
+
+/// Reads the extensions folder off the main thread, at start after deleting the scratch folders a run left.
+pub(super) fn read(start: bool, cx: &mut App) {
     let Some(root) = root(cx) else {
         return;
     };
-    let reading = cx
-        .background_executor()
-        .spawn(async move { manifest::discover(&root) });
+    let reading = cx.background_executor().spawn(async move {
+        if start {
+            super::unpack::sweep(&root);
+        }
+        manifest::discover(&root)
+    });
     cx.spawn(async move |cx| {
         let (list, problems) = reading.await;
         cx.update(|cx| found(list, problems, cx));
@@ -114,6 +123,31 @@ pub fn restart(id: &str, cx: &mut App) {
     }
     for (_, view) in views {
         let _ = view.update(cx, |view, cx| view.reload(cx));
+    }
+}
+
+/// How long a halted extension may take to leave before its folder is touched: past both of `stop`'s graces.
+pub const LEAVE: Duration = Duration::from_secs(8);
+
+/// Stops extension `id` before its folder is replaced or deleted; whether it ran or showed views, and what waits on its exit.
+pub fn halt_for_folder(id: &str, why: &str, cx: &mut App) -> (bool, Option<Exit>) {
+    let busy = status(id, cx) == Status::Running || !views_of(id, cx).is_empty();
+    let exit = (cx.global::<Extensions>().hosts.get(id)).map(|host| host.process.exit());
+    halt(id, why, cx);
+    log::info!("ext: {id} halts, {why}, busy {busy}");
+    (busy, exit)
+}
+
+/// Waits off the main thread until a halted extension's process is gone; none, at once.
+pub fn left(exit: Option<Exit>) -> anyhow::Result<()> {
+    exit.map_or(Ok(()), |exit| exit.wait(LEAVE))
+}
+
+/// An archive is installed: the manifests read again, and an updated extension that was busy starts afresh.
+pub fn installed(id: &str, busy: bool, read: (Vec<Manifest>, Vec<String>), cx: &mut App) {
+    super::found(read.0, read.1, cx);
+    if busy && enabled(id, cx) {
+        restart(id, cx);
     }
 }
 

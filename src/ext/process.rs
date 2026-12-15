@@ -38,6 +38,8 @@ enum Pid {
     Stopped,
     /// Its leader is reaped; its group may live on.
     Ended(u32),
+    /// It never started.
+    Never,
 }
 
 /// A started extension; a send only queues for its writer thread, `None` closing its input.
@@ -67,6 +69,7 @@ impl Process {
             .name(format!("ext-{id}"))
             .spawn(move || run(&manifest, search(), queue, (&held, &kept), &sink));
         if let Err(error) = started {
+            *locked(&pid) = Pid::Never;
             log::error!("ext: {id}'s thread did not start: {error}");
             told(Heard::Gone(format!("its thread did not start: {error}")));
         }
@@ -104,6 +107,11 @@ impl Process {
         }
     }
 
+    /// What tells when this process and its group are gone.
+    pub fn exit(&self) -> Exit {
+        Exit(self.pid.clone())
+    }
+
     /// As the app quits: its input closes and its group is terminated at once, killed after `grace` if the app still runs.
     pub fn quit(&self, grace: Duration) {
         let _ = self.out.send(None);
@@ -117,6 +125,32 @@ impl Process {
                 signal(group, Signal::Kill);
             }
         });
+    }
+}
+
+/// A stopped process's handle, which waits until none of its group runs.
+#[derive(Clone)]
+pub struct Exit(Arc<Mutex<Pid>>);
+
+impl Exit {
+    /// Blocks until the process is gone, a start still under way counted as running, polling, or fails after `most`.
+    pub fn wait(&self, most: Duration) -> anyhow::Result<()> {
+        let since = Instant::now();
+        loop {
+            let pending = matches!(*locked(&self.0), Pid::Starting | Pid::Stopped);
+            let running = alive(&self.0);
+            if !pending && running.is_none() {
+                return Ok(());
+            }
+            let who = running.map_or("its starting process".to_string(), |pid| {
+                format!("pid {pid}")
+            });
+            ensure!(
+                since.elapsed() < most,
+                "ext: {who} still runs after {most:?}; a process still holds files in the folder"
+            );
+            thread::sleep(Duration::from_millis(50));
+        }
     }
 }
 
@@ -228,6 +262,7 @@ fn run(
     let mut child = match spawn(manifest, &search) {
         Ok(child) => child,
         Err(error) => {
+            *locked(pid) = Pid::Never;
             log::error!("ext: {id} did not start: {error:#}");
             return sink(Heard::Gone(format!("{error:#}")));
         }

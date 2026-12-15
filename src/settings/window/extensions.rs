@@ -1,5 +1,6 @@
-//! Settings › Extensions: each extension found, its state and switch, Reload, Open folder and Remove, its own settings, and Add extension….
+//! Settings › Extensions: each extension found, its state and switch, Reload, Open folder and Remove, its own settings, Add extension… and Install from archive….
 
+use anyhow::Context as _;
 use ely_gpui_component::{
     buttons::{Button, ButtonVariant},
     feedback::InlineMessage,
@@ -23,6 +24,7 @@ use crate::ext::{
     manifest::Manifest,
 };
 
+mod archive;
 pub mod fields;
 mod list;
 mod rows;
@@ -46,7 +48,7 @@ pub fn open(id: &str, cx: &mut App) {
     }
 }
 
-/// The page's own state: the settings' fields, the extension or list entry asked to be removed, the entries open, the field to focus, and what last failed.
+/// The page's own state: the settings' fields, the extension or list entry asked to be removed, the entries open, the field to focus, what last failed, and an update waiting.
 #[derive(Default)]
 pub struct Page {
     fields: fields::ByExtension,
@@ -55,12 +57,14 @@ pub struct Page {
     open: std::collections::HashSet<String>,
     focus: Option<(String, String)>,
     trouble: Option<SharedString>,
+    /// An archive unpacked that waits on the question before it replaces its extension.
+    updating: Option<archive::Waiting>,
     /// The extension an entry's menu asked for, drawn first.
     first: Option<String>,
 }
 
 impl SettingsWindow {
-    /// Add extension…, what failed, then each extension under its name.
+    /// Add extension… and Install from archive…, what failed, then each extension under its name.
     pub(super) fn extensions_page(&self, cx: &Context<Self>) -> Div {
         let this = cx.entity();
         let add = Button::new("ext-add", text(cx, "et.ext.add", &[]))
@@ -81,7 +85,13 @@ impl SettingsWindow {
             .flex()
             .flex_col()
             .gap_6()
-            .child(div().flex().child(add))
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(add)
+                    .child(self.archive_button(cx)),
+            )
             .children(trouble)
             .children(none)
             .children(sections)
@@ -127,7 +137,7 @@ impl SettingsWindow {
             let folder = folder.clone();
             move |_, _, cx| cx.open_with_system(&folder)
         });
-        let linked = manifest.link.is_some();
+        let linked = manifest.link.is_some() || manifest.archived;
         let remove =
             button(("ext-remove", &id), word("et.ext.remove"), IconName::Trash2).on_click({
                 let (id, folder) = (id.clone(), manifest.folder.display().to_string());
@@ -161,10 +171,13 @@ impl SettingsWindow {
         section
     }
 
-    /// The question before a link or a list entry is removed.
+    /// The question before a link, an archive's folder or a list entry is removed, or an archive replaces its extension.
     pub(super) fn extension_dialog(&self, cx: &Context<Self>) -> Option<AnyElement> {
         if let Some(removing) = &self.extensions.removing_entry {
             return Some(self.entry_dialog(removing, cx));
+        }
+        if let Some(update) = self.update_dialog(cx) {
+            return Some(update);
         }
         let id = self.extensions.removing.clone()?;
         let this = cx.entity();
@@ -178,7 +191,13 @@ impl SettingsWindow {
             }
         };
         let title = text(cx, "et.ext.remove_title", &[("id", &id)]);
-        let message = text(cx, "et.ext.remove_body", &[("id", &id)]);
+        let archived = crate::ext::find(&id, cx).is_some_and(|m| m.archived);
+        let body = if archived {
+            "et.ext.remove_archive_body"
+        } else {
+            "et.ext.remove_body"
+        };
+        let message = text(cx, body, &[("id", &id)]);
         Some(
             ConfirmDialog::new("ext-remove-confirm", title, message, closed)
                 .confirm(text(cx, "et.ext.remove", &[]))
@@ -255,16 +274,18 @@ fn add(this: &Entity<SettingsWindow>, window: &mut Window, cx: &mut App) {
         .detach();
 }
 
-/// Removes `id`'s link off the main thread, then its passwords and choices, then reads the extensions again.
+/// Stops `id`, waits off the main thread for it to leave, removes its link or archive's folder, then its passwords and choices, then reads the extensions again.
 fn remove(this: &Entity<SettingsWindow>, id: String, cx: &mut App) {
     let (Some(root), Some(manifest)) = (control::root(cx), crate::ext::find(&id, cx).cloned())
     else {
         return;
     };
     let this = this.clone();
-    let removing = cx
-        .background_executor()
-        .spawn(async move { install::remove(&root, &id) });
+    let (_, exit) = control::halt_for_folder(&id, "it is removed", cx);
+    let removing = cx.background_executor().spawn(async move {
+        control::left(exit).context("it stays stopped; Reload starts it")?;
+        install::remove(&root, &id)
+    });
     cx.spawn(async move |cx| {
         let removed = removing.await;
         cx.update(|cx| {

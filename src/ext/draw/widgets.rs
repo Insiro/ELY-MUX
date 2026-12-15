@@ -155,8 +155,7 @@ impl Paint<'_> {
             .into_any_element()
     }
 
-    /// A bordered group under its title, which folds it.
-    /// `key` keeps its fold: its id, else its path. Enter and Space fold it as a press does.
+    /// A bordered group under its title, folded by a press, Enter or Space; `key`, its id else its path, keeps its fold.
     pub(super) fn section(
         &self,
         title: &str,
