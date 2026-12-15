@@ -263,6 +263,31 @@ pub const MESSAGES: &[(&str, &str)] = &[
         "et.claude.not_started_body",
         "shell 一直没有运行 claude 或 codex，因此该标签页现在是普通终端。",
     ),
+    ("et.claude.restart", "重启 Claude 会话"),
+    ("et.codex.restart", "重启 Codex 会话"),
+    ("et.claude.restart_title", "重启智能体？"),
+    (
+        "et.claude.restart_body",
+        "它仍在工作或等待你的回应；重启会中断本轮。会话将按其 ID 恢复。",
+    ),
+    ("et.claude.restart_confirm", "重启"),
+    ("et.claude.restart_failed", "无法重启会话"),
+    (
+        "et.claude.restart_slow",
+        "智能体在 {seconds} 秒内未退出，因此未启动任何内容；它可能仍在运行。",
+    ),
+    (
+        "et.claude.restart_none",
+        "此标签页中没有运行 Claude 或 Codex。",
+    ),
+    (
+        "et.claude.restart_other",
+        "此标签页正在运行其他程序；请先结束它。",
+    ),
+    (
+        "et.claude.restart_busy",
+        "Shell 正在运行一个此系统无法结束的命令；请先结束它。",
+    ),
     ("et.projects.others", "其他"),
     ("et.projects.title", "项目"),
     ("et.projects.add", "添加项目"),

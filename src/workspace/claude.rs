@@ -1,6 +1,7 @@
 //! Agent tabs: a shell whose integration starts `claude` at its first prompt, by id, or `codex`, afresh or by id.
 
 mod agents;
+mod restart;
 
 use std::{path::Path, time::Duration};
 

@@ -249,3 +249,64 @@ fn zsh_and_bash_keep_the_agent_s_name() {
     keeps_the_agent(&installed("zsh"), &[".zshrc"]);
     keeps_the_agent(&installed("bash"), &[".bashrc", ".bash_profile"]);
 }
+
+/// A restart's way: the shell's `claude` job read, asked to end by group, then a resume typed at the prompt again.
+#[test]
+fn a_claude_job_ends_by_its_group_and_resumes_at_the_prompt() {
+    use std::os::unix::fs::PermissionsExt;
+    let zsh = installed("zsh");
+    let bin = folder("claude-restart-bin");
+    let log = bin.join("log");
+    let fake = concat!(
+        "#!/bin/sh\ntrap 'echo term >> \"$ELY_TEST_LOG\"; exit 143' TERM\n",
+        "printf 'claude %s\\n' \"$*\" >> \"$ELY_TEST_LOG\"\n",
+        "case \"$*\" in *--resume*) exit 0;; esac\nwhile :; do sleep 0.1; done\n",
+    );
+    fs::write(bin.join("claude"), fake).expect("a fake");
+    fs::set_permissions(bin.join("claude"), fs::Permissions::from_mode(0o755)).expect("755");
+    let path = format!("{}:{}", bin.display(), env::var("PATH").unwrap_or_default());
+    let env = vec![
+        ("PATH".into(), path),
+        ("ELY_TEST_LOG".into(), log.display().to_string()),
+    ];
+    let mut run = Run::with(&zsh, &[], env);
+    run.until("the first prompt", |run| run.marks.contains(&Mark::Input));
+    assert_eq!(
+        run.pty.job().expect("the foreground"),
+        None,
+        "the shell reads"
+    );
+    run.send("claude --model opus --verbose");
+    let read = |log: &Path| fs::read_to_string(log).unwrap_or_default();
+    run.until("claude's trap", |_| read(&log).contains("--verbose"));
+    run.until("claude's job", |run| {
+        run.pty
+            .job()
+            .ok()
+            .flatten()
+            .is_some_and(|(_, args)| args.len() > 2)
+    });
+    let (group, args) = run.pty.job().expect("the foreground").expect("a job");
+    assert!(
+        args.ends_with(&["--model".into(), "opus".into(), "--verbose".into()]),
+        "{args:?}"
+    );
+    crate::term::pty::terminate(group).expect("the group is signalled");
+    run.until("claude's end", |run| {
+        run.marks.contains(&Mark::Done(Some(143))) && run.pty.job().ok() == Some(None)
+    });
+    let id = session::new_id();
+    run.send(&format!("claude --resume {id}"));
+    run.until("the resume's end", |run| {
+        run.marks.contains(&Mark::Done(Some(0)))
+    });
+    let text = fs::read_to_string(&log).expect("the log");
+    let wanted = format!("claude --model opus --verbose\nterm\nclaude --resume {id}\n");
+    assert_eq!(text, wanted, "{args:?}\n{}", run.screen());
+    assert!(
+        crate::term::pty::terminate(1).is_err(),
+        "init is never signalled"
+    );
+    run.finish();
+    fs::remove_dir_all(bin).expect("cleanup");
+}

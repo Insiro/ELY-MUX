@@ -34,6 +34,10 @@ pub(super) enum Asking {
     CloseClaude {
         id: TabId,
     },
+    /// Restarting an agent that works or waits on the user.
+    Restart {
+        id: TabId,
+    },
     /// Closing a document tab with unsaved edits.
     CloseDoc {
         id: TabId,
@@ -223,6 +227,21 @@ impl Workspace {
                     .on_confirm(move |window, cx| {
                         submit.update(cx, |this, cx| {
                             this.close(id, window, cx);
+                            this.refocus(window, cx);
+                        })
+                    })
+                    .into_any_element()
+            }
+            Asking::Restart { id } => {
+                let id = *id;
+                let title = text(cx, "et.claude.restart_title", &[]);
+                let message = text(cx, "et.claude.restart_body", &[]);
+                ConfirmDialog::new("restart-agent", title, message, closed)
+                    .confirm(text(cx, "et.claude.restart_confirm", &[]))
+                    .destructive()
+                    .on_confirm(move |window, cx| {
+                        submit.update(cx, |this, cx| {
+                            this.restart(id, window, cx);
                             this.refocus(window, cx);
                         })
                     })
