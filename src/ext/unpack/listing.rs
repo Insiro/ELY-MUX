@@ -82,8 +82,15 @@ pub(super) fn watched(mut command: Command, into: &Path) -> anyhow::Result<()> {
         text
     });
     let status = loop {
-        if let Some(status) = child.try_wait()? {
-            break status;
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {}
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = said.join();
+                return Err(error).with_context(|| format!("ext: {program} did not report"));
+            }
         }
         if held(into) > MOST_UNPACKED {
             let _ = child.kill();

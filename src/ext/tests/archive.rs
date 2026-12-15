@@ -319,7 +319,13 @@ fn a_stranded_old_folder_is_put_back_only_where_nothing_stands() {
     extension(&root.join(".stranded-logs-5/old"), "logs", "1.0.0");
     extension(&root.join(".stranded-taken-6/old"), "taken", "1.0.0");
     extension(&root.join("taken"), "taken", "2.0.0");
+    extension(&root.join(".unpack-1-2/old"), "kept", "1.0.0");
+    fs::write(root.join(".unpack-1-2/.stranded"), "kept").expect("a mark");
     unpack::sweep(&root);
+    assert!(
+        root.join("kept/dist/main.js").is_file(),
+        "a marked scratch is put back"
+    );
     assert_eq!(
         fs::read_to_string(root.join("logs/dist/main.js")).expect("back"),
         "1.0.0"

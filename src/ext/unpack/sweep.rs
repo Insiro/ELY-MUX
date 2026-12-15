@@ -17,6 +17,9 @@ pub(super) fn nanos() -> u128 {
     (SystemTime::now().duration_since(UNIX_EPOCH)).map_or(0, |d| d.as_nanos())
 }
 
+/// The file naming the extension whose old folder a scratch folder keeps, when it could not be renamed.
+pub const STRANDED: &str = ".stranded";
+
 /// Renames a scratch folder holding an old folder a swap could not put back to `.stranded-<id>-<ns>`, which no sweep deletes; where it lies.
 pub(super) fn strand(scratch: PathBuf, root: &Path, id: &str) -> PathBuf {
     let stranded = root.join(format!(".stranded-{id}-{}", nanos()));
@@ -24,6 +27,9 @@ pub(super) fn strand(scratch: PathBuf, root: &Path, id: &str) -> PathBuf {
         Ok(()) => stranded,
         Err(error) => {
             log::error!("ext: {} is not renamed: {error}", scratch.display());
+            if let Err(error) = fs::write(scratch.join(STRANDED), id) {
+                log::error!("ext: {} is not marked stranded: {error}", scratch.display());
+            }
             scratch
         }
     }
@@ -37,13 +43,18 @@ pub fn sweep(root: &Path) {
     for entry in entries.filter_map(Result::ok) {
         let name = entry.file_name().to_string_lossy().into_owned();
         if let Some(rest) = name.strip_prefix(".stranded-") {
-            restore(root, &entry.path(), rest);
+            let id = rest.rsplit_once('-').map_or("", |(id, _)| id);
+            restore(root, &entry.path(), id);
             continue;
         }
         let Some(rest) = (name.strip_prefix(".unpack-")).or_else(|| name.strip_prefix(".remove-"))
         else {
             continue;
         };
+        if let Ok(id) = fs::read_to_string(entry.path().join(STRANDED)) {
+            restore(root, &entry.path(), id.trim());
+            continue;
+        }
         if !stale(rest) {
             log::info!("ext: {name} may be another run's; it stays");
             continue;
@@ -86,10 +97,10 @@ fn runs(_: u32) -> bool {
 }
 
 /// Moves `<stranded>/old` back to `<root>/<id>` while nothing stands there, then deletes the stranded folder; otherwise it stays.
-fn restore(root: &Path, stranded: &Path, rest: &str) {
-    let Some((id, _)) = rest.rsplit_once('-').filter(|(id, _)| sound_id(id)) else {
+fn restore(root: &Path, stranded: &Path, id: &str) {
+    if !sound_id(id) {
         return log::warn!("ext: {} names no extension; it stays", stranded.display());
-    };
+    }
     let (old, target) = (stranded.join("old"), root.join(id));
     let empty = matches!(fs::symlink_metadata(&target), Err(e) if e.kind() == ErrorKind::NotFound);
     if !empty || !old.is_dir() {
