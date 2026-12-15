@@ -360,7 +360,7 @@ impl Workspace {
             }
             let _ = this.update_in(cx, |this, window, cx| {
                 // Where its end left it, as tabs may have moved since the restart began.
-                let ended = this.take_end(id);
+                let ended = this.end_place(id);
                 let home = ended.as_ref().map_or(home, |(home, _)| home.clone());
                 let program = (shell.as_str(), args);
                 let place = (home.clone(), None);
@@ -368,6 +368,7 @@ impl Workspace {
                     Ok(new) => new,
                     Err(error) => return notice("et.claude.restart_failed", error, window, cx),
                 };
+                this.take_end(id);
                 let tab = this.tabs.pop().expect("the tab just added");
                 let to = match ended {
                     Some((_, index)) => this.place_in(&home, index),

@@ -162,3 +162,23 @@ fn a_tab_s_own_claude_resumes_without_its_old_session_flags() {
     let bare = respawned(&[], None);
     assert_eq!(bare, strings(&["--continue"]));
 }
+
+#[test]
+fn an_unlisted_flag_stays_a_switch_only_before_a_flag_or_the_end() {
+    let args = strings(&[
+        "--brand-new",
+        "value",
+        "--chrome",
+        "--model",
+        "opus",
+        "--other",
+    ]);
+    let wanted = ["--chrome", "--model", "opus", "--other"];
+    assert_eq!(kept(&args, &CLAUDE), strings(&wanted));
+}
+
+#[test]
+fn everything_after_a_double_dash_goes() {
+    let args = strings(&["--verbose", "--", "--model", "opus", "a prompt"]);
+    assert_eq!(kept(&args, &CLAUDE), strings(&["--verbose"]));
+}

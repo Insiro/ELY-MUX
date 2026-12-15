@@ -21,6 +21,8 @@ pub(in crate::workspace) struct Cut {
     many: &'static [&'static str],
     /// Flags kept with a value when one follows.
     maybe: &'static [&'static str],
+    /// Flags kept alone, so a word after them is a prompt.
+    switch: &'static [&'static str],
     /// Flags that skip the agent's permission questions, logged when carried.
     pub dangerous: &'static [&'static str],
 }
@@ -84,6 +86,28 @@ pub(in crate::workspace) const CLAUDE: Cut = Cut {
         "--tools",
     ],
     maybe: &["--debug", "-d", "--prompt-suggestions", "--remote-control"],
+    switch: &[
+        "--verbose",
+        "--dangerously-skip-permissions",
+        "--allow-dangerously-skip-permissions",
+        "--allow-account-switch",
+        "--ax-screen-reader",
+        "--bare",
+        "--brief",
+        "--chrome",
+        "--no-chrome",
+        "--disable-slash-commands",
+        "--exclude-dynamic-system-prompt-sections",
+        "--forward-subagent-text",
+        "--ide",
+        "--include-hook-events",
+        "--include-partial-messages",
+        "--no-session-persistence",
+        "--replay-user-messages",
+        "--restricted",
+        "--safe-mode",
+        "--strict-mcp-config",
+    ],
     dangerous: &["--dangerously-skip-permissions"],
 };
 
@@ -113,6 +137,18 @@ pub(in crate::workspace) const CODEX: Cut = Cut {
     ],
     many: &["-i", "--image"],
     maybe: &[],
+    switch: &[
+        "--oss",
+        "--search",
+        "--yolo",
+        "--full-auto",
+        "--dangerously-bypass-approvals-and-sandbox",
+        "--dangerously-bypass-hook-trust",
+        "--approve-for-me",
+        "--strict-config",
+        "--no-alt-screen",
+        "--no-daemon",
+    ],
     dangerous: &["--dangerously-bypass-approvals-and-sandbox", "--yolo"],
 };
 
@@ -152,6 +188,10 @@ pub(in crate::workspace) fn kept(args: &[String], cut: &Cut) -> Vec<String> {
     let mut kept = Vec::new();
     let mut args = args.iter().peekable();
     while let Some(arg) = args.next() {
+        // What follows `--` is the program's, a prompt among it.
+        if arg == "--" {
+            break;
+        }
         if !arg.starts_with('-') {
             continue;
         }
@@ -160,6 +200,22 @@ pub(in crate::workspace) fn kept(args: &[String], cut: &Cut) -> Vec<String> {
             None => (arg.as_str(), false),
         };
         let has = |list: &[&str]| list.contains(&flag);
+        let lists = [
+            cut.drop,
+            cut.drop_one,
+            cut.drop_maybe,
+            cut.one,
+            cut.many,
+            cut.maybe,
+            cut.switch,
+        ];
+        // A flag no list names may own the word after it, so both go.
+        let unknown = !joined && !lists.iter().any(|list| has(list));
+        if unknown && args.peek().is_some_and(|next| !next.starts_with('-')) {
+            args.next();
+            log::info!("app: a restart drops {flag} and the word after it");
+            continue;
+        }
         let dropped = has(cut.drop) || has(cut.drop_one) || has(cut.drop_maybe);
         if !dropped {
             kept.push(arg.clone());

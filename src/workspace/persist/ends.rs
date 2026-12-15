@@ -108,16 +108,25 @@ impl Workspace {
         (home, index)
     }
 
-    /// Takes tab `id`'s end out of the file, as a tab taking its place is saved itself: its home and place there.
-    pub(in crate::workspace) fn take_end(&mut self, id: TabId) -> Option<(Home, usize)> {
-        let persist = self.persist.as_mut()?;
-        let at = persist.ended.iter().position(|end| end.id == id)?;
-        let end = persist.ended.remove(at);
-        log::info!(
-            "workspace: tab {}'s end leaves the file; another takes its place",
-            id.0
-        );
-        Some((end.home, end.index))
+    /// Where tab `id`'s end left it: its home and place there.
+    pub(in crate::workspace) fn end_place(&self, id: TabId) -> Option<(Home, usize)> {
+        let ended = &self.persist.as_ref()?.ended;
+        let end = ended.iter().find(|end| end.id == id)?;
+        Some((end.home.clone(), end.index))
+    }
+
+    /// Takes tab `id`'s end out of the file, as a tab taking its place is saved itself.
+    pub(in crate::workspace) fn take_end(&mut self, id: TabId) {
+        let Some(persist) = self.persist.as_mut() else {
+            return;
+        };
+        if let Some(at) = persist.ended.iter().position(|end| end.id == id) {
+            persist.ended.remove(at);
+            log::info!(
+                "workspace: tab {}'s end leaves the file; another takes its place",
+                id.0
+            );
+        }
     }
 
     /// Forgets the ends past their grace, and saves their removal.
