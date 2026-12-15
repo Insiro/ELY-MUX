@@ -23,6 +23,25 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("et.settings.extensions", "Extensions"),
     ("et.ext.add", "Add extension…"),
     ("et.ext.choose", "Choose an extension's folder"),
+    ("et.ext.archive", "Install from archive…"),
+    (
+        "et.ext.choose_archive",
+        "Choose an extension's .zip or .tar.gz archive",
+    ),
+    (
+        "et.ext.archive_failed",
+        "The archive is not installed: {why}",
+    ),
+    ("et.ext.update", "Update"),
+    ("et.ext.update_title", "Update {id}?"),
+    (
+        "et.ext.update_body",
+        "Version {old} is replaced by {new}: its folder is deleted and the archive's put in its place. It stops while this happens and starts again after.",
+    ),
+    (
+        "et.ext.remove_archive_body",
+        "Its folder, installed from an archive, is deleted with everything in it, and its settings and passwords are removed.",
+    ),
     ("et.ext.none", "No extensions are installed."),
     ("et.ext.folder", "Folder"),
     ("et.ext.status", "Status"),

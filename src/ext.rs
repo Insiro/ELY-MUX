@@ -28,6 +28,7 @@ pub mod rpc;
 #[cfg(test)]
 mod tests;
 pub mod tree;
+pub mod unpack;
 pub mod vault;
 pub mod view;
 

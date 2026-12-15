@@ -35,6 +35,8 @@ pub struct Manifest {
     pub folder: PathBuf,
     /// Where the folder points when it is a link, as Add extension makes it.
     pub link: Option<PathBuf>,
+    /// Whether an archive's install put it there, so an update may replace it and Remove may delete it.
+    pub archived: bool,
     pub sections: Vec<Section>,
     pub settings: Vec<Field>,
 }
@@ -190,6 +192,7 @@ pub fn parse(text: &str, folder: &Path) -> anyhow::Result<Manifest> {
         cwd,
         folder: folder.to_path_buf(),
         link: None,
+        archived: false,
         sections,
         settings,
     })
@@ -212,6 +215,7 @@ pub fn text(folder: &Path) -> anyhow::Result<String> {
 fn read(folder: &Path) -> anyhow::Result<Manifest> {
     let mut manifest = parse(&text(folder)?, folder)?;
     manifest.link = fs::read_link(folder).ok();
+    manifest.archived = super::unpack::archived(folder);
     Ok(manifest)
 }
 

@@ -12,6 +12,7 @@ use super::{
     rpc::{self, Incoming, Line},
 };
 
+mod archive;
 #[cfg(unix)]
 mod host;
 mod lists;

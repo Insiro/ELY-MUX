@@ -117,6 +117,22 @@ pub fn restart(id: &str, cx: &mut App) {
     }
 }
 
+/// Stops extension `id` before an archive replaces its folder; whether it ran or showed views, so it starts again after.
+pub fn halt_for_update(id: &str, cx: &mut App) -> bool {
+    let busy = status(id, cx) == Status::Running || !views_of(id, cx).is_empty();
+    halt(id, "it is updated", cx);
+    log::info!("ext: {id} halts for its update, busy {busy}");
+    busy
+}
+
+/// An archive is installed: the manifests read again, and an updated extension that was busy starts afresh.
+pub fn installed(id: &str, busy: bool, read: (Vec<Manifest>, Vec<String>), cx: &mut App) {
+    super::found(read.0, read.1, cx);
+    if busy && enabled(id, cx) {
+        restart(id, cx);
+    }
+}
+
 /// Extension `id` is removed: its passwords, its choices and its sidebar entry go.
 pub fn forget(manifest: &Manifest, cx: &mut App) {
     kept::forget(&manifest.id, cx);
