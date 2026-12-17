@@ -1,0 +1,83 @@
+//! A start that fails says why in a dialog, since a release build on Windows logs to no console.
+
+use ely_gpui_component::i18n::{I18n, text};
+use gpui::{
+    App, AppContext as _, Bounds, Context, IntoElement, PromptLevel, Render, Window, WindowBounds,
+    WindowOptions, div, px, size,
+};
+
+use crate::{i18n, settings::Language};
+
+/// The dialog's window; the dialog is all it shows.
+struct Refused;
+
+impl Render for Refused {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
+/// Logs `error`, shows it with Quit and Open settings file, opens that file and asks again until Quit.
+pub fn refused(error: &anyhow::Error, cx: &mut App) -> anyhow::Result<()> {
+    log::error!("{error:#}");
+    // The settings may be what failed, so their language may be unknown.
+    if !cx.has_global::<I18n>() {
+        cx.set_global(i18n::catalogs(Language::English));
+    }
+    let title = text(cx, "et.start.failed", &[]);
+    let quit = text(cx, "et.start.quit", &[]);
+    let open = text(cx, "et.start.open_settings", &[]);
+    let detail = format!("{error:#}");
+    let file = match crate::identity::config_dir() {
+        Ok(folder) => Some(folder.join("settings.json")),
+        Err(error) => {
+            log::error!("app: the refused start offers no settings file: {error:#}");
+            None
+        }
+    };
+    let bounds = Bounds::centered(None, size(px(480.), px(240.)), cx);
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        ..WindowOptions::default()
+    };
+    cx.open_window(options, move |window, cx| {
+        window
+            .spawn(cx, async move |cx| {
+                loop {
+                    let answers = match file {
+                        Some(_) => vec![quit.as_ref(), open.as_ref()],
+                        None => vec![quit.as_ref()],
+                    };
+                    let answer = cx.update(|window, cx| {
+                        window.prompt(PromptLevel::Critical, &title, Some(&detail), &answers, cx)
+                    });
+                    let Ok(answer) = answer else {
+                        return log::info!("app: the refused start's window is gone");
+                    };
+                    match (answer.await, &file) {
+                        (Ok(1), Some(file)) => {
+                            log::info!("app: the refused start opens {}", file.display());
+                            if let Err(error) = cx.update(|_, cx| cx.open_with_system(file)) {
+                                return log::error!(
+                                    "app: the refused start opens nothing: {error:#}"
+                                );
+                            }
+                        }
+                        _ => break,
+                    }
+                }
+                log::info!("app: the refused start is read; quitting");
+                if let Err(error) = cx.update(|_, cx| cx.quit()) {
+                    log::error!("app: the refused start does not quit: {error:#}");
+                }
+            })
+            .detach();
+        window.on_window_should_close(cx, |_, cx| {
+            log::info!("app: the refused start's window closes; quitting");
+            cx.quit();
+            true
+        });
+        cx.new(|_| Refused)
+    })?;
+    Ok(())
+}
