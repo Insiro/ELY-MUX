@@ -17,7 +17,7 @@ if [[ -o interactive ]]; then
     # The user's options may not bend the script.
     builtin setopt local_options unset no_ksh_arrays no_sh_word_split no_err_return no_err_exit
     if [[ -n $_ely_ran ]]; then
-      builtin printf '\e]133;D;%s\a' $ret
+      builtin printf '\e]133;D;%s;aid=elyterminal\a' $ret
       _ely_ran=
     fi
     _ely_cl_now=
@@ -114,7 +114,7 @@ if [[ -o interactive ]]; then
       _ely_cl_now=
       builtin printf '\e]133;A;aid=elyterminal\a'
     fi
-    builtin printf '\e]133;C\a\e]2;%s\a' "${1//[[:cntrl:]]/}"
+    builtin printf '\e]133;C;aid=elyterminal\a\e]2;%s\a' "${1//[[:cntrl:]]/}"
   }
   builtin autoload -Uz add-zsh-hook
   add-zsh-hook precmd _ely_precmd

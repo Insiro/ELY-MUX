@@ -1,5 +1,5 @@
 use super::*;
-use crate::term::mouse::MouseMode;
+use crate::term::{mouse::MouseMode, titles};
 
 /// What the scanner finds in `chunks`, each one read: a body, or `RESET`.
 fn scan(chunks: &[&[u8]]) -> Vec<String> {
