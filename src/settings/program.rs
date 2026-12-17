@@ -88,7 +88,15 @@ pub(super) fn program(path: &Path) -> bool {
     path.is_file() && unsafe { libc::access(name.as_ptr(), libc::X_OK) } == 0
 }
 
+/// An App Execution Alias's reparse point opens for no program, so its own entry stands; `CreateProcess` starts it.
 #[cfg(not(unix))]
 pub(super) fn program(path: &Path) -> bool {
-    path.is_file()
+    path.is_file() || (alias(path) && path.symlink_metadata().is_ok_and(|meta| !meta.is_dir()))
+}
+
+/// Whether `path` lies in the folder Windows puts its App Execution Aliases in.
+pub fn alias(path: &Path) -> bool {
+    path.parent()
+        .and_then(Path::file_name)
+        .is_some_and(|name| name.eq_ignore_ascii_case("WindowsApps"))
 }

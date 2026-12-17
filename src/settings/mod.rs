@@ -18,7 +18,7 @@ use crate::themes;
 pub use extensions::ExtChoice;
 pub use picture::{PictureAxis, PictureLength, PicturePosition, PictureRepeat, PictureSize};
 pub use profiles::{Profile, command_line, words};
-pub use program::{gone, program_path, program_path_in};
+pub use program::{alias, gone, program_path, program_path_in};
 pub use store::{SettingsStore, load, save};
 
 /// Where new sessions start: home, the shown folder, `start_folder`.
