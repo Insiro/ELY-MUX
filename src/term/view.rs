@@ -20,7 +20,7 @@ use ely_gpui_component::{
 use futures::StreamExt;
 use gpui::{
     Bounds, Context, EventEmitter, ExternalPaths, FocusHandle, Focusable, IntoElement, MouseButton,
-    ParentElement, Pixels, Render, SharedString, Styled, Subscription, Task, Window, div,
+    ParentElement, Pixels, Render, SharedString, Styled, Subscription, Task, Window, canvas, div,
     prelude::*, px,
 };
 
@@ -48,9 +48,6 @@ use crate::{settings::SettingsStore, themes};
 
 /// How long the cursor shows, then hides, while it blinks.
 pub const BLINK: Duration = Duration::from_millis(600);
-
-/// How long the cursor glides to a new cell.
-const GLIDE: Duration = Duration::from_millis(90);
 
 /// What a terminal tells its owner.
 #[derive(Clone, Debug, PartialEq)]
@@ -231,35 +228,6 @@ impl TerminalView {
         self.pty.pid
     }
 
-    /// Where the cursor is drawn on its way to `to`, in cells.
-    pub(super) fn glide_position(&self, to: (usize, usize)) -> (f32, f32) {
-        let end = (to.0 as f32, to.1 as f32);
-        match self.glide {
-            Some((from, start)) if self.target == Some(to) => {
-                let t = start.elapsed().as_secs_f32() / GLIDE.as_secs_f32();
-                if t >= 1. {
-                    return end;
-                }
-                let e = t * t * (3. - 2. * t);
-                (from.0 + (end.0 - from.0) * e, from.1 + (end.1 - from.1) * e)
-            }
-            _ => end,
-        }
-    }
-
-    /// Starts a glide from where the cursor is drawn when its cell changes.
-    fn follow(&mut self, target: Option<(usize, usize)>, smooth: bool) {
-        match (self.target, target) {
-            (_, None) => self.glide = None,
-            (Some(from), Some(to)) if smooth && from != to => {
-                self.glide = Some((self.glide_position(from), Instant::now()));
-            }
-            (_, Some(_)) if !smooth => self.glide = None,
-            _ => {}
-        }
-        self.target = target;
-    }
-
     /// What programs in this terminal say they are doing.
     pub fn records(&self) -> &Records {
         &self.records
@@ -331,6 +299,10 @@ impl TerminalView {
     /// Tells a program that asked, by mode 1004, when the terminal gains or loses focus.
     fn refocus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.active = window.is_window_active();
+        // Its release may land in another app.
+        if !self.active {
+            self.end_selection(cx);
+        }
         let focused = self.focus.is_focused(window) && window.is_window_active();
         if focused != self.focused {
             self.focused = focused;
@@ -480,11 +452,16 @@ impl Render for TerminalView {
                 root.text_color(ink.fg).child(format!("{error:#}"))
             }
         };
+        let this = cx.entity();
         div()
             .relative()
             .size_full()
             .child(root)
             .children(scrollbar::bar(span, window, cx))
+            .child(canvas(
+                |_, _, _| {},
+                move |_, _, window, cx| super::pointer::follow_drag(&this, window, cx),
+            ))
             .children(
                 self.find_box(cx)
                     .map(|found| div().absolute().top_2().right_4().child(found)),
@@ -495,4 +472,5 @@ impl Render for TerminalView {
 }
 
 mod events;
+mod glide;
 mod job;
