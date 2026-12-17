@@ -376,3 +376,7 @@ impl TerminalView {
 mod hover_tests;
 
 mod copy;
+
+mod guard;
+
+pub(super) use guard::Pasting;

@@ -184,6 +184,8 @@ pub struct Settings {
     pub copy_on_select: bool,
     /// A right press copies a selection, else pastes, as Windows Terminal does.
     pub right_click_paste: bool,
+    /// A paste a shell would run at once asks first.
+    pub paste_protection: bool,
     /// Ely peeks over the main window's top edge.
     pub ely: bool,
     /// How far in from the pane's left edge she stands, in points, as a drag left her.
@@ -281,6 +283,7 @@ impl Default for Settings {
             natural_text_editing: false,
             copy_on_select: false,
             right_click_paste: cfg!(windows),
+            paste_protection: true,
             ely: true,
             ely_left: 140.0,
             check_updates: true,
