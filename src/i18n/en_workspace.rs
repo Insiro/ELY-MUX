@@ -251,4 +251,12 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("et.projects.nest", "Move into project"),
     ("et.projects.unnest", "Remove from project"),
     ("et.tab.view_tree", "View worktree"),
+    ("et.paste.title", "Paste {count} lines?"),
+    (
+        "et.paste.detail",
+        "The text holds line breaks, and the program did not ask for a bracketed paste, so a shell may run each line at once.",
+    ),
+    ("et.paste.more", "and {count} more lines"),
+    ("et.paste.cancel", "Cancel"),
+    ("et.paste.go", "Paste"),
 ];

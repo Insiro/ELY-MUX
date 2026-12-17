@@ -95,6 +95,14 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("et.backdrop.mica_alt", "Mica Alt"),
     ("et.appearance.padding_x", "Horizontal padding"),
     ("et.appearance.padding_y", "Vertical padding"),
+    (
+        "et.appearance.extend_padding_background",
+        "Extend background to edges",
+    ),
+    (
+        "et.appearance.extend_padding_background_hint",
+        "Fills leftover pixels past the last column and row with edge cells' background colors",
+    ),
     ("et.appearance.image", "Background image"),
     (
         "et.appearance.image_hint",
@@ -486,12 +494,4 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("et.settings.agents", "Agents"),
     ("et.settings.agents_launch", "Launch"),
     ("et.settings.agents_ide", "IDE"),
-    ("et.paste.title", "Paste {count} lines?"),
-    (
-        "et.paste.detail",
-        "The text holds line breaks, and the program did not ask for a bracketed paste, so a shell may run each line at once.",
-    ),
-    ("et.paste.more", "and {count} more lines"),
-    ("et.paste.cancel", "Cancel"),
-    ("et.paste.go", "Paste"),
 ];

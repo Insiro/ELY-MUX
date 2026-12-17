@@ -92,6 +92,14 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("et.backdrop.mica_alt", "云母 Alt"),
     ("et.appearance.padding_x", "水平边距"),
     ("et.appearance.padding_y", "垂直边距"),
+    (
+        "et.appearance.extend_padding_background",
+        "背景色延伸到边缘",
+    ),
+    (
+        "et.appearance.extend_padding_background_hint",
+        "用边缘格子的背景色填充最后一列和最后一行外的剩余像素",
+    ),
     ("et.appearance.image", "背景图片"),
     (
         "et.appearance.image_hint",
@@ -447,12 +455,4 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("et.settings.agents", "智能体"),
     ("et.settings.agents_launch", "启动"),
     ("et.settings.agents_ide", "IDE"),
-    ("et.paste.title", "粘贴 {count} 行？"),
-    (
-        "et.paste.detail",
-        "这段文字含有换行，程序没有开启括号粘贴，shell 可能立即逐行执行。",
-    ),
-    ("et.paste.more", "另有 {count} 行"),
-    ("et.paste.cancel", "取消"),
-    ("et.paste.go", "粘贴"),
 ];
