@@ -25,7 +25,7 @@ pub mod read;
 mod tests;
 pub(crate) mod tree;
 mod view;
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", windows, test))]
 mod web;
 
 use kind::{Kind, language};
@@ -130,7 +130,7 @@ impl Document {
         let mut hooks = vec![cx.on_release(|doc, cx| doc.forget_image(cx))];
         let focus = cx.focus_handle();
         // A web view draws over everything, so it shows only while the document holds the keys.
-        if cfg!(target_os = "macos") && kind == Kind::Html && place == Place::Tab {
+        if cfg!(any(target_os = "macos", windows)) && kind == Kind::Html && place == Place::Tab {
             hooks.push(cx.on_focus_in(&focus, window, |_, _, cx| cx.notify()));
             hooks.push(cx.on_focus_out(&focus, window, |_, _, _, cx| cx.notify()));
         }
@@ -194,9 +194,11 @@ impl Document {
         self.place
     }
 
-    /// Whether HTML shows as a page: in a tab, on macOS.
+    /// Whether HTML shows as a page: in a tab, on macOS and Windows.
     fn webby(&self) -> bool {
-        cfg!(target_os = "macos") && self.kind == Kind::Html && self.place == Place::Tab
+        cfg!(any(target_os = "macos", windows))
+            && self.kind == Kind::Html
+            && self.place == Place::Tab
     }
 
     /// Lets a web view lie over the window, or not while a dialog asks.

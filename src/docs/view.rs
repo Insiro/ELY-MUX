@@ -103,19 +103,30 @@ impl Document {
             .into_any_element()
     }
 
-    /// HTML in a tab on macOS as its page, while no dialog asks and the document holds the keys, since a page draws over menus and dialogs; else none, and its source shows.
-    #[cfg(target_os = "macos")]
-    fn page(&self, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
+    /// The page's address while HTML in a tab may show as its page: no dialog asks and the document holds the keys, since a page draws over menus and dialogs; else none, and its source shows.
+    #[cfg(any(target_os = "macos", windows))]
+    fn page_url(&self, window: &Window, cx: &App) -> Option<String> {
         if !self.webby() || !self.web || self.editing() || !self.focus.contains_focused(window, cx)
         {
             return None;
         }
-        let url = super::web::file_url(&self.path, self.stamp.as_ref()?)?;
+        super::web::file_url(&self.path, self.stamp.as_ref()?)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn page(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let url = self.page_url(window, cx)?;
         let page = WebView::new(self.id("doc-web", cx), WebSource::Url(url.into()));
         Some(div().flex_1().min_h_0().child(page).into_any_element())
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    fn page(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let url = self.page_url(window, cx)?;
+        super::web::windows::page(self.id("doc-web", cx), url, window, cx)
+    }
+
+    #[cfg(not(any(target_os = "macos", windows)))]
     fn page(&self, _: &Window, _: &Context<Self>) -> Option<AnyElement> {
         None
     }

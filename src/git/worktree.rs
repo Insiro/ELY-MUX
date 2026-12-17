@@ -152,7 +152,7 @@ pub fn remove_worktree(main: &Path, tree: &Path, force: bool) -> anyhow::Result<
             log::warn!("git: {error:#}; pruning the worktrees whose folders are gone");
             run(main, &["worktree", "prune"], &[])?;
             let left = worktrees(main)?.unwrap_or_default();
-            if let Some(kept) = left.iter().find(|worktree| worktree.path == tree) {
+            if let Some(kept) = left.iter().find(|worktree| worktree.path == *tree) {
                 let why = if kept.locked {
                     "it is locked"
                 } else {
