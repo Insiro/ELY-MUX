@@ -28,7 +28,10 @@ fn a_window_left_unmaximized_writes_no_maximized_field() {
     let settings: Settings = serde_json::from_str("{}").expect("every field has a default");
     assert!(!settings.window_maximized, "a first start is not maximized");
     let text = serde_json::to_string(&settings).expect("settings write");
-    assert!(!text.contains("window_maximized"), "an older build reads it");
+    assert!(
+        !text.contains("window_maximized"),
+        "an older build reads it"
+    );
     let maximized = Settings {
         window_maximized: true,
         ..Settings::default()

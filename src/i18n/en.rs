@@ -370,7 +370,6 @@ pub const MESSAGES: &[(&str, &str)] = &[
         "Their errors showed as they woke; retry, or forget them.",
     ),
     ("et.empty.retry", "Retry"),
-    ("et.session.start_folder", "The Start in folder is unusable"),
     ("et.store.corrupt", "The workspace file was unusable"),
     (
         "et.store.corrupt_body",

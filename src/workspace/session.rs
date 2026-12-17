@@ -1,42 +1,55 @@
 use std::path::PathBuf;
 
-use gpui::{AppContext, Context, Window};
+use gpui::{App, AppContext, Context, Window};
 
-use super::{Body, Tab, Workspace, claude::ready, projects::notice};
+use super::{Body, Tab, Workspace, claude::ready, folder::said, projects::notice};
 use crate::{
     projects::{
         Home, TabId,
         claude::{self, Mode},
     },
     sessions::Session,
-    settings::{self, SettingsStore, StartIn},
+    settings::{SettingsStore, StartIn},
     term::{
         Events, Launch, Pty, TerminalView, config,
-        shell::{ShellIntegration, Start, launch},
+        shell::{ShellIntegration, Start, folder_or_home, launch, shell_or_default},
         spawn,
     },
 };
+
+/// Why a new session runs another shell or folder than the settings name, each under its title's key.
+pub(super) type Gone = Vec<(&'static str, anyhow::Error)>;
+
+/// The Shell setting's program, or the default shell's empty one, with why in `gone`, where it names none.
+pub(super) fn set_shell(gone: &mut Gone, cx: &App) -> String {
+    let (shell, why) = shell_or_default(&SettingsStore::get(cx).shell);
+    gone.extend(why.map(|why| ("et.start.shell_gone", why)));
+    shell.to_string()
+}
 
 impl Workspace {
     /// A tab of the set shell in the selected home, where Start in says.
     pub(super) fn new_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Err(error) = self.new_tab(window, cx) {
-            log::error!("app: no new tab: {error:#}");
+            said(vec![("et.session.failed", error)], window, cx);
         }
     }
 
-    /// `new_session`, its failure given back; a folder the user was told is missing opens nothing.
+    /// `new_session`, its failure given back; a project folder the user was told is missing opens nothing.
     pub(super) fn new_tab(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> anyhow::Result<()> {
-        let Some(start) = self.start_in(window, cx) else {
+        let mut gone = Gone::new();
+        let Some(start) = self.start_in(&mut gone, window, cx) else {
             return Ok(());
         };
-        let shell = SettingsStore::get(cx).shell.clone();
+        let shell = set_shell(&mut gone, cx);
         let place = (self.selected.clone(), None);
-        self.open((&shell, Vec::new()), start, place, None, window, cx)
+        let opened = self.open((&shell, Vec::new()), start, place, None, window, cx);
+        said(gone, window, cx);
+        opened
     }
 
     /// A profile's session: `shell` with `args`, in `folder` or where Start in says.
@@ -47,9 +60,10 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let mut gone = Gone::new();
         let start = match folder {
             Some(folder) => Start::In(folder),
-            None => match self.start_in(window, cx) {
+            None => match self.start_in(&mut gone, window, cx) {
                 Some(start) => start,
                 None => return,
             },
@@ -57,12 +71,18 @@ impl Workspace {
         log::info!("app: a profile opens {shell} with {} arguments", args.len());
         let place = (self.selected.clone(), None);
         if let Err(error) = self.open((&shell, args), start, place, None, window, cx) {
-            log::error!("app: no profile session: {error:#}");
+            gone.push(("et.profile.failed", error));
         }
+        said(gone, window, cx);
     }
 
-    /// Where a new session starts: a project's home in its folder, an extension's at home, Others where Start in says; none, told, when that folder is gone.
-    pub(super) fn start_in(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<Start> {
+    /// Where a new session starts: a project's home in its folder, an extension's at home, Others where Start in says; none, told, when a project's folder is gone, and home, with why in `gone`, when Start in's is.
+    pub(super) fn start_in(
+        &self,
+        gone: &mut Gone,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Start> {
         if let Home::Ext(_) = &self.selected {
             return Some(Start::Home);
         }
@@ -82,13 +102,11 @@ impl Workspace {
                     .and_then(|tab| tab.term())
                     .map_or(Start::Home, |s| Start::In(s.folder.clone())),
             ),
-            StartIn::Folder => match settings::start_folder(&settings.start_folder) {
-                Ok(folder) => Some(Start::In(folder)),
-                Err(error) => {
-                    notice("et.session.start_folder", error, window, cx);
-                    None
-                }
-            },
+            StartIn::Folder => {
+                let (start, why) = folder_or_home(&settings.start_folder);
+                gone.extend(why.map(|why| ("et.start.folder_gone", why)));
+                Some(start)
+            }
         }
     }
 
@@ -132,10 +150,12 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> anyhow::Result<()> {
+        let mut gone = Gone::new();
         let (shell, args) = match self.current().and_then(|tab| tab.term()) {
             Some(session) => (session.shell.clone(), session.args.clone()),
-            None => (SettingsStore::get(cx).shell.clone(), Vec::new()),
+            None => (set_shell(&mut gone, cx), Vec::new()),
         };
+        said(gone, window, cx);
         let home = self.home_for(&folder);
         log::info!("app: tab here {} in {home:?}", folder.display());
         let after = (home == self.selected).then(|| self.current_id()).flatten();

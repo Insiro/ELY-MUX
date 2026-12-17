@@ -259,4 +259,14 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("et.paste.more", "and {count} more lines"),
     ("et.paste.cancel", "Cancel"),
     ("et.paste.go", "Paste"),
+    (
+        "et.start.shell_gone",
+        "Shell not found; started the default shell",
+    ),
+    (
+        "et.start.folder_gone",
+        "Start in folder not found; started in Home",
+    ),
+    ("et.profile.failed", "Profile could not start"),
+    ("et.session.failed", "Session could not start"),
 ];

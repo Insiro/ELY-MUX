@@ -18,7 +18,7 @@ use crate::themes;
 pub use extensions::ExtChoice;
 pub use picture::{PictureAxis, PictureLength, PicturePosition, PictureRepeat, PictureSize};
 pub use profiles::{Profile, command_line, words};
-pub use program::{program_path, program_path_in};
+pub use program::{gone, program_path, program_path_in};
 pub use store::{SettingsStore, load, save};
 
 /// Where new sessions start: home, the shown folder, `start_folder`.
@@ -380,7 +380,7 @@ impl Settings {
             );
         }
         if !self.background_image.is_empty() {
-            background_image(&self.background_image)?;
+            full("background_image", &self.background_image)?;
         }
         anyhow::ensure!(!self.font_family.is_empty(), "font_family is empty");
         anyhow::ensure!(
@@ -388,10 +388,10 @@ impl Settings {
             "font_fallbacks holds an empty family"
         );
         if !self.shell.is_empty() {
-            program_path(&self.shell)?;
+            program::form(&self.shell)?;
         }
         if !self.start_folder.is_empty() {
-            start_folder(&self.start_folder)?;
+            full("start_folder", &self.start_folder)?;
         }
         for (at, profile) in self.profiles.iter().enumerate() {
             profile.check()?;
@@ -413,6 +413,34 @@ impl Settings {
         );
         extensions::check(&self.extensions)
     }
+
+    /// Each value naming a program, folder or picture outside the file, where it differs from `was`, names one that is there; the error names the field.
+    pub fn found(&self, was: &Settings) -> anyhow::Result<()> {
+        if !self.shell.is_empty() && self.shell != was.shell {
+            program_path(&self.shell)?;
+        }
+        if !self.start_folder.is_empty() && self.start_folder != was.start_folder {
+            start_folder(&self.start_folder)?;
+        }
+        if !self.background_image.is_empty() && self.background_image != was.background_image {
+            background_image(&self.background_image)?;
+        }
+        for profile in &self.profiles {
+            if !was.profiles.contains(profile) {
+                profile.found()?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// `value` of `field` is a full path.
+fn full(field: &str, value: &str) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        Path::new(value).is_absolute(),
+        "{field} is {value:?}, not a full path"
+    );
+    Ok(())
 }
 
 /// The background picture: a full path to a file.

@@ -241,4 +241,14 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("et.paste.more", "另有 {count} 行"),
     ("et.paste.cancel", "取消"),
     ("et.paste.go", "粘贴"),
+    (
+        "et.start.shell_gone",
+        "找不到设定的 Shell，已改用默认 shell",
+    ),
+    (
+        "et.start.folder_gone",
+        "找不到起始位置文件夹，已改在主目录启动",
+    ),
+    ("et.profile.failed", "配置文件无法启动"),
+    ("et.session.failed", "会话无法启动"),
 ];

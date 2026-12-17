@@ -349,7 +349,6 @@ pub const MESSAGES: &[(&str, &str)] = &[
         "唤醒时已显示其错误；可重试或忘记它们。",
     ),
     ("et.empty.retry", "重试"),
-    ("et.session.start_folder", "“启动于”文件夹不可用"),
     ("et.store.corrupt", "工作区文件无法使用"),
     (
         "et.store.corrupt_body",
