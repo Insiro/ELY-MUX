@@ -84,9 +84,13 @@ pub fn bind_keys(cx: &mut App) {
         ["tab", "shift-tab", "f6", "shift-f6"]
             .map(|key| KeyBinding::new(key, NoAction, Some(CONTEXT))),
     );
-    // Windows pastes on Ctrl-V too, as Windows Terminal does.
+    // Windows pastes on Ctrl-V too, and takes its own Insert keys, as Windows Terminal does.
     if cfg!(windows) {
-        cx.bind_keys([KeyBinding::new("ctrl-v", Paste, Some(CONTEXT))]);
+        cx.bind_keys([
+            KeyBinding::new("ctrl-v", Paste, Some(CONTEXT)),
+            KeyBinding::new("ctrl-insert", Copy, Some(CONTEXT)),
+            KeyBinding::new("shift-insert", Paste, Some(CONTEXT)),
+        ]);
     }
 }
 
