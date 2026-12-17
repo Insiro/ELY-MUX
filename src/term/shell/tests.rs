@@ -18,6 +18,7 @@ use crate::{
 
 mod claude;
 mod resets;
+mod msys;
 mod resize;
 mod start;
 
