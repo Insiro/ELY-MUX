@@ -3,8 +3,8 @@ use std::ops::Range;
 use alacritty_terminal::{grid::Scroll, term::TermMode};
 use ely_gpui_component::forms::{Copy, Paste, SelectAll};
 use gpui::{
-    App, Bounds, Context, EntityInputHandler, KeyBinding, KeyDownEvent, KeyUpEvent, Keystroke,
-    NoAction, Pixels, Point, UTF16Selection, Window, actions,
+    App, Bounds, Context, EntityInputHandler, Global, KeyBinding, KeyDownEvent, KeyUpEvent,
+    Keystroke, Modifiers, NoAction, Pixels, Point, UTF16Selection, Window, actions,
 };
 
 use super::{
@@ -30,8 +30,17 @@ pub const CONTEXT: &str = "Terminal";
 /// The key context of a terminal's find box.
 pub const FIND: &str = "TerminalFind";
 
+/// The modifiers of the last key pressed, read before bindings run, since an action carries no key.
+#[derive(Clone, Copy, Default)]
+pub struct Pressed(pub Modifiers);
+
+impl Global for Pressed {}
+
 /// The terminal's keys; Ely's focus keys reach its listeners.
 pub fn bind_keys(cx: &mut App) {
+    cx.set_global(Pressed::default());
+    cx.intercept_keystrokes(|event, _, cx| cx.set_global(Pressed(event.keystroke.modifiers)))
+        .detach();
     let (copy, paste, all, find, clear, reset) = if cfg!(target_os = "macos") {
         ("cmd-c", "cmd-v", "cmd-a", "cmd-f", "cmd-k", "cmd-r")
     } else {
