@@ -246,6 +246,41 @@ fn a_page_address_escapes_its_path_and_carries_the_stamp() {
 }
 
 #[test]
+fn a_windows_page_address_names_its_drive_or_share() {
+    let stamp = super::read::Stamp {
+        mtime: None,
+        len: 7,
+    };
+    let at = |path, windows| super::web::address(path, windows, &stamp).unwrap_or_default();
+    assert_eq!(
+        at(r"C:\my site\a#b.html", true),
+        "file:///C:/my%20site/a%23b.html?v=0-7"
+    );
+    assert_eq!(at(r"\\?\D:\x.html", true), "file:///D:/x.html?v=0-7");
+    assert_eq!(
+        at(r"\\server\share\x.html", true),
+        "file://server/share/x.html?v=0-7"
+    );
+    assert_eq!(
+        at(r"\\?\UNC\server\share\x.html", true),
+        "file://server/share/x.html?v=0-7"
+    );
+    assert_eq!(
+        at(r"\\wsl$\Ubuntu\x.html", true),
+        "file://wsl$/Ubuntu/x.html?v=0-7",
+        "a share's host as written"
+    );
+    assert_eq!(at(r"\\.\COM1", true), "", "a device has no page");
+    assert_eq!(at(r"\\?\GLOBALROOT\Device\x.html", true), "");
+    assert_eq!(at(r"\\?\Volume{1234}\x.html", true), "");
+    assert_eq!(
+        at(r"/tmp/a\b:c.html", false),
+        "file:///tmp/a%5Cb%3Ac.html?v=0-7",
+        "a backslash and a colon are a Unix name's own"
+    );
+}
+
+#[test]
 fn a_file_moved_on_only_when_its_text_differs_or_it_went() {
     use super::{edit::stale, read::Stamp};
     let at = |len| Some(Stamp { mtime: None, len });

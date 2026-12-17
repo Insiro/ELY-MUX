@@ -1,18 +1,27 @@
+#[cfg(unix)]
 use std::{
     collections::HashMap,
+    process::{Command, Stdio},
+};
+use std::{
     fs,
     io::Write,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
 };
 
 use serde_json::{Value, json};
 
 use super::{
-    Agent, SCRIPT, Spool, Started,
+    Agent, Spool, Started,
     codex::entries,
-    install::{Places, apply, change, command, edit, moved, verify},
-    parse, write_script,
+    install::{change, command, edit},
+    parse,
+};
+#[cfg(unix)]
+use super::{
+    SCRIPT,
+    install::{Places, apply, moved, verify},
+    write_script,
 };
 
 const PANE: &str = "0b5f8c4e-6b7a-4d2e-9f1a-2c3d4e5f6a7b";
@@ -234,6 +243,7 @@ fn a_file_is_backed_up_once_and_written_only_on_a_change() {
 }
 
 /// Codex's app server as far as trust goes: entries keyed by place in `hooks.json`, a hash of each command.
+#[cfg(unix)]
 struct Fake {
     file: PathBuf,
     trusted: HashMap<String, String>,
@@ -241,6 +251,7 @@ struct Fake {
     down: bool,
 }
 
+#[cfg(unix)]
 impl Fake {
     fn new(file: PathBuf) -> Self {
         let (trusted, calls) = (HashMap::new(), Vec::new());
