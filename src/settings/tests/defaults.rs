@@ -41,3 +41,18 @@ fn a_window_left_unmaximized_writes_no_maximized_field() {
     let read: Settings = serde_json::from_str(&text).expect("it reads back");
     assert!(read.window_maximized);
 }
+
+#[test]
+fn switches_on_by_default_are_written_only_when_off() {
+    let text = serde_json::to_string(&Settings::default()).expect("settings write");
+    assert!(!text.contains("paste_protection"), "{text}");
+    assert!(!text.contains("extend_padding_background"), "{text}");
+    let off = Settings {
+        paste_protection: false,
+        extend_padding_background: false,
+        ..Settings::default()
+    };
+    let text = serde_json::to_string(&off).expect("settings write");
+    let read: Settings = serde_json::from_str(&text).expect("it reads back");
+    assert!(!read.paste_protection && !read.extend_padding_background);
+}

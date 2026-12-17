@@ -177,7 +177,8 @@ pub struct Settings {
     pub backdrop: Backdrop,
     pub padding_x: f32,
     pub padding_y: f32,
-    /// Extends edge cells' grounds across the leftover room past whole columns and rows.
+    /// Extends edge cells' grounds across the leftover room past whole columns and rows; written only when off, so an older build reads the file.
+    #[serde(skip_serializing_if = "on")]
     pub extend_padding_background: bool,
     pub scrollback: u32,
     pub option_as_alt: OptionAsAlt,
@@ -186,7 +187,8 @@ pub struct Settings {
     pub copy_on_select: bool,
     /// A right press copies a selection, else pastes, as Windows Terminal does.
     pub right_click_paste: bool,
-    /// A paste a shell would run at once asks first.
+    /// A paste a shell would run at once asks first; written only when off, so an older build reads the file.
+    #[serde(skip_serializing_if = "on")]
     pub paste_protection: bool,
     /// Ely peeks over the main window's top edge.
     pub ely: bool,
@@ -432,6 +434,11 @@ impl Settings {
         }
         Ok(())
     }
+}
+
+/// Whether a switch is on, its default, which goes unwritten.
+fn on(value: &bool) -> bool {
+    *value
 }
 
 /// `value` of `field` is a full path.
