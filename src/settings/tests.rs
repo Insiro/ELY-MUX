@@ -5,6 +5,8 @@ use super::{
     *,
 };
 
+mod defaults;
+
 #[test]
 fn defaults_are_valid() {
     Settings::default().validate().expect("defaults pass");
@@ -18,13 +20,6 @@ fn a_file_without_the_session_switches_leaves_them_on() {
         settings.session_menu,
         "a right press opens the menu by default"
     );
-    assert!(
-        settings.extend_padding_background,
-        "edge grounds extend by default"
-    );
-    let off: Settings =
-        serde_json::from_str(r#"{"extend_padding_background": false}"#).expect("parses");
-    assert!(!off.extend_padding_background);
 }
 
 #[test]
@@ -91,15 +86,6 @@ fn a_usage_panel_from_before_reads_as_git_and_writes_git() {
     let text = serde_json::to_string(&settings).expect("encodes");
     assert!(!text.contains(r#""usage""#), "{text}");
     assert!(text.contains(r#""panel":"git""#), "{text}");
-}
-
-#[test]
-fn natural_text_editing_is_on_by_default_on_macos_and_a_saved_false_stays() {
-    let settings: Settings = serde_json::from_str("{}").expect("every field has a default");
-    assert_eq!(settings.natural_text_editing, cfg!(target_os = "macos"));
-    let settings: Settings =
-        serde_json::from_str(r#"{"natural_text_editing": false}"#).expect("a saved switch reads");
-    assert!(!settings.natural_text_editing);
 }
 
 #[test]
