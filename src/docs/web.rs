@@ -7,15 +7,18 @@ use std::{fmt::Write as _, path::Path, time::UNIX_EPOCH};
 
 use super::read::Stamp;
 
-/// `path` as a `file://` address, stamped so a change loads afresh; none for a path not in UTF-8.
+/// `path` as a `file://` address, stamped so a change loads afresh; none for a path not in UTF-8 or a Windows device's.
 pub fn file_url(path: &Path, stamp: &Stamp) -> Option<String> {
-    Some(address(path.to_str()?, cfg!(windows), stamp))
+    address(path.to_str()?, cfg!(windows), stamp)
 }
 
-/// `text`'s address, each byte outside a path's plain set escaped; a Windows path's backslashes turn to slashes, `\\?\` goes, a drive gains a leading slash and a share's server is the host.
-pub(super) fn address(text: &str, windows: bool, stamp: &Stamp) -> String {
+/// `text`'s address, each byte outside a path's plain set escaped; a Windows path's backslashes turn to slashes, `\\?\` goes, a drive gains a leading slash and a share's server is the host, kept as written; none for `\\.\`.
+pub(super) fn address(text: &str, windows: bool, stamp: &Stamp) -> Option<String> {
     let path = if windows {
         let slashed = text.replace('\\', "/");
+        if slashed.starts_with("//./") {
+            return None;
+        }
         match (
             slashed.strip_prefix("//?/UNC/"),
             slashed.strip_prefix("//?/"),
@@ -29,7 +32,33 @@ pub(super) fn address(text: &str, windows: bool, stamp: &Stamp) -> String {
     };
     let mut url = String::from("file://");
     let rest = match path.strip_prefix("//") {
-        Some(share) if windows => share,
+        Some(share) if windows => {
+            let (host, rest) = share.split_at(share.find('/').unwrap_or(share.len()));
+            for byte in host.bytes() {
+                match byte {
+                    b'A'..=b'Z'
+                    | b'a'..=b'z'
+                    | b'0'..=b'9'
+                    | b'-'
+                    | b'.'
+                    | b'_'
+                    | b'~'
+                    | b'!'
+                    | b'$'
+                    | b'&'
+                    | b'\''
+                    | b'('
+                    | b')'
+                    | b'*'
+                    | b'+'
+                    | b','
+                    | b';'
+                    | b'=' => url.push(byte as char),
+                    _ => write!(url, "%{byte:02X}").expect("a String takes writes"),
+                }
+            }
+            rest
+        }
         _ => {
             if windows && !path.starts_with('/') {
                 url.push('/');
@@ -50,5 +79,5 @@ pub(super) fn address(text: &str, windows: bool, stamp: &Stamp) -> String {
         .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
         .map_or(0, |since| since.as_nanos());
     write!(url, "?v={nanos}-{}", stamp.len).expect("a String takes writes");
-    url
+    Some(url)
 }

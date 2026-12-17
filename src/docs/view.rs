@@ -123,7 +123,7 @@ impl Document {
     #[cfg(windows)]
     fn page(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let url = self.page_url(window, cx)?;
-        super::web::windows::page(self.id("doc-web", cx), url, window, cx)
+        super::web::windows::page(self.id("doc-web", cx), cx.entity_id(), url, window, cx)
     }
 
     #[cfg(not(any(target_os = "macos", windows)))]

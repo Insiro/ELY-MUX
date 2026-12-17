@@ -251,7 +251,7 @@ fn a_windows_page_address_names_its_drive_or_share() {
         mtime: None,
         len: 7,
     };
-    let at = |path, windows| super::web::address(path, windows, &stamp);
+    let at = |path, windows| super::web::address(path, windows, &stamp).unwrap_or_default();
     assert_eq!(
         at(r"C:\my site\a#b.html", true),
         "file:///C:/my%20site/a%23b.html?v=0-7"
@@ -265,6 +265,12 @@ fn a_windows_page_address_names_its_drive_or_share() {
         at(r"\\?\UNC\server\share\x.html", true),
         "file://server/share/x.html?v=0-7"
     );
+    assert_eq!(
+        at(r"\\wsl$\Ubuntu\x.html", true),
+        "file://wsl$/Ubuntu/x.html?v=0-7",
+        "a share's host as written"
+    );
+    assert_eq!(at(r"\\.\COM1", true), "", "a device has no page");
     assert_eq!(
         at(r"/tmp/a\b:c.html", false),
         "file:///tmp/a%5Cb%3Ac.html?v=0-7",
