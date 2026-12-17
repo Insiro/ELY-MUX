@@ -22,3 +22,19 @@ fn natural_text_editing_is_on_by_default_on_macos_and_a_saved_false_stays() {
         serde_json::from_str(r#"{"natural_text_editing": false}"#).expect("a saved switch reads");
     assert!(!settings.natural_text_editing);
 }
+
+#[test]
+fn a_window_left_unmaximized_writes_no_maximized_field() {
+    let settings: Settings = serde_json::from_str("{}").expect("every field has a default");
+    assert!(!settings.window_maximized, "a first start is not maximized");
+    let text = serde_json::to_string(&settings).expect("settings write");
+    assert!(!text.contains("window_maximized"), "an older build reads it");
+    let maximized = Settings {
+        window_maximized: true,
+        ..Settings::default()
+    };
+    let text = serde_json::to_string(&maximized).expect("settings write");
+    assert!(text.contains("\"window_maximized\":true"));
+    let read: Settings = serde_json::from_str(&text).expect("it reads back");
+    assert!(read.window_maximized);
+}

@@ -233,6 +233,9 @@ pub struct Settings {
     pub window_place: Option<Place>,
     /// Each extension's choices by id; passwords live in the system's secret store.
     pub extensions: BTreeMap<String, ExtChoice>,
+    /// The main window was left maximized; written only when so, so a file left unmaximized reads in an older build.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub window_maximized: bool,
 }
 
 /// A display's gpui uuid, and the window's top-left from its origin.
@@ -312,6 +315,7 @@ impl Default for Settings {
             window_height: 760.0,
             window_place: None,
             extensions: BTreeMap::new(),
+            window_maximized: false,
         }
     }
 }
