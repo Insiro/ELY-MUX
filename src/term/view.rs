@@ -456,6 +456,7 @@ impl Render for TerminalView {
             .relative()
             .size_full()
             .child(root)
+            .child(scrollbar::watch(cx.entity_id()))
             .children(scrollbar::bar(span, window, cx))
             .child(canvas(
                 |_, _, _| {},

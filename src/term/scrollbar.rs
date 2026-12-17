@@ -1,4 +1,4 @@
-//! The terminal's scrollbar: a thumb over the history, in Ely's sizes and colors, that a drag moves through it, whatever the wheel is bound to.
+//! The terminal's scrollbar: a thumb over the history, thin at rest and Ely's own width under the pointer or a drag, that a drag moves through it, whatever the wheel is bound to.
 
 use std::{cell::Cell, rc::Rc};
 
@@ -8,17 +8,34 @@ use alacritty_terminal::{
 };
 use ely_gpui_component::theme::ActiveTheme;
 use gpui::{
-    AnyElement, AppContext as _, Context, DragMoveEvent, EmptyView, EntityId, InteractiveElement,
-    IntoElement, ParentElement, Pixels, StatefulInteractiveElement, Styled, Window, div, relative,
+    AnyElement, App, AppContext as _, Bounds, Context, DispatchPhase, DragMoveEvent, EmptyView,
+    EntityId, FileDropEvent, Hitbox, HitboxBehavior, InteractiveElement, IntoElement,
+    MouseExitEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels,
+    StatefulInteractiveElement, Styled, Window, canvas, div, fill, point, relative, size,
 };
 
 use super::view::TerminalView;
 
-/// A drag of the thumb: its view, how far down the history the view stood as it began, and the drag's first point.
+thread_local! {
+    /// The view whose thumb a drag holds now.
+    static HELD: Cell<Option<EntityId>> = const { Cell::new(None) };
+}
+
+/// A drag of the thumb: its view, how far down the history the view stood as it began, the drag's first point, and whether it began.
 pub(super) struct ThumbDrag {
     owner: EntityId,
     from: f32,
     anchor: Rc<Cell<Option<Pixels>>>,
+    held: Cell<bool>,
+}
+
+impl Drop for ThumbDrag {
+    /// gpui drops the drag's value once the drag ends.
+    fn drop(&mut self) {
+        if self.held.get() {
+            HELD.set(None);
+        }
+    }
 }
 
 /// Where the view stands in the history: the lines above the screen, the screen's lines, and how far up the view is.
@@ -54,14 +71,128 @@ impl Span {
     }
 }
 
+/// The thumb's top and length along a track `height` long.
+fn thumb(span: Span, height: Pixels, min_thumb: Pixels) -> (Pixels, Pixels) {
+    let length = (height * span.share()).max(min_thumb).min(height);
+    ((height - length) * span.ratio(), length)
+}
+
+/// The pointer in the terminals' window, as last heard.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Pointer {
+    inside: bool,
+    released: bool,
+}
+
+/// What a window hears of the pointer.
+#[derive(Clone, Copy, Debug)]
+enum Heard {
+    Moved,
+    Released,
+    Left,
+    /// A file drag's exit, which macOS also sends after a drop.
+    DragLeft,
+}
+
+impl Pointer {
+    fn after(self, heard: Heard) -> Self {
+        match heard {
+            Heard::Moved => Self {
+                inside: true,
+                released: false,
+            },
+            Heard::Released => Self {
+                released: true,
+                ..self
+            },
+            Heard::Left => Self {
+                inside: false,
+                ..self
+            },
+            // A drop is a release, and leaves the pointer inside.
+            Heard::DragLeft => Self {
+                inside: self.inside && self.released,
+                ..self
+            },
+        }
+    }
+}
+
+thread_local! {
+    /// Outlives each bar, so a new bar knows it.
+    static POINTER: Cell<Pointer> = const { Cell::new(Pointer { inside: false, released: false }) };
+}
+
+/// Whether the pointer is in the window; Windows sends no exit.
+fn present(window: &Window, cx: &App) -> bool {
+    POINTER.get().inside && (!cfg!(windows) || window.is_window_hovered() || cx.has_active_drag())
+}
+
+/// Whether this frame's bar holds the pointer; keyboard modality hides hover.
+fn over(hitbox: &Hitbox, window: &Window) -> bool {
+    if window.last_input_was_keyboard() {
+        hitbox.should_handle_scroll(window)
+    } else {
+        hitbox.is_hovered(window)
+    }
+}
+
+/// Follows the pointer into and out of the window, whether a bar draws or not.
+pub(super) fn watch(view: EntityId) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |_, _, window, cx| {
+            let was = present(window, cx);
+            let hear = move |heard: Heard, window: &Window, cx: &mut App| {
+                let before = POINTER.get();
+                POINTER.set(before.after(heard));
+                if before.inside != POINTER.get().inside {
+                    log::trace!("scrollbar: the pointer in the window: {}", !before.inside);
+                }
+                if present(window, cx) != was {
+                    cx.notify(view);
+                }
+            };
+            window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, cx| {
+                if phase == DispatchPhase::Capture {
+                    hear(Heard::Moved, window, cx);
+                }
+            });
+            window.on_mouse_event(move |_: &MouseUpEvent, phase, window, cx| {
+                if phase == DispatchPhase::Capture {
+                    hear(Heard::Released, window, cx);
+                }
+            });
+            window.on_mouse_event(move |_: &MouseExitEvent, phase, window, cx| {
+                if phase == DispatchPhase::Capture {
+                    hear(Heard::Left, window, cx);
+                }
+            });
+            window.on_mouse_event(move |event: &FileDropEvent, phase, window, cx| {
+                if phase == DispatchPhase::Capture && matches!(event, FileDropEvent::Exited) {
+                    hear(Heard::DragLeft, window, cx);
+                }
+            });
+        },
+    )
+    .absolute()
+}
+
 /// The bar along the view's right edge, over the padding there; none without history, as on the alternate screen.
-pub(super) fn bar(span: Span, window: &Window, cx: &Context<TerminalView>) -> Option<AnyElement> {
+pub(super) fn bar(
+    span: Span,
+    window: &mut Window,
+    cx: &mut Context<TerminalView>,
+) -> Option<AnyElement> {
     if span.history == 0 {
         return None;
     }
+    let owner = cx.entity_id();
     let theme = cx.theme();
     let rem = window.rem_size();
     let thickness = theme.scrollbar_thickness().to_pixels(rem);
+    // Ely 294a832 names no track width; twice the thumb's, as the bar stood before.
+    let (track, thin) = (thickness * 2.0, thickness / 3.0);
     let min_thumb = theme.scrollbar_min_thumb().to_pixels(rem);
     let (idle, busy) = (theme.colors.fg.opacity(0.22), theme.colors.fg.opacity(0.42));
     let ratio = span.ratio();
@@ -70,34 +201,60 @@ pub(super) fn bar(span: Span, window: &Window, cx: &Context<TerminalView>) -> Op
     above.style().flex_grow = Some(ratio);
     below.style().flex_grow = Some(1.0 - ratio);
     let drag = ThumbDrag {
-        owner: cx.entity_id(),
+        owner,
         from: ratio,
         anchor: Rc::default(),
+        held: Cell::new(false),
     };
-    let thumb = div()
+    // The thumb takes presses across the track's width.
+    let thumb_box = div()
         .id("thumb")
-        .w(thickness)
+        .w_full()
         .h(relative(span.share()))
         .min_h(min_thumb)
         .flex_shrink_0()
-        .rounded_full()
-        .bg(idle)
-        .hover(|style| style.bg(busy))
-        .on_drag(drag, |_, _, _, cx| cx.new(|_| EmptyView));
+        .on_drag(drag, |drag, _, _, cx| {
+            drag.held.set(true);
+            HELD.set(Some(drag.owner));
+            cx.new(|_| EmptyView)
+        });
+    // Painted by this frame's hit test, so layout moves it.
+    let line = canvas(
+        |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+        move |bounds, hitbox, window, cx| {
+            let pointed = over(&hitbox, window);
+            let wide = HELD.get() == Some(owner) || (present(window, cx) && pointed);
+            let (top, length) = thumb(span, bounds.size.height, min_thumb);
+            let width = if wide { thickness } else { thin };
+            let origin = point(bounds.right() - thin - width, bounds.top() + top);
+            let quad = fill(
+                Bounds::new(origin, size(width, length)),
+                if wide { busy } else { idle },
+            );
+            window.paint_quad(quad.corner_radii(width / 2.0));
+            window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, cx| {
+                if phase == DispatchPhase::Capture && over(&hitbox, window) != pointed {
+                    cx.notify(owner);
+                }
+            });
+        },
+    )
+    .absolute()
+    .inset_0();
     let bar = div()
         .id("scrollbar")
         .absolute()
         .top_0()
         .bottom_0()
         .right_0()
-        .w(thickness * 2.0)
-        .pl(thickness * 0.5)
+        .w(track)
         .flex()
         .flex_col()
         .occlude()
         .on_drag_move(cx.listener(TerminalView::drag_thumb))
+        .child(line)
         .child(above)
-        .child(thumb)
+        .child(thumb_box)
         .child(below);
     Some(bar.into_any_element())
 }
@@ -121,7 +278,7 @@ impl TerminalView {
         let mut term = self.pty.term.lock();
         let span = Span::of(&term);
         let height = event.bounds.size.height;
-        let travel = height - (height * span.share()).max(min_thumb).min(height);
+        let travel = height - thumb(span, height, min_thumb).1;
         if span.history == 0 || travel <= Pixels::ZERO {
             return;
         }
@@ -166,5 +323,80 @@ mod tests {
         assert_eq!(span(0).offset_at(0.5), 150);
         assert_eq!(span(0).offset_at(-0.2), 300, "past the track's ends");
         assert_eq!(span(0).offset_at(1.3), 0);
+    }
+
+    #[test]
+    fn the_thumb_keeps_its_least_length_inside_the_track() {
+        let span = |history, offset| Span {
+            history,
+            screen: 100,
+            offset,
+        };
+        let (px, min) = (gpui::px, gpui::px(20.0));
+        assert_eq!(thumb(span(300, 0), px(400.0), min), (px(300.0), px(100.0)));
+        assert_eq!(thumb(span(300, 300), px(400.0), min), (px(0.0), px(100.0)));
+        assert_eq!(
+            thumb(span(300, 150), px(400.0), min),
+            (px(150.0), px(100.0))
+        );
+        assert_eq!(
+            thumb(span(9900, 0), px(400.0), min),
+            (px(380.0), px(20.0)),
+            "a long history"
+        );
+        assert_eq!(
+            thumb(span(9900, 0), px(10.0), min),
+            (px(0.0), px(10.0)),
+            "a track shorter than the least thumb"
+        );
+    }
+
+    #[test]
+    fn the_pointer_stays_inside_after_a_drop_and_leaves_with_a_drag() {
+        let at = |heard: &[Heard]| {
+            heard
+                .iter()
+                .fold(Pointer::default(), |pointer, heard| pointer.after(*heard))
+                .inside
+        };
+        assert!(!at(&[]), "unheard of");
+        assert!(at(&[Heard::Moved]));
+        assert!(!at(&[Heard::Moved, Heard::Left]));
+        assert!(at(&[Heard::Moved, Heard::Left, Heard::Moved]));
+        assert!(
+            at(&[Heard::Moved, Heard::Released, Heard::DragLeft]),
+            "a dropped file's exit"
+        );
+        assert!(
+            !at(&[Heard::Moved, Heard::Released, Heard::Moved, Heard::DragLeft]),
+            "a file drag that left after a click"
+        );
+        assert!(
+            !at(&[Heard::Moved, Heard::DragLeft]),
+            "a file drag that left"
+        );
+        assert!(
+            !at(&[Heard::Left, Heard::Released, Heard::DragLeft]),
+            "a release outside brings nothing in"
+        );
+    }
+
+    #[test]
+    fn a_thumb_stays_held_until_its_started_drag_goes() {
+        let drag = |held| ThumbDrag {
+            owner: EntityId::from(7u64),
+            from: 1.0,
+            anchor: Rc::default(),
+            held: Cell::new(held),
+        };
+        HELD.set(Some(EntityId::from(7u64)));
+        drop(drag(false));
+        assert_eq!(
+            HELD.get(),
+            Some(EntityId::from(7u64)),
+            "a drawn bar's value"
+        );
+        drop(drag(true));
+        assert_eq!(HELD.get(), None, "the drag ended");
     }
 }

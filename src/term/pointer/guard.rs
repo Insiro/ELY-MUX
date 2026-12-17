@@ -136,12 +136,13 @@ impl TerminalView {
             let pick = settle(go);
             let focus = go.then(|| paste_focus.clone());
             move |close: Close| {
-                let button = Button::new(id, label)
-                    .variant(variant)
-                    .on_click(move |_, window, cx| {
-                        pick(cx);
-                        close(window, cx);
-                    });
+                let button =
+                    Button::new(id, label)
+                        .variant(variant)
+                        .on_click(move |_, window, cx| {
+                            pick(cx);
+                            close(window, cx);
+                        });
                 match focus {
                     Some(focus) => button.focus_handle(&focus),
                     None => button,
