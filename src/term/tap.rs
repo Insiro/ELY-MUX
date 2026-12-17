@@ -185,6 +185,35 @@ impl<P: EventedReadWrite> Tapped<P> {
     }
 }
 
+/// Who holds a C or D: our integration's own, unless another group holds the terminal, as over ssh; else the group rule.
+fn ender(
+    body: &[u8],
+    group: Option<i32>,
+    pid: u32,
+    named: bool,
+    prompts: &dyn Fn(Option<i32>, marks::Click) -> bool,
+) -> Holder {
+    if !body.strip_prefix(b"133;").is_some_and(marks::ours) {
+        return prompter(marks::Click::Arrows, group, pid, named, prompts);
+    }
+    match group {
+        Some(group) if u32::try_from(group) != Ok(pid) => Holder::Group(group),
+        _ => Holder::Shell,
+    }
+}
+
+/// Whether `status` is a job Ctrl-Z stopped, 128 and SIGTSTP.
+fn suspended(status: Option<i32>, pid: u32) -> bool {
+    #[cfg(unix)]
+    let stopped = status == Some(128 + libc::SIGTSTP);
+    #[cfg(not(unix))]
+    let stopped = false;
+    if stopped {
+        log::debug!("pty {pid}: a stopped job's D resets nothing");
+    }
+    stopped
+}
+
 /// Sends the session what the scanner found, with `holder`'s group.
 fn report(
     found: Found,
@@ -222,20 +251,25 @@ fn report(
                         Holder::Shell
                     }
                     Mark::Prompt(click) => prompter(click, holder(), pid, *named, prompts),
-                    // Our integration's own, unless another group holds the terminal, as over ssh.
-                    Mark::Done(_) if body.strip_prefix(b"133;").is_some_and(marks::ours) => {
-                        match holder() {
-                            Some(group) if u32::try_from(group) != Ok(pid) => Holder::Group(group),
-                            _ => Holder::Shell,
+                    Mark::Done(_) => ender(body, holder(), pid, *named, prompts),
+                    // The shell's own C opens a command its D may reset after.
+                    Mark::Output => {
+                        if ender(body, holder(), pid, *named, prompts) == Holder::Shell {
+                            rewriter.ran();
                         }
+                        Holder::Unknown
                     }
-                    Mark::Done(_) => prompter(marks::Click::Arrows, holder(), pid, *named, prompts),
                     _ => Holder::Unknown,
                 };
                 log::debug!("pty {pid}: {mark:?} held by {holder:?}");
-                // The rewriter drops a mark past twice the bound, so its verdict goes too.
-                if matches!(mark, Mark::Done(_)) && length <= 2 * MOST {
-                    rewriter.heard(holder == Holder::Shell);
+                if let Mark::Done(status) = mark {
+                    // Only a command the shell's own C started resets; a stopped job resumes with its modes.
+                    let shell =
+                        holder == Holder::Shell && rewriter.ends() && !suspended(status, pid);
+                    // The rewriter drops a mark past twice the bound, so its verdict goes too.
+                    if length <= 2 * MOST {
+                        rewriter.heard(shell);
+                    }
                 }
                 PtyEvent::Mark(mark, holder)
             } else if let Some(status) = body
@@ -342,6 +376,8 @@ pub(in crate::term) mod folder;
 mod holder;
 mod modes;
 mod osc;
+#[cfg(test)]
+mod reset_tests;
 #[cfg(test)]
 mod tests;
 mod wake;

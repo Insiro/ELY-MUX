@@ -99,6 +99,8 @@ pub(crate) struct Prompts {
     out: Vec<u8>,
     /// Whether each command end of this read is the session's shell's, as the scanner found them.
     shells: VecDeque<bool>,
+    /// Commands the shell's own C started and no D has ended.
+    commands: usize,
     /// Resets written at the shell's prompts, for the tap to log.
     pub(crate) resets: usize,
     /// The shell reads a line, as `click` reads the marks: B or I to A, N or C.
@@ -120,6 +122,18 @@ impl Prompts {
     /// The bytes held from earlier reads.
     pub fn held(&self) -> usize {
         self.held.len() + self.aside()
+    }
+
+    /// The shell's own C started a command.
+    pub(crate) fn ran(&mut self) {
+        self.commands += 1;
+    }
+
+    /// Ends a command the shell's own C started; false when none is open.
+    pub(crate) fn ends(&mut self) -> bool {
+        let open = self.commands > 0;
+        self.commands = self.commands.saturating_sub(1);
+        open
     }
 
     /// Notes whether the next command end the rewrite meets is the session's shell's.
