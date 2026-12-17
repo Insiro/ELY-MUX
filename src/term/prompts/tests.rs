@@ -1,12 +1,15 @@
 use alacritty_terminal::{
     event::VoidListener,
-    index::Column,
-    term::{Config, test::TermSize},
+    grid::{Dimensions, Scroll},
+    index::{Column, Line},
+    term::{Config, Term, test::TermSize},
     vte::ansi::Processor,
 };
 
 use super::*;
 use crate::term::marks::{self, Mark};
+
+mod legacy;
 
 /// What the parser gets from `chunks`, each one read.
 fn passed(chunks: &[&[u8]]) -> Vec<u8> {

@@ -157,6 +157,11 @@ impl<P: EventedReadWrite> Tapped<P> {
         if std::mem::take(&mut self.prompts.resets) > 0 {
             log::info!("pty {pid}: the shell's prompt after a command resets input modes");
         }
+        if std::mem::take(&mut self.prompts.first_recolor) {
+            log::info!(
+                "pty {pid}: PSReadLine 2.0's white on black in the line read draws in default colors"
+            );
+        }
         passed
     }
 
@@ -343,8 +348,8 @@ use holder::prompter;
 #[cfg(unix)]
 use holder::{holder, prompts};
 pub(crate) use modes::Modes;
-pub(crate) use osc::{Found, Osc};
 use osc::PARAMS;
+pub(crate) use osc::{Found, Osc};
 use wake::Edge;
 pub(crate) use wake::RESET;
 pub use wake::{QUIET, Wake};

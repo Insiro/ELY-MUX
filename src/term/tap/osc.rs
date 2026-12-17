@@ -1,6 +1,9 @@
 //! The tap's OSC scanner, ahead of the parser.
 
-use super::{super::{clipboard, notify, titles}, MOST};
+use super::{
+    super::{clipboard, notify, titles},
+    MOST,
+};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 enum State {
