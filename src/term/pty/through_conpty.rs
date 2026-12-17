@@ -92,3 +92,50 @@ fn a_cell_size_query_is_answered_through_conpty() {
         .collect();
     assert!(titles.contains(&"got ^[6;16;8t"), "{titles:?}");
 }
+
+#[test]
+fn a_reset_reaches_a_silent_program_s_terminal_through_conpty() {
+    crate::testlog::init();
+    let script =
+        "$e = [char]27; [Console]::Out.Write(\"$e[?1003h$e[?1006h$e[?25l\"); Start-Sleep 30";
+    let wide: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let encoded = base64::engine::general_purpose::STANDARD.encode(wide);
+    let launch = Launch {
+        program: Some((
+            "powershell.exe".into(),
+            vec!["-NoProfile".into(), "-EncodedCommand".into(), encoded],
+        )),
+        cwd: std::env::temp_dir(),
+        env: Vec::new(),
+        reports: false,
+        quote: Quote::PowerShell,
+    };
+    let (pty, _events) = spawn(&launch, (80, 24), (8, 16), config(&Settings::default()))
+        .expect("powershell starts under the bundled ConPTY");
+    let until = |tracking: bool| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while pty
+            .term
+            .lock()
+            .mode()
+            .contains(alacritty_terminal::term::TermMode::MOUSE_MOTION)
+            != tracking
+        {
+            assert!(std::time::Instant::now() < deadline, "tracking {tracking}");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    };
+    until(true);
+    let before = (
+        Default::default(),
+        alacritty_terminal::term::TermMode::empty(),
+    );
+    pty.wake.ask(before, pty.pid);
+    until(false);
+    assert!(
+        pty.term
+            .lock()
+            .mode()
+            .contains(alacritty_terminal::term::TermMode::SHOW_CURSOR)
+    );
+}

@@ -7,7 +7,7 @@ use gpui::{App, InteractiveElement, KeyBinding, Menu, MenuItem, OsAction, action
 use crate::{
     settings::window::OpenSettings,
     term::{
-        input::{Clear, Find},
+        input::{Clear, Find, ResetModes},
         zoom,
     },
     workspace::{CloseSession, NewClaude, NewCodex, NewSession, TogglePanel, ToggleSessions},
@@ -53,6 +53,7 @@ pub fn menus(cx: &App) -> Vec<Menu> {
                 MenuItem::separator(),
                 MenuItem::action(word("et.menu.find"), Find),
                 MenuItem::action(word("et.menu.clear"), Clear),
+                MenuItem::action(word("et.menu.reset_modes"), ResetModes),
             ],
         ),
         menu(

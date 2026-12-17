@@ -12,7 +12,7 @@ use objc::{
 };
 
 /// US layout key codes and what each key types.
-const KEYS: [(&str, u16, &str); 37] = [
+const KEYS: [(&str, u16, &str); 38] = [
     (",", 43, ","),
     ("a", 0, "a"),
     ("b", 11, "b"),
@@ -35,6 +35,7 @@ const KEYS: [(&str, u16, &str); 37] = [
     ("m", 46, "m"),
     ("n", 45, "n"),
     ("q", 12, "q"),
+    ("r", 15, "r"),
     ("[", 33, "["),
     ("]", 30, "]"),
     ("space", 49, " "),

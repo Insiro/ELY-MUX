@@ -24,7 +24,7 @@ use super::{
     mouse::MouseMode,
     notify::Ask,
     status::{Holder, Status},
-    tap::Tapped,
+    tap::{Tapped, Wake},
 };
 use crate::settings::{CursorStyle, Settings};
 
@@ -34,6 +34,8 @@ pub enum PtyEvent {
     Term(Event),
     Folder(PathBuf),
     Mouse(MouseMode),
+    /// The parser met a Reset input modes the view asked for.
+    ModesReset,
     /// An OSC 133 mark, and who held the terminal then.
     Mark(Mark, Holder),
     /// OSC 7501 status, with the group holding the terminal then.
@@ -89,6 +91,8 @@ pub struct Pty {
     pub quote: Quote,
     /// Its kitty graphics: the parser writes them, the view draws.
     pub graphics: Arc<Mutex<Shared>>,
+    /// Asks the tap's next read to carry Reset input modes.
+    pub(super) wake: Arc<Wake>,
     notifier: Notifier,
     #[cfg(unix)]
     master: std::fs::File,
@@ -190,7 +194,10 @@ pub fn spawn(
     let shared = graphics.shared();
     term.set_graphics(Box::new(graphics));
     let term = Arc::new(FairMutex::new(term));
-    let tapped = Tapped::new(raw, sender, pid);
+    let wake = Arc::new(
+        Wake::new().map_err(|error| anyhow::anyhow!("pty {pid}: no wake for resets: {error}"))?,
+    );
+    let tapped = Tapped::new(raw, sender, pid, wake.clone());
     #[cfg(unix)]
     let tapped = tapped.holding(master.try_clone().map_err(|error| {
         anyhow::anyhow!("pty {pid}: no copy of the master for the tap: {error}")
@@ -204,6 +211,7 @@ pub fn spawn(
             pid,
             quote: launch.quote,
             graphics: shared,
+            wake,
             notifier,
             #[cfg(unix)]
             master,
@@ -415,6 +423,8 @@ pub fn fit(columns: usize, lines: usize, cell: (u16, u16)) -> WindowSize {
     }
 }
 
+#[cfg(all(test, unix))]
+mod resets;
 #[cfg(all(test, unix))]
 mod tests;
 
