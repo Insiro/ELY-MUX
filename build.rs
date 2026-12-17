@@ -20,6 +20,10 @@ fn main() {
 fn conpty() {
     let arch = env::var("CARGO_CFG_TARGET_ARCH").expect("build: cargo names no target arch");
     let from = PathBuf::from("vendor/conpty").join(&arch);
+    let full =
+        fs::canonicalize(&from).unwrap_or_else(|e| panic!("build: {} unread: {e}", from.display()));
+    // Tests copy it beside themselves.
+    println!("cargo:rustc-env=ELY_CONPTY={}", full.display());
     let out = PathBuf::from(env::var("OUT_DIR").expect("build: cargo names no OUT_DIR"));
     let profile = out
         .ancestors()
