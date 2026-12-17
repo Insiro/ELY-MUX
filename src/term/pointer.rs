@@ -12,6 +12,7 @@ use gpui::{
 };
 
 use super::{
+    input::Pressed,
     links::link_at,
     mouse::{self, Button, Gesture, MouseMode, Report, Tracking},
     view::TerminalView,
@@ -176,6 +177,8 @@ impl TerminalView {
         cx: &mut Context<Self>,
     ) {
         window.focus(&self.focus, cx);
+        // The last key's modifiers no longer stand for what comes next.
+        cx.set_global(Pressed::default());
         let (cell, point, side) = self.cell_at(event.position);
         let opens = if cfg!(target_os = "macos") {
             event.modifiers.platform
