@@ -271,6 +271,8 @@ fn a_windows_page_address_names_its_drive_or_share() {
         "a share's host as written"
     );
     assert_eq!(at(r"\\.\COM1", true), "", "a device has no page");
+    assert_eq!(at(r"\\?\GLOBALROOT\Device\x.html", true), "");
+    assert_eq!(at(r"\\?\Volume{1234}\x.html", true), "");
     assert_eq!(
         at(r"/tmp/a\b:c.html", false),
         "file:///tmp/a%5Cb%3Ac.html?v=0-7",

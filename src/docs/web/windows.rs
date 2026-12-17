@@ -1,41 +1,25 @@
 //! A page on Windows: WebView2 in a popup the main window owns, on its own thread, since gpui draws over child windows and WebView2's start pumps messages.
 
-use std::{
-    cell::RefCell,
-    num::NonZeroIsize,
-    path::PathBuf,
-    ptr::{null, null_mut},
-    sync::{
-        Arc, OnceLock,
-        atomic::{AtomicBool, Ordering},
-        mpsc::{Receiver, Sender, channel},
-    },
+mod thread;
+
+use std::sync::{
+    Arc,
+    atomic::{AtomicIsize, Ordering},
+    mpsc::{Receiver, Sender, channel},
 };
 
+use ely_gpui_component::theme::ActiveTheme;
 use futures::channel::oneshot;
 use gpui::{
     AnyElement, App, Bounds, Context, DispatchPhase, ElementId, EntityId, IntoElement,
-    MouseDownEvent, ParentElement, Pixels, Styled, Task, Window, canvas, div,
+    MouseDownEvent, ParentElement, Pixels, Rgba, Styled, Task, Window, canvas, div,
 };
-use raw_window_handle::{
-    HandleError, HasWindowHandle, RawWindowHandle, Win32WindowHandle, WindowHandle,
-};
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows_sys::Win32::{
-    Foundation::{GetLastError, HWND, LPARAM, LRESULT, POINT, WPARAM},
-    Graphics::Gdi::{BLACK_BRUSH, ClientToScreen, GetStockObject},
-    System::LibraryLoader::GetModuleHandleW,
-    UI::{
-        Shell::ShellExecuteW,
-        WindowsAndMessaging::{
-            CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetForegroundWindow,
-            GetMessageW, IDC_ARROW, LoadCursorW, MSG, PostMessageW, PostQuitMessage,
-            RegisterClassW, SW_HIDE, SW_SHOWNA, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOZORDER,
-            SetForegroundWindow, SetWindowPos, ShowWindow, TranslateMessage, WM_APP, WM_CLOSE,
-            WM_DESTROY, WNDCLASSW, WS_CLIPCHILDREN, WS_EX_TOOLWINDOW, WS_POPUP,
-        },
-    },
+    Foundation::{GetLastError, HWND, POINT},
+    Graphics::Gdi::ClientToScreen,
+    UI::WindowsAndMessaging::{GetForegroundWindow, PostMessageW, SetForegroundWindow, WM_APP},
 };
-use wry::{NewWindowResponse, WebContext, WebViewBuilder};
 
 /// Wakes the host thread to read its orders.
 const WAKE: u32 = WM_APP + 1;
@@ -48,38 +32,27 @@ enum Order {
     Quit,
 }
 
-/// The host thread's page, kept where its window procedure finds it.
-struct Served {
-    view: wry::WebView,
-    _context: WebContext,
+/// What the host thread starts from.
+struct Start {
+    main: isize,
+    url: String,
+    data: std::path::PathBuf,
+    /// The theme's ground, red, green and blue, which the popup shows before the page draws.
+    ground: [u8; 3],
     orders: Receiver<Order>,
-    _ended: oneshot::Sender<()>,
-    alive: Arc<AtomicBool>,
-    shown: bool,
-}
-
-thread_local! {
-    static SERVED: RefCell<Option<Served>> = const { RefCell::new(None) };
-}
-
-/// The popup's HWND as wry asks for a window.
-struct Popup(HWND);
-
-impl HasWindowHandle for Popup {
-    fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
-        let hwnd = NonZeroIsize::new(self.0 as isize).ok_or(HandleError::Unavailable)?;
-        let raw = RawWindowHandle::Win32(Win32WindowHandle::new(hwnd));
-        // SAFETY: the popup lives until the thread that holds this handle ends.
-        Ok(unsafe { WindowHandle::borrow_raw(raw) })
-    }
+    /// Sent once the page is built, dropped unsent when it fails.
+    built: oneshot::Sender<()>,
+    /// Dropped as the popup goes.
+    ended: oneshot::Sender<()>,
+    /// The popup's HWND from its making to its end, else 0.
+    popup: Arc<AtomicIsize>,
 }
 
 /// gpui's side of one page.
 pub struct Host {
     main: isize,
     doc: EntityId,
-    popup: Option<isize>,
-    alive: Arc<AtomicBool>,
+    popup: Arc<AtomicIsize>,
     failed: bool,
     orders: Sender<Order>,
     url: String,
@@ -90,30 +63,24 @@ pub struct Host {
 
 impl Host {
     fn start(
-        main: isize,
         doc: EntityId,
-        url: String,
-        data: PathBuf,
+        start: impl FnOnce(Receiver<Order>, oneshot::Sender<()>, oneshot::Sender<()>) -> Start,
         cx: &mut Context<Self>,
     ) -> Self {
         let (orders, received) = channel();
         let (built, ready) = oneshot::channel();
         let (ended, gone) = oneshot::channel();
-        let alive = Arc::new(AtomicBool::new(false));
-        let (first, living) = (url.clone(), alive.clone());
+        let start = start(received, built, ended);
+        let (main, url, popup) = (start.main, start.url.clone(), start.popup.clone());
         if let Err(error) = std::thread::Builder::new()
             .name("web view".into())
-            .spawn(move || serve(main, first, data, received, built, ended, living))
+            .spawn(move || thread::serve(start))
         {
             log::error!("docs: web view thread did not start, so the source shows: {error}");
         }
         let ready = cx.spawn(async move |host, cx| {
-            if let Ok(Ok(popup)) = ready.await {
-                let woken = host.update(cx, |host, _| {
-                    host.popup = Some(popup);
-                    host.wake();
-                });
-                if woken.is_err() {
+            if ready.await.is_ok() {
+                if host.update(cx, |host, _| host.wake()).is_err() {
                     return;
                 }
                 gone.await.ok();
@@ -124,8 +91,7 @@ impl Host {
         Self {
             main,
             doc,
-            popup: None,
-            alive,
+            popup,
             failed: false,
             orders,
             url,
@@ -138,15 +104,14 @@ impl Host {
     /// Gives the box back to the source, drawing the document again, since it is a cached view.
     fn fail(&mut self, cx: &mut Context<Self>) {
         self.failed = true;
-        self.popup = None;
         cx.notify();
         App::notify(cx, self.doc);
     }
 
     /// The popup while it still lives.
     fn living(&self) -> Option<HWND> {
-        self.popup
-            .filter(|_| self.alive.load(Ordering::Acquire))
+        Some(self.popup.load(Ordering::SeqCst))
+            .filter(|popup| *popup != 0)
             .map(|popup| popup as HWND)
     }
 
@@ -206,7 +171,9 @@ impl Host {
             && unsafe { GetForegroundWindow() } == popup
         {
             log::debug!("docs: web view: keys go back to gpui");
-            unsafe { SetForegroundWindow(self.main as HWND) };
+            if unsafe { SetForegroundWindow(self.main as HWND) } == 0 {
+                log::debug!("docs: web view: the main window was not brought forward");
+            }
         }
     }
 }
@@ -243,8 +210,7 @@ pub fn page(
             return Host {
                 main: 0,
                 doc,
-                popup: None,
-                alive: Arc::default(),
+                popup: Arc::default(),
                 failed: true,
                 orders,
                 url: first,
@@ -253,7 +219,19 @@ pub fn page(
                 _ready: Task::ready(()),
             };
         };
-        Host::start(main, doc, first, data.join("WebView2"), cx)
+        let ground = Rgba::from(cx.theme().colors.bg);
+        let byte = |part: f32| (part.clamp(0., 1.) * 255.).round() as u8;
+        let start = |orders, built, ended| Start {
+            main,
+            url: first,
+            data: data.join("WebView2"),
+            ground: [byte(ground.r), byte(ground.g), byte(ground.b)],
+            orders,
+            built,
+            ended,
+            popup: Arc::default(),
+        };
+        Host::start(doc, start, cx)
     });
     if host.read(cx).failed {
         return None;
@@ -276,225 +254,4 @@ pub fn page(
     )
     .size_full();
     Some(div().flex_1().min_h_0().child(page).into_any_element())
-}
-
-/// The host thread: makes the popup and its page, then serves orders until the popup goes.
-fn serve(
-    main: isize,
-    url: String,
-    data: PathBuf,
-    orders: Receiver<Order>,
-    built: oneshot::Sender<Result<isize, ()>>,
-    ended: oneshot::Sender<()>,
-    alive: Arc<AtomicBool>,
-) {
-    let popup = match popup(main) {
-        Ok(popup) => popup,
-        Err(error) => {
-            log::error!("docs: web view: {error}, so the source shows");
-            built.send(Err(())).ok();
-            return;
-        }
-    };
-    let mut context = WebContext::new(Some(data));
-    let view = WebViewBuilder::new_with_web_context(&mut context)
-        .with_url(url)
-        .with_focused(false)
-        .with_new_window_req_handler(|url, _| {
-            outside(&url);
-            NewWindowResponse::Deny
-        })
-        .build(&Popup(popup));
-    let view = match view {
-        Ok(view) => view,
-        Err(error) => {
-            log::error!("docs: web view: WebView2 built no page, so the source shows: {error}");
-            destroy(popup);
-            built.send(Err(())).ok();
-            return;
-        }
-    };
-    log::info!("docs: web view built");
-    alive.store(true, Ordering::Release);
-    SERVED.with(|served| {
-        *served.borrow_mut() = Some(Served {
-            view,
-            _context: context,
-            orders,
-            _ended: ended,
-            alive,
-            shown: false,
-        })
-    });
-    built.send(Ok(popup as isize)).ok();
-    obey(popup);
-    let mut message = MSG::default();
-    while unsafe { GetMessageW(&mut message, null_mut(), 0, 0) } > 0 {
-        unsafe {
-            TranslateMessage(&message);
-            DispatchMessageW(&message);
-        }
-    }
-    log::debug!("docs: web view thread ends");
-}
-
-/// A hidden popup the main window owns, so it stays above it, hides with it and stays off the taskbar.
-fn popup(main: isize) -> Result<HWND, String> {
-    static CLASS: OnceLock<Result<Vec<u16>, u32>> = OnceLock::new();
-    let class = CLASS.get_or_init(|| {
-        let name: Vec<u16> = "ELYMuxWebHost\0".encode_utf16().collect();
-        let class = WNDCLASSW {
-            lpfnWndProc: Some(procedure),
-            hInstance: unsafe { GetModuleHandleW(null()) },
-            hCursor: unsafe { LoadCursorW(null_mut(), IDC_ARROW) },
-            hbrBackground: unsafe { GetStockObject(BLACK_BRUSH) },
-            lpszClassName: name.as_ptr(),
-            ..Default::default()
-        };
-        match unsafe { RegisterClassW(&class) } {
-            0 => Err(unsafe { GetLastError() }),
-            _ => Ok(name),
-        }
-    });
-    let class = class
-        .as_ref()
-        .map_err(|code| format!("popup class not registered: {code}"))?;
-    let popup = unsafe {
-        CreateWindowExW(
-            WS_EX_TOOLWINDOW,
-            class.as_ptr(),
-            null(),
-            WS_POPUP | WS_CLIPCHILDREN,
-            0,
-            0,
-            0,
-            0,
-            main as HWND,
-            null_mut(),
-            GetModuleHandleW(null()),
-            null(),
-        )
-    };
-    if popup.is_null() {
-        return Err(format!("popup not made: {}", unsafe { GetLastError() }));
-    }
-    Ok(popup)
-}
-
-/// Opens a page's new window in the system's browser, a web or mail address alone.
-fn outside(url: &str) {
-    if !["http://", "https://", "mailto:"]
-        .iter()
-        .any(|scheme| url.starts_with(scheme))
-    {
-        log::warn!("docs: web view: a new window refused, not a web address");
-        return;
-    }
-    log::info!("docs: web view: a new window opens in the browser");
-    let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
-    let (open, file) = (wide("open"), wide(url));
-    let done = unsafe {
-        ShellExecuteW(
-            null_mut(),
-            open.as_ptr(),
-            file.as_ptr(),
-            null(),
-            null(),
-            SW_SHOWNORMAL,
-        )
-    };
-    if done as usize <= 32 {
-        log::error!(
-            "docs: web view: the browser did not open: {}",
-            done as usize
-        );
-    }
-}
-
-fn destroy(popup: HWND) {
-    if unsafe { DestroyWindow(popup) } == 0 {
-        log::error!("docs: web view: popup not destroyed: {}", unsafe {
-            GetLastError()
-        });
-    }
-}
-
-unsafe extern "system" fn procedure(
-    hwnd: HWND,
-    message: u32,
-    wparam: WPARAM,
-    lparam: LPARAM,
-) -> LRESULT {
-    match message {
-        WAKE => {
-            obey(hwnd);
-            0
-        }
-        WM_CLOSE => {
-            log::debug!("docs: web view: close refused, only its tab closes it");
-            0
-        }
-        WM_DESTROY => {
-            SERVED.with(|served| match served.try_borrow_mut() {
-                Ok(mut served) => {
-                    if let Some(served) = served.take() {
-                        served.alive.store(false, Ordering::Release);
-                    }
-                }
-                Err(_) => log::error!("docs: web view: page busy as its popup goes"),
-            });
-            unsafe { PostQuitMessage(0) };
-            0
-        }
-        _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
-    }
-}
-
-/// Carries out the orders waiting, the last place and address alone.
-fn obey(popup: HWND) {
-    let (mut place, mut load, mut quit) = (None, None, false);
-    SERVED.with(|served| match served.try_borrow() {
-        Ok(served) => {
-            for order in served.iter().flat_map(|served| served.orders.try_iter()) {
-                match order {
-                    Order::Place(rect, shown) => place = Some((rect, shown)),
-                    Order::Load(url) => load = Some(url),
-                    Order::Quit => quit = true,
-                }
-            }
-        }
-        Err(_) => log::error!("docs: web view: orders wait, the page is busy"),
-    });
-    if quit {
-        destroy(popup);
-        return;
-    }
-    if let Some(([x, y, width, height], shown)) = place {
-        let flags = SWP_NOACTIVATE | SWP_NOZORDER;
-        if unsafe { SetWindowPos(popup, null_mut(), x, y, width, height, flags) } == 0 {
-            log::error!("docs: web view: popup not placed: {}", unsafe {
-                GetLastError()
-            });
-        }
-        unsafe { ShowWindow(popup, if shown { SW_SHOWNA } else { SW_HIDE }) };
-        SERVED.with(|served| {
-            if let Ok(mut served) = served.try_borrow_mut()
-                && let Some(served) = served.as_mut()
-                && served.shown != shown
-            {
-                served.shown = shown;
-                log::debug!("docs: web view {}", if shown { "shows" } else { "hides" });
-            }
-        });
-    }
-    if let Some(url) = load {
-        SERVED.with(|served| {
-            if let Ok(served) = served.try_borrow()
-                && let Some(served) = served.as_ref()
-                && let Err(error) = served.view.load_url(&url)
-            {
-                log::error!("docs: web view: load failed: {error}");
-            }
-        });
-    }
 }

@@ -12,7 +12,7 @@ pub fn file_url(path: &Path, stamp: &Stamp) -> Option<String> {
     address(path.to_str()?, cfg!(windows), stamp)
 }
 
-/// `text`'s address, each byte outside a path's plain set escaped; a Windows path's backslashes turn to slashes, `\\?\` goes, a drive gains a leading slash and a share's server is the host, kept as written; none for `\\.\`.
+/// `text`'s address, each byte outside a path's plain set escaped; a Windows path's backslashes turn to slashes, `\\?\` before a drive or `UNC` goes, a drive gains a leading slash and a share's server is the host, kept as written; none for `\\.\` or another `\\?\`.
 pub(super) fn address(text: &str, windows: bool, stamp: &Stamp) -> Option<String> {
     let path = if windows {
         let slashed = text.replace('\\', "/");
@@ -24,7 +24,8 @@ pub(super) fn address(text: &str, windows: bool, stamp: &Stamp) -> Option<String
             slashed.strip_prefix("//?/"),
         ) {
             (Some(share), _) => format!("//{share}"),
-            (None, Some(local)) => local.to_string(),
+            (None, Some(local)) if drive(local) => local.to_string(),
+            (None, Some(_)) => return None,
             (None, None) => slashed,
         }
     } else {
@@ -80,4 +81,10 @@ pub(super) fn address(text: &str, windows: bool, stamp: &Stamp) -> Option<String
         .map_or(0, |since| since.as_nanos());
     write!(url, "?v={nanos}-{}", stamp.len).expect("a String takes writes");
     Some(url)
+}
+
+/// Whether `path` starts with a drive, `C:/`.
+fn drive(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'/'
 }
