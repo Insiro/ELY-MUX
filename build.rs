@@ -25,13 +25,14 @@ fn conpty() {
     // Tests copy it beside themselves.
     println!("cargo:rustc-env=ELY_CONPTY={}", full.display());
     let out = PathBuf::from(env::var("OUT_DIR").expect("build: cargo names no OUT_DIR"));
+    // Cargo's build dir: target/PROFILE/build/PACKAGE/HASH/out.
     let profile = out
         .ancestors()
-        .nth(3)
-        .filter(|_| out.ancestors().nth(2).and_then(|b| b.file_name()) == Some("build".as_ref()))
+        .nth(4)
+        .filter(|_| out.ancestors().nth(3).and_then(|b| b.file_name()) == Some("build".as_ref()))
         .unwrap_or_else(|| {
             panic!(
-                "build: OUT_DIR {} is not under target/PROFILE/build",
+                "build: OUT_DIR {} is not under target/PROFILE/build/PACKAGE/HASH",
                 out.display()
             )
         });
