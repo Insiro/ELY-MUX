@@ -9,15 +9,25 @@ use super::{
 
 /// Ghostty's keys: Cmd on macOS; off it, Ctrl-Shift for keys a terminal takes, Alt for digits.
 pub fn bind_keys(cx: &mut App) {
-    let (sessions, panel, new, close, digit) = if cfg!(target_os = "macos") {
-        ("cmd-b", "cmd-alt-b", "cmd-t", "cmd-w", "cmd")
+    let (sessions, panel, new, close, digits) = if cfg!(target_os = "macos") {
+        (
+            "cmd-b",
+            "cmd-alt-b",
+            "cmd-t",
+            "cmd-w",
+            [
+                "cmd-1", "cmd-2", "cmd-3", "cmd-4", "cmd-5", "cmd-6", "cmd-7", "cmd-8", "cmd-9",
+            ],
+        )
     } else {
         (
             "ctrl-shift-b",
             "ctrl-shift-alt-b",
             "ctrl-shift-t",
             "ctrl-shift-w",
-            "alt",
+            [
+                "alt-1", "alt-2", "alt-3", "alt-4", "alt-5", "alt-6", "alt-7", "alt-8", "alt-9",
+            ],
         )
     };
     let context = Some(CONTEXT);
@@ -28,9 +38,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(close, CloseSession, context),
         KeyBinding::new("ctrl-tab", NextSession, context),
         KeyBinding::new("ctrl-shift-tab", PreviousSession, context),
-        KeyBinding::new(&format!("{digit}-9"), LastSession, context),
+        KeyBinding::new(digits[8], LastSession, context),
     ]);
-    cx.bind_keys(
-        (1..=8).map(|n| KeyBinding::new(&format!("{digit}-{n}"), SelectSession(n - 1), context)),
-    );
+    cx.bind_keys((0..8).map(|n| KeyBinding::new(digits[n], SelectSession(n), context)));
 }

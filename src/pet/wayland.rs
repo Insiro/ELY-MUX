@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use gpui::{App, Decorations, Pixels, Point, Window, WindowHandle, point, px};
 
-use super::{Edge, Shown, close, left, open_pet, pane, present};
+use super::{Edge, Her, Shown, close, left, open_pet, pane, present};
 use crate::{settings::SettingsStore, workspace::Workspace};
 
 /// How often she checks her anchor against the main window.
@@ -60,7 +60,7 @@ fn edge(window: &Window) -> Edge {
 fn reanchor(main: WindowHandle<Workspace>, shown: &Shown, cx: &mut App) -> anyhow::Result<()> {
     let at = SettingsStore::get(cx).ely_left;
     let spot = main.update(cx, |_, window, _| spot(window, at))?;
-    let Some(pet) = *shown.borrow() else {
+    let Her::Open(pet) = *shown.borrow() else {
         return Ok(());
     };
     if pet
@@ -74,6 +74,6 @@ fn reanchor(main: WindowHandle<Workspace>, shown: &Shown, cx: &mut App) -> anyho
         "to stand where the window's size or state, or a drag, puts her",
         cx,
     );
-    *shown.borrow_mut() = open_pet(main, cx);
+    open_pet(main, shown, cx);
     Ok(())
 }

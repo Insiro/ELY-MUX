@@ -191,8 +191,7 @@ pub(super) fn bar(
     let theme = cx.theme();
     let rem = window.rem_size();
     let thickness = theme.scrollbar_thickness().to_pixels(rem);
-    // Ely 294a832 names no track width; twice the thumb's, as the bar stood before.
-    let (track, thin) = (thickness * 2.0, thickness / 3.0);
+    let (track, thin) = (theme.scrollbar_track().to_pixels(rem), thickness / 3.0);
     let min_thumb = theme.scrollbar_min_thumb().to_pixels(rem);
     let (idle, busy) = (theme.colors.fg.opacity(0.22), theme.colors.fg.opacity(0.42));
     let ratio = span.ratio();

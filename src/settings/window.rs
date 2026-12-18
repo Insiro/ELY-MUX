@@ -11,14 +11,13 @@ use ely_gpui_component::{
     theme::{ActiveTheme, ControlSize, IconSize},
 };
 use gpui::{
-    App, AppContext, Bounds, Context, Entity, FocusHandle, InteractiveElement, IntoElement,
-    KeyBinding, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled,
-    Subscription, Task, TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowOptions,
-    actions, div, prelude::FluentBuilder, px, size,
+    App, AppContext, Context, Entity, FocusHandle, InteractiveElement, IntoElement, KeyBinding,
+    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Task,
+    Window, actions, div, prelude::FluentBuilder,
 };
 
 use super::{Settings, SettingsStore};
-use crate::{app::APP_ID, menus, term::BLINK, updates::Updates};
+use crate::{menus, term::BLINK, updates::Updates};
 
 mod agents;
 mod appearance;
@@ -26,9 +25,12 @@ mod appearance;
 mod explorer;
 pub mod extensions;
 mod ide;
+mod open;
 mod picture;
 mod terminal;
 pub mod usage;
+
+use open::open_window;
 
 actions!(elyterminal, [OpenSettings, CloseSettings]);
 
@@ -54,42 +56,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(open, OpenSettings, None),
         KeyBinding::new(close, CloseSettings, Some(CONTEXT)),
     ]);
-    cx.on_action(|_: &OpenSettings, cx| open_window(cx));
-}
-
-/// Opens the settings window, or brings the open one forward.
-fn open_window(cx: &mut App) {
-    let open = cx
-        .windows()
-        .into_iter()
-        .find_map(|window| window.downcast::<SettingsWindow>());
-    if let Some(window) = open {
-        log::info!("settings: the window comes forward");
-        let forward = window.update(cx, |_, window, _| window.activate_window());
-        if let Err(error) = forward {
-            log::error!("settings: the window did not come forward: {error:#}");
-        }
-        return;
-    }
-    let bounds = Bounds::centered(None, size(px(900.0), px(640.0)), cx);
-    let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(bounds)),
-        titlebar: Some(TitlebarOptions {
-            title: Some(text(cx, "et.settings.title", &[])),
-            appears_transparent: true,
-            traffic_light_position: Some(cx.theme().traffic_light_origin()),
-        }),
-        // Ely's column draws the controls; only Linux reads this.
-        window_decorations: Some(WindowDecorations::Client),
-        ..Default::default()
-    };
-    match cx.open_window(options, |window, cx| {
-        window.set_app_id(APP_ID);
-        cx.new(|cx| SettingsWindow::new(window, cx))
-    }) {
-        Ok(_) => log::info!("settings: the window opens"),
-        Err(error) => log::error!("settings: the window did not open: {error:#}"),
-    }
+    cx.on_action(|_: &OpenSettings, cx| open_window(cx, |_, _| {}));
 }
 
 /// The settings window: categories in one column, the open one's rows in the next, each scrolling on its own.

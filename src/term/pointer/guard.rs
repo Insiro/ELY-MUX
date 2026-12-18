@@ -8,20 +8,12 @@ use ely_gpui_component::{
     theme::{ActiveTheme, TextSize},
     typography::Caption,
 };
-use gpui::{App, Context, FocusHandle, ParentElement, Styled, Window, div};
+use gpui::{App, Context, ParentElement, Styled, div};
 
 use crate::{sessions::plain, settings::SettingsStore, term::view::TerminalView};
 
 /// The lines a preview shows.
 const SHOWN: usize = 8;
-
-/// A paste held for the user's word, and its Paste button's focus.
-pub struct Pasting {
-    text: String,
-    focus: FocusHandle,
-    /// Paste took the focus from the dialog once.
-    focused: bool,
-}
 
 /// What goes without a question: while `asking`, line breaks at a one-line paste's end drop; `None` when a line break outside a bracketed paste would run what came before it.
 pub(super) fn sent(text: &str, bracketed: bool, asking: bool) -> Option<&str> {
@@ -60,11 +52,7 @@ impl TerminalView {
                 self.pty.pid,
                 lines(&text).len()
             );
-            self.pasting = Some(Pasting {
-                text,
-                focus: cx.focus_handle(),
-                focused: false,
-            });
+            self.pasting = Some(text);
             return cx.notify();
         };
         if sent.len() < text.len() {
@@ -80,7 +68,7 @@ impl TerminalView {
 
     /// The user's word on the held paste.
     fn settle(&mut self, go: bool, cx: &mut Context<Self>) {
-        let Some(Pasting { text, .. }) = self.pasting.take() else {
+        let Some(text) = self.pasting.take() else {
             return;
         };
         log::info!(
@@ -95,20 +83,9 @@ impl TerminalView {
     }
 
     /// The question over the window; Paste takes focus so Enter pastes, Escape cancels.
-    pub(in crate::term) fn paste_prompt(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<Dialog> {
-        let pasting = self.pasting.as_mut()?;
-        // The dialog takes focus as it first draws; Paste takes it from there next frame.
-        if !pasting.focused {
-            pasting.focused = true;
-            let focus = pasting.focus.clone();
-            window.on_next_frame(move |window, cx| window.focus(&focus, cx));
-        }
-        let paste_focus = pasting.focus.clone();
-        let lines = lines(&pasting.text);
+    pub(in crate::term) fn paste_prompt(&self, cx: &Context<Self>) -> Option<Dialog> {
+        let pasting = self.pasting.as_ref()?;
+        let lines = lines(pasting);
         let count = lines.len();
         let view = cx.entity();
         let settle = move |go| {
@@ -134,7 +111,7 @@ impl TerminalView {
         let button = |id: &'static str, key: &str, go, variant| {
             let label = text(cx, key, &[]);
             let pick = settle(go);
-            let focus = go.then(|| paste_focus.clone());
+            let focus = go.then(|| self.paste_focus.clone());
             move |close: Close| {
                 let button =
                     Button::new(id, label)
@@ -156,6 +133,7 @@ impl TerminalView {
                 move |_, cx| closed(cx),
             )
             .detail(text(cx, "et.paste.detail", &[]))
+            .focus_first(self.paste_focus.clone())
             .child(preview)
             .action(button(
                 "paste-cancel",

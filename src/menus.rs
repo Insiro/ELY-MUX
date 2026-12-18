@@ -2,7 +2,9 @@ use ely_gpui_component::{
     forms::{Copy, Paste, SelectAll},
     i18n::text,
 };
-use gpui::{App, InteractiveElement, KeyBinding, Menu, MenuItem, OsAction, actions};
+use gpui::{
+    App, InteractiveElement, KeyBinding, Menu, MenuItem, OperatingSystem, OsAction, actions,
+};
 
 use crate::{
     settings::window::OpenSettings,
@@ -17,6 +19,15 @@ actions!(
     elyterminal,
     [Quit, Bigger, Smaller, ResetSize, Minimize, Zoom]
 );
+
+/// The system whose spelling keys parse and print in.
+pub const OS: OperatingSystem = if cfg!(target_os = "macos") {
+    OperatingSystem::Mac
+} else if cfg!(windows) {
+    OperatingSystem::Windows
+} else {
+    OperatingSystem::Linux
+};
 
 /// The PRD's menu bar, in the interface's language.
 pub fn menus(cx: &App) -> Vec<Menu> {
@@ -80,17 +91,18 @@ pub fn menus(cx: &App) -> Vec<Menu> {
 
 /// Binds app commands before building their menus.
 pub fn init(cx: &mut App) {
-    let (quit, modifier) = if cfg!(target_os = "macos") {
-        ("cmd-q", "cmd")
+    // gpui takes a binding's keys as a static string.
+    let [quit, equal, plus, minus, zero] = if cfg!(target_os = "macos") {
+        ["cmd-q", "cmd-=", "cmd-+", "cmd--", "cmd-0"]
     } else {
-        ("ctrl-shift-q", "ctrl")
+        ["ctrl-shift-q", "ctrl-=", "ctrl-+", "ctrl--", "ctrl-0"]
     };
     cx.bind_keys([
         KeyBinding::new(quit, Quit, None),
-        KeyBinding::new(&format!("{modifier}-="), Bigger, None),
-        KeyBinding::new(&format!("{modifier}-+"), Bigger, None),
-        KeyBinding::new(&format!("{modifier}--"), Smaller, None),
-        KeyBinding::new(&format!("{modifier}-0"), ResetSize, None),
+        KeyBinding::new(equal, Bigger, None),
+        KeyBinding::new(plus, Bigger, None),
+        KeyBinding::new(minus, Smaller, None),
+        KeyBinding::new(zero, ResetSize, None),
     ]);
     if cfg!(target_os = "macos") {
         cx.bind_keys([KeyBinding::new("cmd-m", Minimize, None)]);

@@ -37,7 +37,7 @@ use super::{
     mouse::MouseMode,
     paint,
     paths::Paths,
-    pointer::{Pasting, Pointer},
+    pointer::Pointer,
     pty::{Events, Pty, PtyEvent, config, fit},
     reports::Notices,
     scrollbar::{self, Span},
@@ -114,7 +114,9 @@ pub struct TerminalView {
     /// kitty's clipboard protocol: its write, grants and read asking.
     pub(super) clips: clipboard::Session,
     /// A paste that waits for the user's word.
-    pub(super) pasting: Option<Pasting>,
+    pub(super) pasting: Option<String>,
+    /// The held paste's Paste button, focused as its question opens so Enter pastes.
+    pub(super) paste_focus: FocusHandle,
     /// The program's title; empty while it names none.
     pub(super) title: String,
     /// It is the session shown.
@@ -196,6 +198,7 @@ impl TerminalView {
             notices: Notices::default(),
             clips: clipboard::Session::default(),
             pasting: None,
+            paste_focus: cx.focus_handle(),
             title: String::new(),
             front: true,
             active: false,
@@ -404,7 +407,7 @@ impl Render for TerminalView {
                 view.pointer.hover = hovered.then(|| window.mouse_position());
                 cx.notify();
             }))
-            .on_scroll_wheel(cx.listener(Self::wheel))
+            .on_scroll(cx.listener(Self::wheel))
             .on_drop(cx.listener(|view, paths: &ExternalPaths, _, cx| view.drop_paths(paths, cx)))
             .on_drop(cx.listener(|view, drag: &TreeDrag, _, cx| view.dragged(drag, cx)))
             .size_full()
@@ -467,7 +470,7 @@ impl Render for TerminalView {
                     .map(|found| div().absolute().top_2().right_4().child(found)),
             )
             .children(self.clipboard_prompt(cx))
-            .children(self.paste_prompt(window, cx))
+            .children(self.paste_prompt(cx))
     }
 }
 

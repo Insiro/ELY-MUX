@@ -150,8 +150,11 @@ pub fn start(cx: &mut App) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Opens the main window with what `boot` restores.
-pub fn open(boot: Boot, cx: &mut App) -> anyhow::Result<WindowHandle<Workspace>> {
+/// Opens the main window with what `boot` restores, done once the task is.
+pub fn open(
+    boot: Boot,
+    cx: &mut App,
+) -> anyhow::Result<Task<anyhow::Result<WindowHandle<Workspace>>>> {
     let (bounds, display_id) = opening_bounds(cx);
     let maximized = SettingsStore::get(cx).window_maximized;
     if maximized {
@@ -178,7 +181,7 @@ pub fn open(boot: Boot, cx: &mut App) -> anyhow::Result<WindowHandle<Workspace>>
     // Windows' wheel settings, read where gpui reads its own.
     #[cfg(windows)]
     crate::term::keep_wheel()?;
-    let window = cx.open_window(options, |window, cx| {
+    let opening = cx.open_window(options, |window, cx| {
         window.set_app_id(APP_ID);
         window
             .observe_window_appearance(|_, cx| themes::apply(cx))
@@ -187,15 +190,22 @@ pub fn open(boot: Boot, cx: &mut App) -> anyhow::Result<WindowHandle<Workspace>>
             keep_bounds(window, cx);
             Workspace::new(folder, window, cx)
         })
-    })?;
-    window.update(cx, |workspace, window, cx| {
-        workspace.restore(boot, window, cx)
-    })??;
-    crate::pet::follow(window, cx);
-    log::info!(
-        "app: main window open at {:?}, blur: {background:?} on {}",
-        bounds,
-        std::env::consts::OS
-    );
-    Ok(window)
+    });
+    Ok(cx.spawn(async move |cx| {
+        let window = opening
+            .await
+            .context("app: the main window does not open")?;
+        cx.update(|cx| {
+            window.update(cx, |workspace, window, cx| {
+                workspace.restore(boot, window, cx)
+            })??;
+            crate::pet::follow(window, cx);
+            log::info!(
+                "app: main window open at {:?}, blur: {background:?} on {}",
+                bounds,
+                std::env::consts::OS
+            );
+            Ok(window)
+        })
+    }))
 }
