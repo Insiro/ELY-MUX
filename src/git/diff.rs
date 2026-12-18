@@ -94,6 +94,7 @@ pub(super) fn hunks(text: &str) -> anyhow::Result<Option<Vec<Stretch>>> {
                 old,
                 new,
                 text: text.to_string().into(),
+                no_newline: false,
                 words: Vec::new(),
             });
         }

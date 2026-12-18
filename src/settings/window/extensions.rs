@@ -31,21 +31,18 @@ mod rows;
 
 /// Opens the settings on this page, extension `id` first, as its entry asks.
 pub fn open(id: &str, cx: &mut App) {
-    super::open_window(cx);
-    let open = (cx.windows().into_iter()).find_map(|window| window.downcast::<SettingsWindow>());
-    let turned = open.map(|window| {
-        window.update(cx, |this, _, cx| {
+    let id = id.to_string();
+    super::open_window(cx, move |window, cx| {
+        let turned = window.update(cx, |this, _, cx| {
             log::info!("settings: open extensions at {id}");
             this.section = "extensions".into();
-            this.extensions.first = Some(id.to_string());
+            this.extensions.first = Some(id);
             cx.notify();
-        })
+        });
+        if let Err(error) = turned {
+            log::error!("settings: extensions did not open: {error:#}");
+        }
     });
-    match turned {
-        Some(Ok(())) => {}
-        Some(Err(error)) => log::error!("settings: extensions did not open: {error:#}"),
-        None => log::error!("settings: no window opened for extensions"),
-    }
 }
 
 /// The page's own state: the settings' fields, the extension or list entry asked to be removed, the entries open, the field to focus, what last failed, and an update waiting.

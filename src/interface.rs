@@ -85,14 +85,6 @@ impl Scaled {
     }
 }
 
-impl IntoElement for Scaled {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for Scaled {
     type RequestLayoutState = ();
     type PrepaintState = ();

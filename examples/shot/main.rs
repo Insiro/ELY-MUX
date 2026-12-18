@@ -39,8 +39,9 @@ fn main() {
             app::start(cx).expect("the app starts");
             let mut boot = Boot::load(None).expect("workspace.json reads");
             boot.launch = Some(launch);
-            let main: AnyWindowHandle = app::open(boot, cx).expect("the window opens").into();
+            let opening = app::open(boot, cx).expect("the window starts opening");
             cx.spawn(async move |cx| {
+                let main: AnyWindowHandle = opening.await.expect("the window opens").into();
                 let number = |aim: AnyWindowHandle, cx: &mut gpui::AsyncApp| {
                     let number = aim.update(cx, |_, window, _| capture::number(window));
                     number.expect("the window lives").expect("a window number")

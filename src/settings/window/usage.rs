@@ -56,12 +56,7 @@ impl Page {
 
 /// Opens the settings at Agents, which holds usage.
 pub fn open_usage(cx: &mut App) {
-    open_window(cx);
-    let open = cx
-        .windows()
-        .into_iter()
-        .find_map(|window| window.downcast::<SettingsWindow>());
-    if let Some(window) = open {
+    open_window(cx, |window, cx| {
         let shown = window.update(cx, |this, _, cx| {
             this.section = "agents".into();
             cx.notify();
@@ -69,7 +64,7 @@ pub fn open_usage(cx: &mut App) {
         if let Err(error) = shown {
             log::error!("settings: usage did not open: {error:#}");
         }
-    }
+    });
 }
 
 impl SettingsWindow {

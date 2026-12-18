@@ -399,7 +399,7 @@ fn shortcuts(cx: &App) -> Vec<Shortcut> {
                 let strokes: Vec<String> = binding
                     .keystrokes()
                     .iter()
-                    .map(|key| key.unparse())
+                    .map(|key| key.unparse(crate::menus::OS))
                     .collect();
                 shortcuts.push(Shortcut {
                     group: group.clone(),

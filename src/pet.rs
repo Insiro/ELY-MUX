@@ -17,8 +17,8 @@ use std::{cell::RefCell, rc::Rc, time::Instant};
 use gpui::{
     App, AppContext as _, Bounds, Context, DispatchPhase, InteractiveElement, IntoElement,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point,
-    Render, Styled, Subscription, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle,
-    WindowKind, WindowOptions, canvas, div, point, popup, px, size,
+    Render, Styled, Subscription, Task, Window, WindowBackgroundAppearance, WindowBounds,
+    WindowHandle, WindowKind, WindowOptions, canvas, div, point, popup, px, size,
 };
 
 #[cfg(target_os = "macos")]
@@ -45,7 +45,16 @@ enum Edge {
 }
 
 /// The window she shows in, which the settings open and close.
-type Shown = Rc<RefCell<Option<WindowHandle<Pet>>>>;
+type Shown = Rc<RefCell<Her>>;
+
+/// Her window: none, asked of gpui and not yet open, or open.
+#[derive(Clone, Copy, Default)]
+enum Her {
+    #[default]
+    Gone,
+    Opening,
+    Open(WindowHandle<Pet>),
+}
 
 /// Ely in her window: she moves all the time, her acts follow the sessions' marks, and a press pets her.
 pub struct Pet {
@@ -99,9 +108,9 @@ fn present(main: WindowHandle<Workspace>, shown: &Shown, cx: &mut App) {
     let wanted = SettingsStore::get(cx).ely;
     let open = *shown.borrow();
     match (wanted && (active || !wayland), open) {
-        (true, None) => *shown.borrow_mut() = open_pet(main, cx),
-        (false, Some(pet)) => {
-            *shown.borrow_mut() = None;
+        (true, Her::Gone) => open_pet(main, shown, cx),
+        (false, Her::Open(pet)) => {
+            *shown.borrow_mut() = Her::Gone;
             let why = if wanted {
                 "while the main window is inactive"
             } else {
@@ -113,11 +122,28 @@ fn present(main: WindowHandle<Workspace>, shown: &Shown, cx: &mut App) {
     }
 }
 
-/// Opens her window, logging why when it does not open.
-fn open_pet(main: WindowHandle<Workspace>, cx: &mut App) -> Option<WindowHandle<Pet>> {
-    show(main, cx)
-        .inspect_err(|error| log::error!("pet: Ely does not show: {error:#}"))
-        .ok()
+/// Opens her window, logging why when it does not open; once open, the settings and activation are asked again.
+fn open_pet(main: WindowHandle<Workspace>, shown: &Shown, cx: &mut App) {
+    *shown.borrow_mut() = Her::Opening;
+    let opening = show(main, cx);
+    let shown = shown.clone();
+    cx.spawn(async move |cx| {
+        let opened = match opening {
+            Ok(opening) => opening.await,
+            Err(error) => Err(error),
+        };
+        cx.update(|cx| match opened {
+            Ok(pet) => {
+                *shown.borrow_mut() = Her::Open(pet);
+                present(main, &shown, cx);
+            }
+            Err(error) => {
+                *shown.borrow_mut() = Her::Gone;
+                log::error!("pet: Ely does not show: {error:#}");
+            }
+        })
+    })
+    .detach();
 }
 
 fn close(pet: WindowHandle<Pet>, why: &str, cx: &mut App) {
@@ -145,7 +171,10 @@ fn edge(room: f32) -> Edge {
 }
 
 /// Opens her window on `main`'s pane: a popup Wayland's compositor places, else a window kept there.
-fn show(main: WindowHandle<Workspace>, cx: &mut App) -> anyhow::Result<WindowHandle<Pet>> {
+fn show(
+    main: WindowHandle<Workspace>,
+    cx: &mut App,
+) -> anyhow::Result<Task<anyhow::Result<WindowHandle<Pet>>>> {
     let kept = SettingsStore::get(cx).ely_left;
     let (bounds, pane, wayland, (edge, spot)) = main.update(cx, |_, window, _| {
         (
@@ -192,9 +221,10 @@ fn show(main: WindowHandle<Workspace>, cx: &mut App) -> anyhow::Result<WindowHan
     let feeling = |workspace: &Workspace, cx: &App| {
         mood(workspace.sessions().filter_map(|session| session.looks(cx)))
     };
-    let start = feeling(workspace.read(cx), cx);
-    let pet = cx.open_window(options, |_, cx| {
+    let opening = cx.open_window(options, move |_, cx| {
         cx.new(|cx| {
+            // Read as her watch on the session begins, so no change between the ask and the open is missed.
+            let start = feeling(workspace.read(cx), cx);
             let feel = cx.observe(&workspace, move |pet: &mut Pet, workspace, cx| {
                 let mood = feeling(workspace.read(cx), cx);
                 if mood != pet.mood {
@@ -220,19 +250,26 @@ fn show(main: WindowHandle<Workspace>, cx: &mut App) -> anyhow::Result<WindowHan
                 _watch: vec![feel],
             }
         })
-    })?;
-    let (way, edge) = if wayland {
-        ("a Wayland popup", edge)
-    } else {
-        let glued = glue(main, pet, cx);
-        let edge = glued.inspect_err(|_| close(pet, "as her window cannot be kept there", cx))?;
-        ("a window kept there", edge)
-    };
-    let edge = format!("{edge:?}").to_lowercase();
-    log::info!(
-        "pet: Ely peeks over the main window, {way}, on the pane's {edge} edge, feeling {start:?}"
-    );
-    Ok(pet)
+    });
+    Ok(cx.spawn(async move |cx| {
+        let pet = opening.await?;
+        cx.update(|cx| {
+            let (way, edge) = if wayland {
+                ("a Wayland popup", edge)
+            } else {
+                let glued = glue(main, pet, cx);
+                let edge = glued
+                    .inspect_err(|_| close(pet, "as her window cannot be kept there", cx))?;
+                ("a window kept there", edge)
+            };
+            let edge = format!("{edge:?}").to_lowercase();
+            let start = pet.read(cx)?.mood;
+            log::info!(
+                "pet: Ely peeks over the main window, {way}, on the pane's {edge} edge, feeling {start:?}"
+            );
+            Ok(pet)
+        })
+    }))
 }
 
 /// Keeps her window on `main`'s pane as it moves, comes forward and hides, and gives the edge she first stands on.

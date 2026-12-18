@@ -20,6 +20,7 @@ fn lined(
         old,
         new,
         text: text.to_string().into(),
+        no_newline: false,
         words,
     }
 }
