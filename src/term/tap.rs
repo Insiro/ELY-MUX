@@ -203,6 +203,7 @@ fn ender(
 }
 
 /// Whether `status` is a job Ctrl-Z stopped, 128 and SIGTSTP.
+#[cfg_attr(not(unix), expect(unused_variables, reason = "Windows has no SIGTSTP"))]
 fn suspended(status: Option<i32>, pid: u32) -> bool {
     #[cfg(unix)]
     let stopped = status == Some(128 + libc::SIGTSTP);
