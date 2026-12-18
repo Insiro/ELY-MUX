@@ -1,7 +1,7 @@
 //! What the later widgets do: a checkbox, a file chosen, a toggle cell, a section folded, a sweep stepped and a typed question.
 
 use ely_gpui_component::{forms::TextInput, i18n::text, theme::ActiveTheme};
-use gpui::{AppContext, Context, Entity, Focusable, PathPromptOptions, Window};
+use gpui::{AppContext, Context, Entity, PathPromptOptions, Window};
 
 use super::{ExtView, Phase, held};
 
@@ -123,9 +123,6 @@ impl ExtView {
         }
         let field = cx.new(|cx| TextInput::new(window, cx));
         cx.observe(&field, |_, _, cx| cx.notify()).detach();
-        let focus = field.read(cx).focus_handle(cx);
-        // Ely's `Dialog::focus_first` is private to Ely, so focus lands once the dialog has drawn.
-        window.defer(cx, move |window, cx| window.focus(&focus, cx));
         self.typed = Some(field.clone());
         field
     }

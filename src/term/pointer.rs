@@ -486,5 +486,3 @@ mod edge_tests;
 mod copy;
 
 mod guard;
-
-pub(super) use guard::Pasting;

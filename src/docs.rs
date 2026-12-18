@@ -322,24 +322,25 @@ impl Document {
                     }
                     _ => {
                         let name = language(&self.path);
-                        let editor = cx
-                            .new(|cx| CodeEditor::new(body, window, cx).language(name).read_only());
-                        // Ely's banner offers Make editable: a tab edits, the preview stays read-only.
-                        self._hooks.push(cx.subscribe_in(
-                            &editor,
-                            window,
-                            |doc, editor, event, window, cx| {
-                                if *event != EditorEvent::Unlock {
-                                    return;
-                                }
-                                if doc.editable() {
-                                    doc.set_editing(true, window, cx);
-                                } else {
-                                    log::info!("docs: Make editable refused in the preview");
-                                    editor.update(cx, |editor, cx| editor.set_read_only(true, cx));
-                                }
-                            },
-                        ));
+                        // Ely's banner offers Make editable: a tab edits; the preview, read-only, hides it.
+                        let tab = self.place == Place::Tab;
+                        let editor = cx.new(|cx| {
+                            CodeEditor::new(body, window, cx)
+                                .language(name)
+                                .read_only()
+                                .read_only_notice(tab)
+                        });
+                        if tab {
+                            self._hooks.push(cx.subscribe_in(
+                                &editor,
+                                window,
+                                |doc, _, event, window, cx| {
+                                    if *event == EditorEvent::Unlock {
+                                        doc.set_editing(true, window, cx);
+                                    }
+                                },
+                            ));
+                        }
                         // Keys given before the first read go on to the editor.
                         if self.focus.is_focused(window) {
                             window.focus(&editor.focus_handle(cx), cx);

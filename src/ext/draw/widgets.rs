@@ -12,8 +12,9 @@ use ely_gpui_component::{
     theme::{ActiveTheme, ControlSize, IconSize, Radius, TextSize},
 };
 use gpui::{
-    AnyElement, App, Context, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, Window, div, rems, transparent_black, uniform_list,
+    AnyElement, App, Context, Focusable, FontWeight, InteractiveElement, IntoElement,
+    ParentElement, StatefulInteractiveElement, Styled, Window, div, rems, transparent_black,
+    uniform_list,
 };
 
 use super::{Paint, Style, labelled, said};
@@ -275,7 +276,9 @@ pub(super) fn question(
             view.send(button, cx)
         })
     };
+    let focus = field.read(cx).focus_handle(cx);
     let dialog = Dialog::new("ext-confirm", title, close)
+        .focus_first(focus)
         .child(body)
         .action(move |close| {
             Button::new("ext-confirm-cancel", cancel)
