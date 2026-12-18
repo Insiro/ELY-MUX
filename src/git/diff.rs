@@ -80,7 +80,13 @@ pub(super) fn hunks(text: &str) -> anyhow::Result<Option<Vec<Stretch>>> {
                 Some(b' ') => (LineKind::Same, &line[1..]),
                 Some(b'-') => (LineKind::Removed, &line[1..]),
                 Some(b'+') => (LineKind::Added, &line[1..]),
-                Some(b'\\') => continue,
+                Some(b'\\') => {
+                    let Some(last) = lines.last_mut() else {
+                        bail!("git: {line:?} follows no diff line");
+                    };
+                    last.no_newline = true;
+                    continue;
+                }
                 Some(_) => bail!("git: diff line {line:?} is malformed"),
             };
             let old = (kind != LineKind::Added).then_some(at.0);
