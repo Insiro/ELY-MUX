@@ -251,4 +251,22 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("et.projects.nest", "Move into project"),
     ("et.projects.unnest", "Remove from project"),
     ("et.tab.view_tree", "View worktree"),
+    ("et.paste.title", "Paste {count} lines?"),
+    (
+        "et.paste.detail",
+        "The text holds line breaks, and the program did not ask for a bracketed paste, so a shell may run each line at once.",
+    ),
+    ("et.paste.more", "and {count} more lines"),
+    ("et.paste.cancel", "Cancel"),
+    ("et.paste.go", "Paste"),
+    (
+        "et.start.shell_gone",
+        "Shell not found; started the default shell",
+    ),
+    (
+        "et.start.folder_gone",
+        "Start in folder not found; started in Home",
+    ),
+    ("et.profile.failed", "Profile could not start"),
+    ("et.session.failed", "Session could not start"),
 ];

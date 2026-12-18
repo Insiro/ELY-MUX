@@ -13,6 +13,8 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("et.menu.paste", "Paste"),
     ("et.menu.select_all", "Select All"),
     ("et.menu.find", "Find"),
+    ("et.menu.clear", "Clear"),
+    ("et.menu.reset_modes", "Reset Input Modes"),
     ("et.menu.view", "View"),
     ("et.menu.toggle_sessions", "Toggle Projects"),
     ("et.menu.toggle_panel", "Toggle Right Panel"),
@@ -93,6 +95,14 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("et.backdrop.mica_alt", "Mica Alt"),
     ("et.appearance.padding_x", "Horizontal padding"),
     ("et.appearance.padding_y", "Vertical padding"),
+    (
+        "et.appearance.extend_padding_background",
+        "Extend background to edges",
+    ),
+    (
+        "et.appearance.extend_padding_background_hint",
+        "Fills leftover pixels past the last column and row with edge cells' background colors",
+    ),
     ("et.appearance.image", "Background image"),
     (
         "et.appearance.image_hint",
@@ -165,6 +175,11 @@ pub const MESSAGES: &[(&str, &str)] = &[
         "et.terminal.right_click_paste_hint",
         "A right press copies the selection, or pastes when nothing is selected.",
     ),
+    ("et.terminal.paste_protection", "Ask before a risky paste"),
+    (
+        "et.terminal.paste_protection_hint",
+        "A paste with line breaks that the program would run at once asks first.",
+    ),
     ("et.terminal.drag_sessions", "Drag tabs to reorder"),
     (
         "et.terminal.drag_sessions_hint",
@@ -233,6 +248,8 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("et.keys.paste", "Paste"),
     ("et.keys.select_all", "Select all"),
     ("et.keys.find", "Find"),
+    ("et.keys.clear", "Clear"),
+    ("et.keys.reset_modes", "Reset input modes"),
     ("et.keys.view", "View"),
     ("et.keys.previous_prompt", "Previous prompt"),
     ("et.keys.next_prompt", "Next prompt"),
@@ -353,7 +370,6 @@ pub const MESSAGES: &[(&str, &str)] = &[
         "Their errors showed as they woke; retry, or forget them.",
     ),
     ("et.empty.retry", "Retry"),
-    ("et.session.start_folder", "The Start in folder is unusable"),
     ("et.store.corrupt", "The workspace file was unusable"),
     (
         "et.store.corrupt_body",
@@ -374,6 +390,9 @@ pub const MESSAGES: &[(&str, &str)] = &[
         "Cannot start a session in the selected folder",
     ),
     ("et.files.dismiss", "Close"),
+    ("et.start.failed", "ELY Mux could not start"),
+    ("et.start.quit", "Quit"),
+    ("et.start.open_settings", "Open settings file"),
     ("et.files.copy_path", "Copy path"),
     ("et.panel.no_folder", "This shell reports no folder."),
     ("et.status.line", "{state}: {said}"),

@@ -24,7 +24,7 @@ use super::{
     mouse::MouseMode,
     notify::Ask,
     status::{Holder, Status},
-    tap::Tapped,
+    tap::{Tapped, Wake},
 };
 use crate::settings::{CursorStyle, Settings};
 
@@ -34,6 +34,8 @@ pub enum PtyEvent {
     Term(Event),
     Folder(PathBuf),
     Mouse(MouseMode),
+    /// The parser met a Reset input modes the view asked for.
+    ModesReset,
     /// An OSC 133 mark, and who held the terminal then.
     Mark(Mark, Holder),
     /// OSC 7501 status, with the group holding the terminal then.
@@ -89,6 +91,8 @@ pub struct Pty {
     pub quote: Quote,
     /// Its kitty graphics: the parser writes them, the view draws.
     pub graphics: Arc<Mutex<Shared>>,
+    /// Asks the tap's next read to carry Reset input modes.
+    pub(super) wake: Arc<Wake>,
     notifier: Notifier,
     #[cfg(unix)]
     master: std::fs::File,
@@ -121,6 +125,14 @@ pub fn config(settings: &Settings) -> Config {
     }
 }
 
+/// What every session's environment says of the terminal.
+const NAMES: [(&str, &str); 4] = [
+    ("TERM", "xterm-256color"),
+    ("COLORTERM", "truecolor"),
+    ("TERM_PROGRAM", "elymux"),
+    ("TERM_PROGRAM_VERSION", env!("CARGO_PKG_VERSION")),
+];
+
 /// Starts `launch` on a pty of `columns` by `lines` cells, each `cell` pixels.
 pub fn spawn(
     launch: &Launch,
@@ -132,8 +144,9 @@ pub fn spawn(
     #[cfg(windows)]
     let env = {
         let mut env = super::env::fresh()?;
-        env.set("TERM", "xterm-256color".into());
-        env.set("COLORTERM", "truecolor".into());
+        for (name, value) in NAMES {
+            env.set(name, value.into());
+        }
         if env.get("LANG").is_none() {
             env.set("LANG", "en_US.UTF-8".into());
         }
@@ -144,10 +157,8 @@ pub fn spawn(
     };
     #[cfg(not(windows))]
     let env = {
-        let mut env = HashMap::from([
-            ("TERM".to_string(), "xterm-256color".to_string()),
-            ("COLORTERM".to_string(), "truecolor".to_string()),
-        ]);
+        let mut env: HashMap<String, String> =
+            HashMap::from(NAMES.map(|(name, value)| (name.into(), value.into())));
         if std::env::var_os("LANG").is_none() {
             env.insert("LANG".into(), "en_US.UTF-8".into());
         }
@@ -183,7 +194,10 @@ pub fn spawn(
     let shared = graphics.shared();
     term.set_graphics(Box::new(graphics));
     let term = Arc::new(FairMutex::new(term));
-    let tapped = Tapped::new(raw, sender, pid);
+    let wake = Arc::new(
+        Wake::new().map_err(|error| anyhow::anyhow!("pty {pid}: no wake for resets: {error}"))?,
+    );
+    let tapped = Tapped::new(raw, sender, pid, wake.clone());
     #[cfg(unix)]
     let tapped = tapped.holding(master.try_clone().map_err(|error| {
         anyhow::anyhow!("pty {pid}: no copy of the master for the tap: {error}")
@@ -197,6 +211,7 @@ pub fn spawn(
             pid,
             quote: launch.quote,
             graphics: shared,
+            wake,
             notifier,
             #[cfg(unix)]
             master,
@@ -227,10 +242,31 @@ fn start(launch: &Launch, env: HashMap<String, String>, size: WindowSize) -> std
         env,
         escape_args: true,
     };
+    #[cfg(test)]
+    beside_test()?;
     let pty = tty::new(&options, size, 0)?;
     let dll = conpty()?;
     log::info!("pty: ConPTY is {}", dll.display());
     Ok(pty)
+}
+
+/// A test runs from a folder of its own; ConPTY goes beside it once.
+#[cfg(all(windows, test))]
+fn beside_test() -> std::io::Result<()> {
+    static COPIED: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
+    COPIED
+        .get_or_init(|| {
+            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            for file in ["conpty.dll", "OpenConsole.exe"] {
+                let from = std::path::Path::new(env!("ELY_CONPTY")).join(file);
+                std::fs::copy(&from, exe.with_file_name(file)).map_err(|e| {
+                    format!("pty: {} not copied beside the test: {e}", from.display())
+                })?;
+            }
+            Ok(())
+        })
+        .clone()
+        .map_err(std::io::Error::other)
 }
 
 /// The `conpty.dll` alacritty loaded; it must be the bundled one.
@@ -295,6 +331,17 @@ impl Pty {
         }
         drop(term);
         self.notifier.on_resize(size);
+    }
+
+    /// Asks ConPTY to clear its own screen and history, keeping the cursor's row.
+    #[cfg(windows)]
+    pub fn clear(&self) {
+        if self.notifier.0.send(Msg::Clear).is_err() {
+            log::error!(
+                "pty {}: the event loop had stopped; ConPTY not cleared",
+                self.pid
+            );
+        }
     }
 }
 
@@ -387,6 +434,8 @@ pub fn fit(columns: usize, lines: usize, cell: (u16, u16)) -> WindowSize {
     }
 }
 
+#[cfg(all(test, unix))]
+mod resets;
 #[cfg(all(test, unix))]
 mod tests;
 

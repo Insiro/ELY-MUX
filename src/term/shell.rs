@@ -88,6 +88,25 @@ impl From<PathBuf> for Start {
     }
 }
 
+/// The Shell a session runs: `shell`, or the default shell's empty one, with why, where it names no program.
+pub fn shell_or_default(shell: &str) -> (&str, Option<anyhow::Error>) {
+    if shell.is_empty() {
+        return (shell, None);
+    }
+    match crate::settings::gone(shell) {
+        Some(gone) => ("", Some(gone)),
+        None => (shell, None),
+    }
+}
+
+/// Start in's `folder`, or home, with why, where it is gone.
+pub fn folder_or_home(folder: &str) -> (Start, Option<anyhow::Error>) {
+    match crate::settings::start_folder(folder) {
+        Ok(folder) => (Start::In(folder), None),
+        Err(error) => (Start::Home, Some(error)),
+    }
+}
+
 /// A program's name, as the integration knows shells.
 fn name(path: &Path) -> String {
     path.file_stem()
@@ -177,7 +196,16 @@ pub fn launch(
             } else {
                 &previous
             };
-            let data = format!("{}:{rest}", dir.display());
+            #[cfg(not(windows))]
+            let ours = dir.display().to_string();
+            // MSYS2's fish reads its folders as its runtime names them.
+            #[cfg(windows)]
+            let ours = {
+                let (ours, cygpath) = posix(Path::new(&path), dir)?;
+                launch.env.push(("ELY_CYGPATH".into(), cygpath));
+                ours
+            };
+            let data = format!("{ours}:{rest}");
             launch.env.push(("XDG_DATA_DIRS".into(), data));
             launch.env.push(("ELY_FISH_XDG_DATA_DIRS".into(), previous));
         }
@@ -244,7 +272,9 @@ pub fn launch(
             }
             launch.program = Some((path.clone(), args));
             let shared = super::env::fresh()?.get("WSLENV").map(str::to_string);
-            let shared = shared.map_or("ELY_WSL/p".into(), |list| format!("{list}:ELY_WSL/p"));
+            // The terminal's name crosses into the distribution too.
+            let ours = "ELY_WSL/p:TERM_PROGRAM:TERM_PROGRAM_VERSION";
+            let shared = shared.map_or(ours.into(), |list| format!("{list}:{ours}"));
             launch
                 .env
                 .push(("ELY_WSL".into(), dir.display().to_string()));
@@ -301,25 +331,30 @@ fn first_shell(folders: &str) -> anyhow::Result<String> {
         .context("shell integration: neither pwsh, powershell nor cmd lies on PATH")
 }
 
-/// Program `name` in the first of `folders` that holds it outside `WindowsApps`.
+/// Program `name` in the first of `folders` that holds it outside `WindowsApps`, else its alias there.
 #[cfg(windows)]
 pub fn found(name: &str, folders: &str) -> Option<String> {
+    let mut stub = None;
     for folder in env::split_paths(folders) {
         // One folder as a PATH of its own, so a `;` inside its name stays.
         let Ok(one) = env::join_paths([&folder]) else {
             continue;
         };
         match crate::settings::program_path_in(name, &one) {
-            // An App Execution Alias is a stub that starts only while its package is installed.
-            Ok(found) if alias(&found) => {
-                log::info!("shell integration: {found} is an alias, so passed by")
+            Ok(found) if crate::settings::alias(Path::new(&found)) => {
+                log::info!("shell integration: {found} is an alias, taken if nothing else is");
+                stub.get_or_insert(found);
             }
             Ok(found) => return Some(found),
             Err(_) => {}
         }
     }
-    log::info!("shell integration: no {name} on PATH");
-    None
+    // A Store install, PowerShell 7's among them, leaves only its alias.
+    match &stub {
+        Some(found) => log::info!("shell integration: {name} is {found}, an alias"),
+        None => log::info!("shell integration: no {name} on PATH"),
+    }
+    stub
 }
 
 /// Whether `sh` is Git for Windows' `bin\sh.exe`, a bash launcher.
@@ -334,13 +369,38 @@ fn git_bash(sh: &Path) -> bool {
         .is_some_and(|root| root.join("usr").join("bin").join("bash.exe").is_file())
 }
 
-/// Whether `path` lies in the folder Windows puts its App Execution Aliases in.
+/// The integration folder and the `cygpath` beside `fish`, as that runtime names them.
 #[cfg(windows)]
-fn alias(path: &str) -> bool {
-    Path::new(path)
-        .parent()
-        .and_then(Path::file_name)
-        .is_some_and(|name| name.eq_ignore_ascii_case("WindowsApps"))
+fn posix(fish: &Path, dir: &Path) -> anyhow::Result<(String, String)> {
+    let cygpath = fish.with_file_name("cygpath.exe");
+    anyhow::ensure!(
+        cygpath.is_file(),
+        "shell integration: no cygpath.exe beside {}, so fish's folders cannot be named",
+        fish.display()
+    );
+    let mut command = std::process::Command::new(&cygpath);
+    command.arg("-u").arg(dir).arg(&cygpath);
+    std::os::windows::process::CommandExt::creation_flags(
+        &mut command,
+        crate::git::CREATE_NO_WINDOW,
+    );
+    let out = command
+        .output()
+        .with_context(|| format!("shell integration: {} did not run", cygpath.display()))?;
+    anyhow::ensure!(
+        out.status.success(),
+        "shell integration: {} failed, {}: {}",
+        cygpath.display(),
+        out.status,
+        String::from_utf8_lossy(&out.stderr).trim()
+    );
+    let text =
+        String::from_utf8(out.stdout).context("shell integration: cygpath wrote no UTF-8")?;
+    let [ours, cygpath] = text.lines().collect::<Vec<_>>()[..] else {
+        anyhow::bail!("shell integration: cygpath named {text:?}, not two paths");
+    };
+    log::info!("shell integration: fish reads {ours}, and {cygpath} names its folders");
+    Ok((ours.to_string(), cygpath.to_string()))
 }
 
 mod options;

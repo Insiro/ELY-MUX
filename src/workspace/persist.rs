@@ -22,7 +22,9 @@ use shape::{parts, saved, state};
 
 use super::{
     Workspace,
+    folder::said,
     projects::notice,
+    session::{Gone, set_shell},
     tabs::{neighbor, strip},
 };
 use crate::{
@@ -218,9 +220,12 @@ impl Workspace {
             let home = self.home_for(&folder);
             log::info!("workspace: {} opens in {home:?}", folder.display());
             self.select_home(home.clone(), window, cx);
-            let shell = SettingsStore::get(cx).shell.clone();
+            let mut gone = Gone::new();
+            let shell = set_shell(&mut gone, cx);
             let start = Start::In(folder.clone());
-            self.open((&shell, Vec::new()), start, (home, None), None, window, cx)?;
+            let opened = self.open((&shell, Vec::new()), start, (home, None), None, window, cx);
+            said(gone, window, cx);
+            opened?;
             pending = self.current_id().map(|id| (id, folder));
         } else {
             // An extension's home waits for its extension to be read, Others meanwhile.

@@ -38,8 +38,10 @@ fn main() {
     unsafe { std::env::remove_var(elyterminal::identity::OVERRIDE) };
     application().with_assets(Assets).run(|cx: &mut App| {
         ely_gpui_component::init(cx).expect("Ely failed to start");
-        if let Err(error) = run(cx) {
-            log::error!("{error:#}");
+        if let Err(error) = run(cx)
+            && let Err(shown) = app::refused(&error, cx)
+        {
+            log::error!("app: the refusal shows no dialog: {shown:#}");
             std::process::exit(1);
         }
     });

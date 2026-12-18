@@ -1,12 +1,15 @@
 use alacritty_terminal::{
     event::VoidListener,
-    index::Column,
-    term::{Config, test::TermSize},
+    grid::{Dimensions, Scroll},
+    index::{Column, Line},
+    term::{Config, Term, test::TermSize},
     vte::ansi::Processor,
 };
 
 use super::*;
 use crate::term::marks::{self, Mark};
+
+mod legacy;
 
 /// What the parser gets from `chunks`, each one read.
 fn passed(chunks: &[&[u8]]) -> Vec<u8> {
@@ -398,4 +401,40 @@ fn a_string_s_end_keeps_its_controls_where_they_stand() {
             assert_eq!(passed(&[head, tail]), bytes, "{} at {split}", start as char);
         }
     }
+}
+
+/// What one read passes when the scanner found its prompt starts the shell's or not.
+fn heard(read: &[u8], shells: &[bool]) -> (Vec<u8>, usize) {
+    let mut prompts = Prompts::default();
+    for &shell in shells {
+        prompts.heard(shell);
+    }
+    let out = prompts.pass(read).to_vec();
+    (out, prompts.resets)
+}
+
+#[test]
+fn the_shell_s_command_end_resets_input_modes_before_its_own() {
+    // fish: its D, then its own modes, then its prompt.
+    let fish = b"\x1b]133;C\x07\x1b[?1003h\x1b]133;D;0\x07\x1b[=5u\x1b]133;A\x07$ ";
+    let (out, resets) = heard(fish, &[true]);
+    let at = |bytes: &[u8]| out.windows(bytes.len()).position(|run| run == bytes);
+    let reset = at(RESET).expect("the reset");
+    assert!(
+        reset < at(b"\x1b[=5u").expect("fish's flags"),
+        "fish's own come after it"
+    );
+    assert!(at(b"\x1b[?1003h").expect("the program's") < reset);
+    assert_eq!(resets, 1, "once, at the D");
+    assert_eq!(
+        heard(fish, &[false]).1,
+        0,
+        "a program's or a remote shell's D resets nothing"
+    );
+    let redrawn = b"\x1b]133;A\x07$ \x1b]133;A\x07$ ";
+    assert_eq!(
+        heard(redrawn, &[]).1,
+        0,
+        "a prompt drawn again ends no command"
+    );
 }

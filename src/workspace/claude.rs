@@ -8,14 +8,19 @@ use std::{path::Path, time::Duration};
 use ely_gpui_component::i18n::text;
 use gpui::{App, ClipboardItem, Context, Window};
 
-use super::{Workspace, dialogs::Asking, projects::notice};
+use super::{
+    Workspace,
+    dialogs::Asking,
+    folder::said,
+    projects::notice,
+    session::{Gone, set_shell},
+};
 use crate::{
     agents::Agent,
     projects::{
         Home, TabId,
         claude::{self, End, Heard, KEY, Mode, Watch},
     },
-    settings::SettingsStore,
     term::{Launch, shell},
 };
 
@@ -108,10 +113,12 @@ impl Workspace {
         if let Some(home) = home {
             self.select_home(home, window, cx);
         }
-        let Some(start) = self.start_in(window, cx) else {
+        let mut gone = Gone::new();
+        let Some(start) = self.start_in(&mut gone, window, cx) else {
             return;
         };
-        let shell = SettingsStore::get(cx).shell.clone();
+        let shell = set_shell(&mut gone, cx);
+        said(gone, window, cx);
         let place = (self.selected.clone(), None);
         // A fresh Codex names its id only through its hook.
         if agent == Agent::Codex && crate::agents::Hooks::spool(cx).is_none() {

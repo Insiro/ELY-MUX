@@ -17,7 +17,7 @@ use super::{OpenSettings, SettingsWindow, choice, set, switch};
 use crate::{
     menus::{Bigger, Minimize, Quit, ResetSize, Smaller},
     settings::{OptionAsAlt, SCROLLBACK, SettingsStore, StartIn},
-    term::input::{self, Find, NextPrompt, PreviousPrompt},
+    term::input::{self, Clear, Find, NextPrompt, PreviousPrompt, ResetModes},
     updates::{self, Updates, VERSION},
     workspace::{
         self, CloseSession, LastSession, NewSession, NextSession, PreviousSession, SelectSession,
@@ -122,6 +122,12 @@ impl SettingsWindow {
             settings.right_click_paste,
             |settings, on| settings.right_click_paste = on,
         );
+        let guard = switch(
+            &this,
+            "paste_protection",
+            settings.paste_protection,
+            |settings, on| settings.paste_protection = on,
+        );
         let ely = switch(&this, "ely", settings.ely, |settings, on| settings.ely = on);
         let screen = switch(
             &this,
@@ -155,6 +161,11 @@ impl SettingsWindow {
                 SettingsRow::new(word("et.terminal.restore_screen"))
                     .description(word("et.terminal.restore_screen_hint"))
                     .control(screen),
+            )
+            .row(
+                SettingsRow::new(word("et.terminal.paste_protection"))
+                    .description(word("et.terminal.paste_protection_hint"))
+                    .control(guard),
             )
             .row(
                 SettingsRow::new(word("et.terminal.drag_sessions"))
@@ -330,7 +341,9 @@ fn listed(cx: &App) -> Vec<(SharedString, SharedString, Box<dyn Action>)> {
             word("et.keys.select_all"),
             SelectAll.boxed_clone(),
         ),
-        (edit, word("et.keys.find"), Find.boxed_clone()),
+        (edit.clone(), word("et.keys.find"), Find.boxed_clone()),
+        (edit.clone(), word("et.keys.clear"), Clear.boxed_clone()),
+        (edit, word("et.keys.reset_modes"), ResetModes.boxed_clone()),
         (
             view.clone(),
             word("et.keys.previous_prompt"),

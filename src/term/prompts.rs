@@ -1,11 +1,6 @@
-use alacritty_terminal::{
-    grid::{Dimensions, Row, Scroll},
-    index::Line,
-    term::{Term, cell::Cell},
-};
-use gpui::Context;
+use std::collections::VecDeque;
 
-use super::{tap::MOST, view::TerminalView};
+use super::tap::{MOST, RESET};
 
 /// The target of the OSC 8 link a prompt becomes; no program names a link so.
 pub(crate) const LINK: &str = "\u{7f}";
@@ -19,7 +14,15 @@ const TYPED: char = 'i';
 /// What starts a redraw id in a prompt's link, for a prompt its shell draws again on a resize.
 const REDRAW: char = 'r';
 
+mod grid;
+mod legacy;
 mod resize;
+
+use grid::redraw;
+#[cfg(test)]
+use grid::{jump, prompt};
+pub(super) use grid::{part, prompted, start};
+use legacy::FIRST;
 pub(super) use resize::{keep, restore};
 
 /// What the terminal's own link stamps: a prompt's cells, by its number, or the line typed after it, OSC 133 B to C, by the commands ended before it.
@@ -42,7 +45,7 @@ enum Edge {
 const CLOSE: &[u8] = b"\x1b]8;;\x07";
 
 /// What a held sequence's rewrite comes to at most: a link with the longest target the scanner keeps.
-pub(super) const SLACK: usize = MOST + 32;
+pub(super) const SLACK: usize = MOST + 32 + RESET.len();
 
 /// How many times its size a rewrite makes a sequence at most: a mark of 8 bytes inside a program's link becomes that link again.
 pub(super) const GROWTH: usize = SLACK / 8 + 1;
@@ -94,12 +97,48 @@ pub(crate) struct Prompts {
     ended: u32,
     /// What goes to the parser from the last read.
     out: Vec<u8>,
+    /// Whether each command end of this read is the session's shell's, as the scanner found them.
+    shells: VecDeque<bool>,
+    /// Commands the shell's own C started and no D has ended.
+    commands: usize,
+    /// Resets written at the shell's prompts, for the tap to log.
+    pub(crate) resets: usize,
+    /// The shell reads a line, as `click` reads the marks: B or I to A, N or C.
+    reading: bool,
+    /// The bytes of `LEGACY` read; those after a sequence's ESC are held.
+    colors: usize,
+    /// `LEGACY` has become `PLAIN` in this session.
+    recolored: bool,
+    /// Set at the session's first such rewrite, for the tap to log.
+    pub(crate) first_recolor: bool,
 }
 
 impl Prompts {
+    /// Whether no sequence is under way.
+    pub(crate) fn ground(&self) -> bool {
+        matches!(self.colors, 0 | FIRST) && self.state == State::Ground
+    }
+
     /// The bytes held from earlier reads.
     pub fn held(&self) -> usize {
-        self.held.len()
+        self.held.len() + self.aside()
+    }
+
+    /// The shell's own C started a command.
+    pub(crate) fn ran(&mut self) {
+        self.commands += 1;
+    }
+
+    /// Ends a command the shell's own C started; false when none is open.
+    pub(crate) fn ends(&mut self) -> bool {
+        let open = self.commands > 0;
+        self.commands = self.commands.saturating_sub(1);
+        open
+    }
+
+    /// Notes whether the next command end the rewrite meets is the session's shell's.
+    pub(crate) fn heard(&mut self, shell: bool) {
+        self.shells.push_back(shell);
     }
 
     /// What goes to the parser for `read`: marks become links, and a held start waits for its end.
@@ -108,7 +147,7 @@ impl Prompts {
         let mut rest = read;
         while !rest.is_empty() {
             // Ground passes on whole, up to the next ESC.
-            if self.state == State::Ground {
+            if self.state == State::Ground && self.colors == 0 {
                 let run = memchr::memchr(ESC, rest).unwrap_or(rest.len());
                 self.out.extend_from_slice(&rest[..run]);
                 rest = &rest[run..];
@@ -116,9 +155,11 @@ impl Prompts {
                     break;
                 }
             }
-            self.step(rest[0]);
+            self.take(rest[0]);
             rest = &rest[1..];
         }
+        // A start the scanner saw that this read did not end stays with its read.
+        self.shells.clear();
         &self.out
     }
 
@@ -247,9 +288,22 @@ impl Prompts {
 
     /// The OSC ends at `end`, BEL, CAN or SUB, or at an ESC when none; true when it was rewritten.
     fn end(&mut self, end: Option<u8>) -> bool {
+        let mut reset = false;
+        if !self.overflow {
+            match self.body.strip_prefix(b"133;").and_then(mark) {
+                Some(Edge::Input) => self.reading = true,
+                Some(Edge::Prompt) => self.reading = false,
+                Some(Edge::End) if self.body.starts_with(b"133;C") => self.reading = false,
+                _ => {}
+            }
+        }
         let rewrite = if self.overflow {
             None
         } else if let Some(edge) = self.body.strip_prefix(b"133;").and_then(mark) {
+            // The shell's command end: what a program that died there left on goes, before the shell's own setup.
+            if self.body.starts_with(b"133;D") {
+                reset = self.shells.pop_front().unwrap_or(false);
+            }
             // A prompt or input inside a program's link carries its number on that link.
             let target = self.target.as_deref().unwrap_or(LINK.as_bytes());
             match (edge, self.open) {
@@ -285,7 +339,7 @@ impl Prompts {
         } else {
             None
         };
-        match (rewrite, self.state) {
+        let rewritten = match (rewrite, self.state) {
             (Some(bytes), State::Held) => {
                 self.held.clear();
                 // An ESC that went on already starts the link.
@@ -303,7 +357,12 @@ impl Prompts {
                 self.out.extend(end);
                 false
             }
+        };
+        if reset {
+            self.out.extend_from_slice(RESET);
+            self.resets += 1;
         }
+        rewritten
     }
 }
 
@@ -370,91 +429,6 @@ fn plain(target: &[u8]) -> Vec<u8> {
     link.extend_from_slice(target);
     link.push(0x07);
     link
-}
-
-/// The prompt or input `cell` belongs to, as its link's id says.
-pub(super) fn part(cell: &Cell) -> Option<Part> {
-    let link = cell.hyperlink()?;
-    let number = link.id().strip_prefix(NUMBERED)?;
-    let number = number.split_once(REDRAW).map_or(number, |(part, _)| part);
-    match number.strip_suffix(TYPED) {
-        Some(typed) => typed.parse().ok().map(Part::Input),
-        None => number.parse().ok().map(Part::Prompt),
-    }
-}
-
-/// The redraw id of the prompt `cell` belongs to, when its shell draws it again.
-fn redraw(cell: &Cell) -> Option<u32> {
-    part(cell)?;
-    cell.hyperlink()?.id().split_once(REDRAW)?.1.parse().ok()
-}
-
-/// Whether `cell` belongs to a prompt.
-pub(super) fn prompted(cell: &Cell) -> bool {
-    matches!(part(cell), Some(Part::Prompt(_)))
-}
-
-/// The number of the prompt `row` shows.
-fn prompt(row: &Row<Cell>) -> Option<u32> {
-    row.into_iter().find_map(|cell| match part(cell) {
-        Some(Part::Prompt(number)) => Some(number),
-        _ => None,
-    })
-}
-
-/// The first row of the nearest prompt at or above `line`, blank rows within it passed.
-pub(super) fn start<T>(term: &Term<T>, line: i32) -> Option<i32> {
-    let first = term.topmost_line().0;
-    let number = |line: i32| prompt(&term.grid()[Line(line)]);
-    // ponytail: a scan of the rows on the way; index prompt rows if long histories lag.
-    let (found, own) = (first..=line)
-        .rev()
-        .find_map(|line| number(line).map(|own| (line, own)))?;
-    let mut start = found;
-    for above in (first..found).rev() {
-        match number(above) {
-            Some(other) if other != own => break,
-            Some(_) => start = above,
-            None => {}
-        }
-    }
-    Some(start)
-}
-
-/// The display offset that puts the prompt before or after the view's top at the top, as Ghostty jumps.
-pub fn jump<T>(term: &Term<T>, up: bool) -> Option<usize> {
-    let top = -(term.grid().display_offset() as i32);
-    let (first, last) = (term.topmost_line().0, term.bottommost_line().0);
-    let number = |line: i32| prompt(&term.grid()[Line(line)]);
-    let found = if up {
-        start(term, top - 1)?
-    } else {
-        // The prompt at or above the view's top may go on below it; the next one starts.
-        let here = (first..=top).rev().find_map(number);
-        (top + 1..=last).find(|&line| number(line).is_some_and(|other| Some(other) != here))?
-    };
-    // A prompt on the screen means the bottom, which the view cannot pass.
-    Some((-found).max(0) as usize)
-}
-
-impl TerminalView {
-    /// Scrolls to the prompt before or after the view's top; with none there, nothing moves.
-    pub(super) fn scroll_to_prompt(&mut self, up: bool, cx: &mut Context<Self>) {
-        let mut term = self.pty.term.lock();
-        let Some(offset) = jump(&term, up) else {
-            log::debug!(
-                "terminal {}: no prompt {}",
-                self.pty.pid,
-                if up { "above" } else { "below" }
-            );
-            return;
-        };
-        let delta = offset as i32 - term.grid().display_offset() as i32;
-        term.scroll_display(Scroll::Delta(delta));
-        drop(term);
-        log::debug!("terminal {}: to the prompt {offset} lines up", self.pty.pid);
-        cx.notify();
-    }
 }
 
 #[cfg(test)]

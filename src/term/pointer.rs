@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use alacritty_terminal::{
     grid::{Dimensions, Scroll},
     index::{Column, Line, Point as Cell, Side},
@@ -5,15 +7,16 @@ use alacritty_terminal::{
     term::TermMode,
 };
 use gpui::{
-    Context, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
-    ScrollDelta, ScrollWheelEvent, Size, Window,
+    App, Context, DispatchPhase, Entity, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, Point, ScrollDelta, ScrollWheelEvent, Size, Task, Window,
 };
 
 use super::{
+    input::Pressed,
     links::link_at,
     mouse::{self, Button, Gesture, MouseMode, Report, Tracking},
     view::TerminalView,
-    wheel,
+    wheel, zoom,
 };
 use crate::settings::SettingsStore;
 
@@ -25,7 +28,11 @@ pub struct Pointer {
     pub origin: Point<Pixels>,
     pub cell: Size<Pixels>,
     /// The left button is down and drawing a selection.
-    selecting: bool,
+    pub(super) selecting: bool,
+    /// Where the selection drag last stood, in or out of the grid.
+    dragged: Point<Pixels>,
+    /// Scrolls the view while that lies past the grid's top or bottom.
+    edging: Option<Task<()>>,
     /// A plain press's cell, until it drags off it; its release may move the shell's cursor.
     click: Option<Cell>,
     /// Buttons whose press went to the program.
@@ -36,6 +43,8 @@ pub struct Pointer {
     rest: f32,
     /// Windows mouse reporting keeps fractional notches apart from local lines.
     report_rest: f32,
+    /// Ctrl's wheel travel short of a notch.
+    zoom_rest: f32,
 }
 
 impl Pointer {
@@ -56,6 +65,44 @@ impl Pointer {
         let row = (delta.y / self.cell.height) as usize;
         (column < size.0 && row < size.1).then_some((column, row))
     }
+}
+
+/// How often a drag past the grid's edge scrolls.
+const EDGE: Duration = Duration::from_millis(40);
+
+/// Lines `y`, from the grid's top, lies above it, or below it as a negative count.
+fn overflow(y: Pixels, height: Pixels, lines: usize) -> i32 {
+    let bottom = height * lines as f32;
+    if height <= Pixels::ZERO {
+        0
+    } else if y < Pixels::ZERO {
+        1 + (-y / height) as i32
+    } else if y >= bottom {
+        -1 - ((y - bottom) / height) as i32
+    } else {
+        0
+    }
+}
+
+/// While a selection drags, every move in the window reaches it; one with the button up ends it.
+pub(super) fn follow_drag(view: &Entity<TerminalView>, window: &mut Window, cx: &App) {
+    if !view.read(cx).pointer.selecting {
+        return;
+    }
+    let view = view.clone();
+    window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+        if phase != DispatchPhase::Bubble {
+            return;
+        }
+        view.update(cx, |view, cx| {
+            if event.pressed_button == Some(MouseButton::Left) {
+                view.drag(event.position, cx);
+            } else {
+                log::debug!("terminal {}: the button came up unseen", view.pty.pid);
+                view.end_selection(cx);
+            }
+        });
+    });
 }
 
 fn button(button: MouseButton) -> Option<Button> {
@@ -130,6 +177,8 @@ impl TerminalView {
         cx: &mut Context<Self>,
     ) {
         window.focus(&self.focus, cx);
+        // The last key's modifiers no longer stand for what comes next.
+        cx.set_global(Pressed::default());
         let (cell, point, side) = self.cell_at(event.position);
         let opens = if cfg!(target_os = "macos") {
             event.modifiers.platform
@@ -205,6 +254,7 @@ impl TerminalView {
         }
         drop(term);
         self.pointer.selecting = true;
+        self.pointer.dragged = event.position;
         cx.notify();
     }
 
@@ -214,7 +264,7 @@ impl TerminalView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (cell, point, side) = self.cell_at(event.position);
+        let (cell, ..) = self.cell_at(event.position);
         let previous = self
             .pointer
             .hover
@@ -223,15 +273,8 @@ impl TerminalView {
         if previous != self.pointer.hovered(event.position, self.size) {
             cx.notify();
         }
+        // The window hands a selection drag its moves, past the grid too.
         if self.pointer.selecting && event.pressed_button == Some(MouseButton::Left) {
-            if self.pointer.click.is_some_and(|click| click != point) {
-                self.pointer.click = None;
-            }
-            if let Some(selection) = self.pty.term.lock().selection.as_mut() {
-                log::trace!("terminal {}: the selection runs to {point:?}", self.pty.pid);
-                selection.update(point, side);
-            }
-            cx.notify();
             return;
         }
         let tracking = self.tracking(&event.modifiers);
@@ -241,6 +284,57 @@ impl TerminalView {
                 .find(|button| self.pointer.pressed.contains(button));
             self.report(held, Gesture::Motion, cell, &event.modifiers, tracking);
         }
+    }
+
+    /// A selection drag's move, anywhere in the window.
+    pub(super) fn drag(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        self.pointer.dragged = position;
+        self.extend();
+        if self.overflow() != 0 && self.pointer.edging.is_none() {
+            log::debug!("terminal {}: the drag passes the grid's edge", self.pty.pid);
+            self.pointer.edging = Some(cx.spawn(async move |view, cx| {
+                loop {
+                    cx.background_executor().timer(EDGE).await;
+                    if view.update(cx, |view, cx| view.edge(cx)).is_err() {
+                        break;
+                    }
+                }
+            }));
+        }
+        cx.notify();
+    }
+
+    /// Runs the selection to the cell under the drag, clamped to the grid.
+    fn extend(&mut self) {
+        let (_, point, side) = self.cell_at(self.pointer.dragged);
+        if self.pointer.click.is_some_and(|click| click != point) {
+            self.pointer.click = None;
+        }
+        if let Some(selection) = self.pty.term.lock().selection.as_mut() {
+            log::trace!("terminal {}: the selection runs to {point:?}", self.pty.pid);
+            selection.update(point, side);
+        }
+    }
+
+    fn overflow(&self) -> i32 {
+        let Pointer {
+            origin,
+            cell,
+            dragged,
+            ..
+        } = self.pointer;
+        overflow(dragged.y - origin.y, cell.height, self.size.1)
+    }
+
+    /// One step of a drag held past the grid's edge: the history scrolls under it.
+    fn edge(&mut self, cx: &mut Context<Self>) {
+        let lines = self.overflow();
+        if !self.pointer.selecting || lines == 0 {
+            return;
+        }
+        self.pty.term.lock().scroll_display(Scroll::Delta(lines));
+        self.extend();
+        cx.notify();
     }
 
     pub(super) fn mouse_up(
@@ -283,7 +377,8 @@ impl TerminalView {
     }
 
     /// Ends a selection drag; copy on select takes its text.
-    fn end_selection(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn end_selection(&mut self, cx: &mut Context<Self>) {
+        self.pointer.edging = None;
         if !std::mem::take(&mut self.pointer.selecting) {
             return;
         }
@@ -318,6 +413,17 @@ impl TerminalView {
             return;
         }
         cx.stop_propagation();
+        let held = &event.modifiers;
+        if held.control && !held.shift && !held.alt && !held.platform {
+            let rest = &mut self.pointer.zoom_rest;
+            if let Some(notches) = wheel::notches(rest, event, height, wheel::settings) {
+                log::debug!("terminal {}: Ctrl's wheel zooms {notches}", self.pty.pid);
+                if notches != 0 {
+                    zoom::step(Some(notches as f32), cx);
+                }
+            }
+            return;
+        }
         let rows = self.pty.term.lock().screen_lines();
         let tracking = self.tracking(&event.modifiers);
         // A touchpad's pixels stay lines.
@@ -367,6 +473,10 @@ impl TerminalView {
             self.pty.write(arrow.repeat(steps.unsigned_abs() as usize));
         } else {
             self.pty.term.lock().scroll_display(Scroll::Delta(steps));
+            // A selection drag runs on under the scrolled view.
+            if self.pointer.selecting {
+                self.extend();
+            }
             cx.notify();
         }
     }
@@ -375,4 +485,11 @@ impl TerminalView {
 #[cfg(test)]
 mod hover_tests;
 
+#[cfg(test)]
+mod edge_tests;
+
 mod copy;
+
+mod guard;
+
+pub(super) use guard::Pasting;

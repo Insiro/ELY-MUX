@@ -13,6 +13,8 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("et.menu.paste", "粘贴"),
     ("et.menu.select_all", "全选"),
     ("et.menu.find", "查找"),
+    ("et.menu.clear", "清屏"),
+    ("et.menu.reset_modes", "重置输入模式"),
     ("et.menu.view", "显示"),
     ("et.menu.toggle_sessions", "显示或隐藏项目"),
     ("et.menu.toggle_panel", "显示或隐藏右侧面板"),
@@ -90,6 +92,14 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("et.backdrop.mica_alt", "云母 Alt"),
     ("et.appearance.padding_x", "水平边距"),
     ("et.appearance.padding_y", "垂直边距"),
+    (
+        "et.appearance.extend_padding_background",
+        "背景色延伸到边缘",
+    ),
+    (
+        "et.appearance.extend_padding_background_hint",
+        "用边缘格子的背景色填充最后一列和最后一行外的剩余像素",
+    ),
     ("et.appearance.image", "背景图片"),
     (
         "et.appearance.image_hint",
@@ -159,6 +169,11 @@ pub const MESSAGES: &[(&str, &str)] = &[
         "et.terminal.right_click_paste_hint",
         "右键拷贝选中的文字；没有选中时粘贴。",
     ),
+    ("et.terminal.paste_protection", "危险粘贴前确认"),
+    (
+        "et.terminal.paste_protection_hint",
+        "粘贴含换行、程序会立即执行的文字时先询问。",
+    ),
     ("et.terminal.drag_sessions", "拖动标签页以排序"),
     (
         "et.terminal.drag_sessions_hint",
@@ -218,6 +233,8 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("et.keys.paste", "粘贴"),
     ("et.keys.select_all", "全选"),
     ("et.keys.find", "查找"),
+    ("et.keys.clear", "清屏"),
+    ("et.keys.reset_modes", "重置输入模式"),
     ("et.keys.view", "显示"),
     ("et.keys.previous_prompt", "上一个提示符"),
     ("et.keys.next_prompt", "下一个提示符"),
@@ -332,7 +349,6 @@ pub const MESSAGES: &[(&str, &str)] = &[
         "唤醒时已显示其错误；可重试或忘记它们。",
     ),
     ("et.empty.retry", "重试"),
-    ("et.session.start_folder", "“启动于”文件夹不可用"),
     ("et.store.corrupt", "工作区文件无法使用"),
     (
         "et.store.corrupt_body",
@@ -350,6 +366,9 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("et.files.choose_folder", "选择文件夹新建会话…"),
     ("et.files.folder_failed", "无法在所选文件夹新建会话"),
     ("et.files.dismiss", "关闭"),
+    ("et.start.failed", "ELY Mux 无法启动"),
+    ("et.start.quit", "退出"),
+    ("et.start.open_settings", "打开设置文件"),
     ("et.files.copy_path", "复制路径"),
     ("et.panel.no_folder", "此 shell 不报告文件夹。"),
     ("et.status.line", "{state}：{said}"),

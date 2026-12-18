@@ -21,7 +21,7 @@ function global:prompt {
             $ran = $null -ne $exit -and -not [object]::ReferenceEquals($exit, $global:ElyExit)
             $code = if (-not $global:ElyShell -and $ran -and $exit -ne 0) { $exit } else { 1 }
         }
-        [Console]::Write("$esc]133;D;$code$bel")
+        [Console]::Write("$esc]133;D;$code;aid=elyterminal$bel")
         $global:ElyRan = $false
     }
     [Console]::Write("$esc]133;A;aid=elyterminal$bel")
@@ -123,7 +123,7 @@ if (Test-Path Function:\PSConsoleHostReadLine) {
             }
             # Claude's command starts right after a prompt start of its own, which tells it from a line typed ahead.
             if ($claude) { [Console]::Write("$([char]27)]133;A;aid=elyterminal$([char]7)") }
-            [Console]::Write("$([char]27)]133;C$([char]7)")
+            [Console]::Write("$([char]27)]133;C;aid=elyterminal$([char]7)")
         }
         $line
     }

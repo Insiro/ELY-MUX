@@ -1,3 +1,4 @@
+mod edges;
 mod glyphs;
 
 use std::{rc::Rc, sync::Arc};
@@ -40,6 +41,8 @@ pub struct Look {
     /// The terminal's own text and ground, for text an input method composes.
     pub fg: Hsla,
     pub bg: Hsla,
+    /// Extends edge cells' grounds across leftover pixels past whole columns and rows.
+    pub extend_edges: bool,
 }
 
 /// The grid fitted to its box: it sizes the pty, then paints each row, the cursor and composed text.
@@ -90,9 +93,7 @@ pub fn grid(
             drop_pictures(stale, window);
             let top = |index: usize| origin + point(px(0.), cell.height * index as f32);
             paint_pictures(&pictures, Layer::Under, origin, cell, window);
-            for (index, row) in frame.rows.iter().enumerate() {
-                paint_grounds(row, top(index), &look, window);
-            }
+            edges::paint(&frame, bounds, origin, &look, window);
             paint_pictures(&pictures, Layer::Between, origin, cell, window);
             for (index, row) in frame.rows.iter().enumerate() {
                 paint_text(row, top(index), &look, window);
@@ -228,16 +229,12 @@ fn paint_pictures(
     }
 }
 
-/// A row's grounds, under every row's text.
-fn paint_grounds(row: &super::frame::Row, top: Point<Pixels>, look: &Look, window: &mut Window) {
-    let cell = look.cell;
-    for (column, columns, style) in spans(row) {
-        if let Some(bg) = style.bg {
-            let corner = top + point(cell.width * column as f32, px(0.));
-            let width = cell.width * columns as f32;
-            window.paint_quad(fill(Bounds::new(corner, size(width, cell.height)), bg));
-        }
-    }
+/// The columns of a row that paint a ground, with its color.
+fn grounds(row: &super::frame::Row) -> Vec<(usize, usize, Hsla)> {
+    spans(row)
+        .into_iter()
+        .filter_map(|(column, columns, style)| Some((column, columns, style.bg?)))
+        .collect()
 }
 
 /// A row's text and decorations.

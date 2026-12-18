@@ -23,15 +23,15 @@ _ely_msys=
 builtin pwd -W >/dev/null 2>&1 && _ely_msys=1
 if (( BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 404 )); then
   # PS0 runs in the shell, so its subscript can note that a command ran.
-  _ely_ps0='${_ely_note[_ely_ran=1]-}\e]133;C\a'
+  _ely_ps0='${_ely_note[_ely_ran=1]-}\e]133;C;aid=elyterminal\a'
 fi
 _ely_prompt() {
   builtin local ret=$? LC_ALL=C char url= win= i title dir="$PWD"
   if [ -n "$_ely_ran" ]; then
-    builtin printf '\e]133;D;%s\a' "$ret"
+    builtin printf '\e]133;D;%s;aid=elyterminal\a' "$ret"
     _ely_ran=
   fi
-  [ -n "$_ely_ps0" ] || _ely_d=([1]=$'\e]133;D;'"$ret"$'\a')
+  [ -n "$_ely_ps0" ] || _ely_d=([1]=$'\e]133;D;'"$ret"$';aid=elyterminal\a')
   if [ -n "${ELY_WSL-}" ]; then
     # Under WSL the folder goes as Windows names it: a drive's, or the distribution's share.
     dir=$(wslpath -w "$PWD" 2>/dev/null) || dir=
@@ -97,11 +97,11 @@ _ely_claude() {
   # Ctrl-C ends claude, not the prompt command, so its end is marked.
   _ely_c_old=$(builtin trap -p INT)
   builtin trap : INT
-  builtin printf '\e]133;A;aid=elyterminal\a\e]133;C\a\e]2;claude\a'
+  builtin printf '\e]133;A;aid=elyterminal\a\e]133;C;aid=elyterminal\a\e]2;claude\a'
   # In a function of its own, so a return in the prelude still leaves the end marked.
   _ely_c_run "$_ely_c_line"
   _ely_c_ret=$?
-  builtin printf '\e]133;D;%s\a' "$_ely_c_ret"
+  builtin printf '\e]133;D;%s;aid=elyterminal\a' "$_ely_c_ret"
   builtin trap - INT
   [ -n "$_ely_c_old" ] && builtin eval "$_ely_c_old"
   [ -n "$_ely_c_errexit" ] && builtin set -e

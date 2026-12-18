@@ -43,7 +43,7 @@ pub(crate) fn read(body: &[u8]) -> Option<Mark> {
         b'A' | b'N' => Some(Mark::Prompt(click(options))),
         b'B' | b'I' => Some(Mark::Input),
         b'C' => Some(Mark::Output),
-        b'D' if status(options).is_none() && ours(options) => Some(Mark::Unstarted),
+        b'D' if status(options).is_none() && ours(body) => Some(Mark::Unstarted),
         b'D' => Some(Mark::Done(status(options))),
         // L's fresh line needs the cursor, unseen before the parser; P adds nothing to A.
         b'L' | b'P' => {
@@ -57,20 +57,16 @@ pub(crate) fn read(body: &[u8]) -> Option<Mark> {
     }
 }
 
-/// Whether `options` name our integration.
-fn ours(options: &[u8]) -> bool {
-    options
-        .split(|&byte| byte == b';')
+/// Whether a mark of any letter names ELYTerminal's integration, `aid=elyterminal`.
+pub(crate) fn ours(body: &[u8]) -> bool {
+    body.split(|&byte| byte == b';')
+        .skip(1)
         .any(|option| option == b"aid=elyterminal")
 }
 
 /// Whether an A or N body names our integration, `aid=elyterminal`.
 pub(crate) fn named(body: &[u8]) -> bool {
-    matches!(body.first(), Some(b'A' | b'N'))
-        && body
-            .split(|&byte| byte == b';')
-            .skip(1)
-            .any(|option| option == b"aid=elyterminal")
+    matches!(body.first(), Some(b'A' | b'N')) && ours(body)
 }
 
 /// How A's options say its line takes a click; arrows without `click_events`.

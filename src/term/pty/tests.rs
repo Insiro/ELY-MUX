@@ -71,7 +71,7 @@ fn run(script: &str, size: (usize, usize)) -> Ran {
                 PtyEvent::Term(Event::ChildExit(status)) => success = status.success(),
                 PtyEvent::Term(Event::PtyWrite(reply)) => pty.write(reply.into_bytes()),
                 PtyEvent::Term(Event::Exit) => break,
-                PtyEvent::Term(_) | PtyEvent::Mouse(_) => {}
+                PtyEvent::Term(_) | PtyEvent::Mouse(_) | PtyEvent::ModesReset => {}
             }
         }
         (folders, marks, statuses, asks, said, success)
@@ -111,6 +111,16 @@ fn a_program_prints_into_the_grid_with_its_variables_and_id() {
         "a tab never inherits the variant"
     );
     assert!(ran.success);
+}
+
+#[test]
+fn a_program_reads_the_terminal_s_name_and_version() {
+    let ran = run(
+        "printf '%s %s' \"$TERM_PROGRAM\" \"$TERM_PROGRAM_VERSION\"",
+        (40, 4),
+    );
+    let version = env!("CARGO_PKG_VERSION");
+    assert_eq!(ran.text, format!("elymux {version}"));
 }
 
 #[test]

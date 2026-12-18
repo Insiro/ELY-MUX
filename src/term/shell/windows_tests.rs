@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 use alacritty_terminal::{event::Event, grid::Dimensions};
 use futures::channel::mpsc::TryRecvError;
 
-use super::{SCRIPTS, Start, alias, first_shell, git_bash, install, launch};
+use super::{SCRIPTS, Start, first_shell, git_bash, install, launch};
 use crate::{
     settings::Settings,
     term::{Events, PtyEvent, config, marks::Mark, spawn},
@@ -127,7 +127,7 @@ fn cd_takes_git_bash_s_drive_paths() {
             "cd /c/Windows",
             r"cd I:\",
             // The hook marks the command's start first.
-            "\u{1b}]133;C\u{7}run: cd C:\\Windows",
+            "\u{1b}]133;C;aid=elyterminal\u{7}run: cd C:\\Windows",
         ],
         "{}",
         String::from_utf8_lossy(&out.stderr)
@@ -147,15 +147,23 @@ fn an_alias_hides_no_pwsh_later_on_path() {
     }
     let path = std::env::join_paths(&folders).expect("a PATH");
     let found = first_shell(path.to_str().expect("text"));
+    // A Store install leaves pwsh's alias alone, which then comes before powershell.
+    let store = std::env::join_paths([&folders[0], &folders[2]]).expect("a PATH");
+    let alone = first_shell(store.to_str().expect("text"));
     std::fs::remove_dir_all(&root).expect("cleanup");
     assert_eq!(
         found.expect("a shell"),
         folders[1].join("pwsh.exe").display().to_string()
     );
+    assert_eq!(
+        alone.expect("a shell"),
+        folders[0].join("pwsh.exe").display().to_string()
+    );
 }
 
 #[test]
 fn an_app_execution_alias_is_recognised_by_its_folder() {
+    let alias = |path: &str| crate::settings::alias(std::path::Path::new(path));
     assert!(alias(
         "C:\\Users\\x\\AppData\\Local\\Microsoft\\WindowsApps\\pwsh.exe"
     ));
@@ -248,6 +256,35 @@ fn git_bash_s_sh_reports_its_folder_as_windows_names_it() {
     assert_eq!(real(&bell), real(&inner.join("bell\u{f007}dir")));
     assert_eq!(real(&colon), real(&inner.join("re\u{f03a}po")));
     assert_eq!(real(&newline), real(&inner.join("nl\u{f00a}")));
+    std::fs::remove_dir_all(&root).expect("cleanup");
+}
+
+#[test]
+#[ignore = "needs MSYS2's fish, which ELY_MSYS_FISH names"]
+fn msys2_fish_loads_its_script_and_reports_its_folder_as_windows_names_it() {
+    let fish = std::env::var("ELY_MSYS_FISH").expect("ELY_MSYS_FISH names MSYS2's fish.exe");
+    // A space and letters past ASCII, as a user's folder may hold.
+    let name = format!("elyterminal-msys é 中 {}", std::process::id());
+    let root = std::env::temp_dir().join(name);
+    let (dir, start) = (root.join("integration"), root.join("start here"));
+    std::fs::create_dir_all(start.join("in ner")).expect("the folders");
+    install(&dir).expect("the scripts");
+    let launch = launch(&fish, &[], start.clone(), &dir).expect("a launch");
+    let (pty, mut events) =
+        spawn(&launch, (80, 24), (8, 16), config(&Settings::default())).expect("fish starts");
+    let first = next_folder(&mut events);
+    pty.write(&b"cd 'in ner'\r"[..]);
+    let second = next_folder(&mut events);
+    pty.write(&b"mkdir 'a*b'; and cd 'a*b'\r"[..]);
+    let star = next_folder(&mut events);
+    pty.write(&b"exit\r"[..]);
+    exited(&mut events);
+    let real = |path: &std::path::Path| path.canonicalize().expect("a real folder");
+    let inner = start.join("in ner");
+    assert_eq!(real(&first), real(&start));
+    assert_eq!(real(&second), real(&inner));
+    // MSYS keeps a star at U+F02A, the name Windows holds.
+    assert_eq!(real(&star), real(&inner.join("a\u{f02a}b")));
     std::fs::remove_dir_all(&root).expect("cleanup");
 }
 
