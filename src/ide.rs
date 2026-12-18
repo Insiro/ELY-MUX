@@ -235,14 +235,19 @@ fn refresh(cx: &mut App) {
 /// A workspace window and its homes' folders.
 type Held = (WindowHandle<Workspace>, Vec<(PathBuf, Home)>);
 
-/// Each workspace window, front first, with its homes' folders.
+/// Each restored workspace window, front first, with its homes' folders.
 fn workspaces(cx: &App) -> Vec<Held> {
     let order = cx.window_stack().unwrap_or_else(|| cx.windows());
     order
         .into_iter()
         .filter_map(|window| window.downcast::<Workspace>())
         .filter_map(|handle| {
-            let homes = handle.read(cx).ok()?.ide_homes();
+            // A window still opening has no projects of its own yet.
+            let workspace = handle
+                .read(cx)
+                .ok()
+                .filter(|workspace| workspace.restored())?;
+            let homes = workspace.ide_homes();
             Some((handle, homes))
         })
         .collect()

@@ -228,6 +228,11 @@ impl Workspace {
         self.projects.iter().find(|project| project.id == id)
     }
 
+    /// Whether `restore` has run, so its projects and tabs are the saved ones.
+    pub fn restored(&self) -> bool {
+        self.persist.is_some()
+    }
+
     /// Each project's folder and worktree with its home, for Claude Code's lock and its files.
     pub fn ide_homes(&self) -> Vec<(PathBuf, Home)> {
         let home = |project: &PathBuf, path: PathBuf| {

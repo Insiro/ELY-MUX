@@ -334,9 +334,17 @@ impl Document {
                             self._hooks.push(cx.subscribe_in(
                                 &editor,
                                 window,
-                                |doc, _, event, window, cx| {
-                                    if *event == EditorEvent::Unlock {
+                                |doc, editor, event, window, cx| {
+                                    if *event != EditorEvent::Unlock {
+                                        return;
+                                    }
+                                    if doc.editable() {
                                         doc.set_editing(true, window, cx);
+                                    } else {
+                                        log::info!("docs: Make editable refused");
+                                        editor.update(cx, |editor, cx| {
+                                            editor.set_read_only(true, cx)
+                                        });
                                     }
                                 },
                             ));
