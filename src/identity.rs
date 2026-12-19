@@ -136,11 +136,6 @@ pub fn main_config_dir() -> anyhow::Result<PathBuf> {
     Ok(base(dirs::config_dir(), "config")?.join(NAME))
 }
 
-/// The installed app's data folder, which every variant shares for the agent hook.
-pub fn main_data_dir() -> anyhow::Result<PathBuf> {
-    Ok(base(dirs::data_local_dir(), "data")?.join(NAME))
-}
-
 fn base(dir: Option<PathBuf>, kind: &str) -> anyhow::Result<PathBuf> {
     dir.with_context(|| format!("identity: the platform names no {kind} folder"))
 }

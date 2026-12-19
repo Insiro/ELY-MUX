@@ -30,13 +30,6 @@ pub fn config_dir() -> anyhow::Result<PathBuf> {
         .join(FORMER))
 }
 
-/// The former name's data folder: the shell integration and the agent hook.
-pub fn data_dir() -> anyhow::Result<PathBuf> {
-    Ok(dirs::data_local_dir()
-        .context("former: the platform names no data folder")?
-        .join(FORMER))
-}
-
 /// Moves the former config folder; a failure stops the start, so no fresh settings hide the old.
 pub fn run() -> anyhow::Result<()> {
     let base = dirs::config_dir().context("former: the platform names no config folder")?;
