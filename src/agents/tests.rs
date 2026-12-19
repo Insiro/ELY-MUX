@@ -43,15 +43,16 @@ fn line(agent: &str, payload: Value) -> String {
 
 #[test]
 fn a_session_start_names_its_tab_s_agent() {
+    let app = if cfg!(windows) { r"C:\p\app" } else { "/p/app" };
     let claude = line(
         "claude",
-        json!({"session_id": ID, "cwd": "/p/app", "hook_event_name": "SessionStart", "source": "clear"}),
+        json!({"session_id": ID, "cwd": app, "hook_event_name": "SessionStart", "source": "clear"}),
     );
     let started = Started {
         pane: PANE.into(),
         agent: Agent::Claude,
         id: ID.into(),
-        cwd: Some("/p/app".into()),
+        cwd: Some(app.into()),
         source: "clear".into(),
     };
     assert_eq!(parse(&claude), Some(started));
