@@ -16,6 +16,8 @@ const HEAD: usize = 1024;
 const META: u64 = 1 << 20;
 /// The most read at once.
 const CHUNK: usize = 1 << 20;
+/// Every this many scans every day's folder is looked at, for a session resumed from an older day.
+const WALK: usize = 5;
 
 /// A user's turn in a top thread's rollout.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -25,7 +27,7 @@ pub struct Turn {
     pub at: SystemTime,
 }
 
-/// A session's id, its folder, and whether a parent thread spawned it.
+/// A session's id, its folder, and whether it passes by: a subagent's, or one the CLI did not start.
 type Meta = (String, PathBuf, bool);
 
 /// How far a rollout is read, and the head of the line it ends in.
@@ -40,16 +42,16 @@ struct Tail {
 pub struct Rollouts {
     home: PathBuf,
     files: HashMap<PathBuf, Tail>,
+    scans: usize,
 }
 
 impl Rollouts {
     /// Every rollout that stands now is read from its end, so nothing an earlier run wrote is heard.
     pub fn new(home: PathBuf) -> Self {
-        let files = days(&home)
+        let files = days(&home, usize::MAX)
             .iter()
             .flat_map(|day| rollouts(day))
-            .map(|path| {
-                let offset = fs::metadata(&path).map_or(0, |meta| meta.len());
+            .map(|(path, offset)| {
                 (
                     path,
                     Tail {
@@ -59,14 +61,27 @@ impl Rollouts {
                 )
             })
             .collect();
-        Self { home, files }
+        Self {
+            home,
+            files,
+            scans: 0,
+        }
     }
 
-    /// The user turns written since the last scan, in the newest two days' folders.
+    /// The user turns written since the last scan, in the newest two days' folders, and every `WALK` scans in every day's.
     pub fn scan(&mut self) -> Vec<Turn> {
         let mut turns = Vec::new();
-        for path in days(&self.home).iter().flat_map(|day| rollouts(day)) {
+        self.scans += 1;
+        let reach = if self.scans.is_multiple_of(WALK) {
+            usize::MAX
+        } else {
+            2
+        };
+        for (path, len) in days(&self.home, reach).iter().flat_map(|day| rollouts(day)) {
             let tail = self.files.entry(path.clone()).or_default();
+            if len == tail.offset {
+                continue;
+            }
             for at in read(&path, tail) {
                 let meta = tail
                     .meta
@@ -77,7 +92,9 @@ impl Rollouts {
                         cwd: cwd.clone(),
                         at,
                     }),
-                    Some((_, _, true)) => log::debug!("agents: a Codex subagent's turn passes by"),
+                    Some((_, _, true)) => {
+                        log::debug!("agents: a Codex turn not of the CLI's own thread passes by")
+                    }
                     None => log::debug!(
                         "agents: {} names no session; its turn passes by",
                         path.display()
@@ -89,14 +106,14 @@ impl Rollouts {
     }
 }
 
-/// The newest two day folders, `sessions/YYYY/MM/DD`, newest first.
-fn days(home: &Path) -> Vec<PathBuf> {
+/// The newest `reach` day folders, `sessions/YYYY/MM/DD`, newest first.
+fn days(home: &Path, reach: usize) -> Vec<PathBuf> {
     let mut found = Vec::new();
     for year in newest(&home.join("sessions")) {
         for month in newest(&year) {
             for day in newest(&month) {
                 found.push(day);
-                if found.len() == 2 {
+                if found.len() == reach {
                     return found;
                 }
             }
@@ -119,21 +136,19 @@ fn newest(dir: &Path) -> Vec<PathBuf> {
     dirs
 }
 
-/// The rollout files in a day's folder.
-fn rollouts(day: &Path) -> Vec<PathBuf> {
+/// The rollout files in a day's folder, with their lengths as the listing gives them.
+fn rollouts(day: &Path) -> Vec<(PathBuf, u64)> {
     let Ok(entries) = fs::read_dir(day) else {
         return Vec::new();
     };
     entries
         .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| {
-            let name = path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .unwrap_or_default();
+        .filter(|entry| {
+            let name = entry.file_name();
+            let name = name.to_str().unwrap_or_default();
             name.starts_with("rollout-") && name.ends_with(".jsonl")
         })
+        .filter_map(|entry| Some((entry.path(), entry.metadata().ok()?.len())))
         .collect()
 }
 
@@ -205,7 +220,12 @@ fn meta(line: &str) -> Option<Meta> {
     let child = payload
         .get("parent_thread_id")
         .is_some_and(|parent| !parent.is_null());
-    cwd.is_absolute().then(|| (id.to_string(), cwd, child))
+    // The desktop app, an editor and `codex exec` write here too; none sends a tab's Enter.
+    let other = payload
+        .get("source")
+        .is_some_and(|source| source.as_str() != Some("cli"));
+    cwd.is_absolute()
+        .then(|| (id.to_string(), cwd, child || other))
 }
 
 /// When a line's head says a user's message was recorded.
@@ -230,7 +250,8 @@ fn stamp(text: &str) -> Option<SystemTime> {
         clock.next()?.ok()?,
         clock.next()?.ok()?,
     );
-    if !(1..=12).contains(&month)
+    if !(1..=9999).contains(&year)
+        || !(1..=12).contains(&month)
         || !(1..=31).contains(&day)
         || hour > 23
         || minute > 59
@@ -293,6 +314,33 @@ mod tests {
         );
         assert_eq!(super::meta(USER), None);
         assert_eq!(super::meta("{"), None);
+    }
+
+    #[test]
+    fn meta_passes_by_a_rollout_the_cli_did_not_start() {
+        let source = |source: &str| {
+            meta("null").replace(
+                r#""originator""#,
+                &format!(r#""source":{source},"originator""#),
+            )
+        };
+        assert!(!super::meta(&source(r#""cli""#)).unwrap().2);
+        assert!(
+            !super::meta(&meta("null")).unwrap().2,
+            "no source, as older ones"
+        );
+        for other in [
+            r#""exec""#,
+            r#""vscode""#,
+            r#"{"subagent":{"other":"guardian"}}"#,
+        ] {
+            assert!(super::meta(&source(other)).unwrap().2, "{other}");
+        }
+    }
+
+    #[test]
+    fn an_absurd_year_reads_as_no_stamp() {
+        assert_eq!(stamp("999999999999-12-18T08:46:24.022Z"), None);
     }
 
     #[test]
@@ -391,6 +439,21 @@ mod tests {
         );
         assert_eq!(rollouts.scan().len(), 1);
         assert!(rollouts.scan().is_empty());
+        fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn scan_hears_a_resumed_rollout_in_an_older_day() {
+        let (home, _) = home("resumed");
+        let old = home.join("sessions/2026/11/02");
+        fs::create_dir_all(&old).unwrap();
+        fs::create_dir_all(home.join("sessions/2026/12/18")).unwrap();
+        let path = old.join("rollout-e.jsonl");
+        append(&path, &format!("{}\n{USER}\n", meta("null")));
+        let mut rollouts = Rollouts::new(home.clone());
+        append(&path, &format!("{USER}\n"));
+        let heard: usize = (0..super::WALK).map(|_| rollouts.scan().len()).sum();
+        assert_eq!(heard, 1);
         fs::remove_dir_all(&home).unwrap();
     }
 

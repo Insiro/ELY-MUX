@@ -3,7 +3,7 @@
 use std::{
     collections::HashMap,
     fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -149,6 +149,10 @@ impl Hooks {
 
     /// The executable the hook runs: this one.
     pub fn exe() -> anyhow::Result<PathBuf> {
+        // An AppImage runs from a mount that goes when it quits; the image itself stays.
+        if let Some(image) = std::env::var_os("APPIMAGE") {
+            return Ok(PathBuf::from(image));
+        }
         std::env::current_exe().context("agents: this program's path does not read")
     }
 
@@ -198,8 +202,29 @@ pub fn pane(launch: &mut Launch, cx: &App) -> String {
     pane
 }
 
-/// Off the main thread, points any hook of ours at `exe`, unless `dev`, which writes no agent's file, then, while `on`, checks that each agent holds it, Codex trusting it; what is wrong is logged.
+/// Whether `exe` lies where it will not stay: a cargo build's output, the temporary folder, as an AppImage's mount, or macOS's translocation.
+pub fn transient(exe: &Path) -> bool {
+    let names: Vec<&std::ffi::OsStr> = exe.iter().collect();
+    let built = names
+        .windows(2)
+        .any(|pair| pair[0] == "target" && (pair[1] == "release" || pair[1] == "debug"));
+    built
+        || names.iter().any(|name| *name == "AppTranslocation")
+        || exe.starts_with(std::env::temp_dir())
+}
+
+/// While `on`, off the main thread, points any hook of ours at `exe`, unless `dev`, which writes no agent's file, or `exe` will not stay, then checks that each agent holds it, Codex trusting it; what is wrong is logged.
 fn check(exe: PathBuf, on: bool, dev: bool) {
+    if !on {
+        return;
+    }
+    if transient(&exe) {
+        log::info!(
+            "agents: {} will not stay, so the agents' hooks are left as they are",
+            exe.display()
+        );
+        return;
+    }
     std::thread::spawn(move || {
         let places = install::Places::found();
         let mut call = codex::server(places.codex_home.clone());
@@ -210,9 +235,6 @@ fn check(exe: PathBuf, on: bool, dev: bool) {
             log::info!("agents: a dev run leaves the agents' files to ELY Mux");
         } else if let Err(error) = install::moved(&places, &exe, now, &mut call) {
             log::warn!("{error:#}");
-        }
-        if !on {
-            return;
         }
         let wrong = install::verify(&places, &exe, &mut call);
         if wrong.is_empty() {

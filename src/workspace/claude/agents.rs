@@ -86,6 +86,15 @@ pub(super) fn forgets_found(source: Source) -> bool {
     source == Source::Found
 }
 
+/// Whether a tab holding Claude `claude` or Codex `codex` already runs `started`'s session, kept or not.
+fn holding(claude: Option<&str>, codex: Option<&str>, started: &Started) -> bool {
+    let id = match started.agent {
+        Agent::Claude => claude,
+        Agent::Codex => codex,
+    };
+    id == Some(started.id.as_str())
+}
+
 /// Hands `session` of tab `tab` the start `started`, heard `from` its hook or found, its shell marking commands' starts or not and its ends so far; whether it changed.
 pub(super) fn hand(
     session: &mut Session,
@@ -94,7 +103,12 @@ pub(super) fn hand(
     (marked, done): (bool, u64),
     from: Source,
 ) -> bool {
-    if !yields(session.source, from) {
+    let held_now = holding(
+        session.claude.as_deref(),
+        session.codex.as_deref(),
+        &started,
+    );
+    if held_now || !yields(session.source, from) {
         return false;
     }
     let before = held(session);
@@ -276,6 +290,17 @@ mod tests {
         assert_eq!(take(None, ended, &late), Take::Keep, "read after its end");
         let long = Watch::Ended(std::time::Instant::now() - LATE);
         assert_eq!(take(None, long, &late), Take::Set, "one typed later");
+    }
+
+    #[test]
+    fn a_tab_already_holding_the_session_changes_nothing() {
+        let claude = started(Agent::Claude, ONE, "found");
+        assert!(holding(Some(ONE), None, &claude));
+        assert!(!holding(None, Some(ONE), &claude), "another agent");
+        assert!(!holding(Some("x"), None, &claude));
+        assert!(!holding(None, None, &claude));
+        let codex = started(Agent::Codex, ONE, "found");
+        assert!(holding(None, Some(ONE), &codex));
     }
 
     #[test]

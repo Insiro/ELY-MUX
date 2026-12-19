@@ -1,6 +1,7 @@
 //! Each tab's Claude or Codex found without a hook, every second: the agent among its processes, the session Claude's file names, and the Codex turn its Enter just sent.
 
 use std::{
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
@@ -30,7 +31,7 @@ const FOUND: &str = "found";
 struct Seen {
     tab: u64,
     folder: PathBuf,
-    entered: Option<SystemTime>,
+    entered: Vec<SystemTime>,
     /// The Codex session it holds, which its own turns keep.
     codex: Option<String>,
     #[cfg(windows)]
@@ -39,99 +40,96 @@ struct Seen {
     job: Option<(i32, Vec<String>)>,
 }
 
-/// What a scan found in a tab: its agents, and the session Claude names.
+/// What a scan found in a tab: its agents, none known when they did not read, and the session Claude names.
 struct Found {
     tab: u64,
-    running: Vec<Running>,
+    running: Option<Vec<Running>>,
     claude: Option<Live>,
 }
 
-/// One scan: every tab whose processes read, and each Codex turn with the tab it pairs with.
+/// One scan: every tab, and each Codex turn with the tab it pairs with.
 struct Scan {
     tabs: Vec<Found>,
     turns: Vec<(u64, Turn)>,
 }
 
-/// The agents under each tab, or none read when the process list does not read.
-fn running(seen: &[Seen]) -> Option<Vec<Vec<Running>>> {
+/// What the scans keep between them: when each tab's own Codex session last took a turn, and the tabs whose agent one scan missed.
+#[derive(Default)]
+struct Memory {
+    spoke: HashMap<u64, SystemTime>,
+    missed: HashSet<u64>,
+}
+
+/// The agents under each tab, none known for a tab whose processes do not read.
+fn running(seen: &[Seen]) -> Vec<Option<Vec<Running>>> {
     #[cfg(windows)]
     {
         use crate::term::procs;
-        let processes = procs::processes()
+        let Ok(processes) = procs::processes()
             .inspect_err(|error| log::debug!("agents: the processes do not read: {error}"))
-            .ok()?;
-        let args = |pid: u32| procs::launch(pid).map(|(args, _)| args).unwrap_or_default();
-        Some(
-            seen.iter()
-                .map(|tab| crate::agents::procs::under(&processes, &args, tab.shell))
-                .collect(),
-        )
-    }
-    #[cfg(unix)]
-    Some(
+        else {
+            return seen.iter().map(|_| None).collect();
+        };
         seen.iter()
-            .map(|tab| crate::agents::procs::of_job(tab.job.as_ref()))
-            .collect(),
-    )
+            .map(|tab| {
+                crate::agents::procs::under(&processes, &procs::command, &procs::started, tab.shell)
+            })
+            .collect()
+    }
+    // No job is the shell's own prompt; a read that failed is logged, and two scans in a row miss before a tab forgets.
+    #[cfg(unix)]
+    seen.iter()
+        .map(|tab| Some(crate::agents::procs::of_job(tab.job.as_ref())))
+        .collect()
 }
 
-/// Scans the tabs `seen`, Claude's folder `claude` and Codex's rollouts.
-fn scan(seen: &[Seen], claude: Option<&Path>, rollouts: Option<&mut Rollouts>) -> Scan {
-    let turns = rollouts.map(Rollouts::scan).unwrap_or_default();
-    let Some(running) = running(seen) else {
-        return Scan {
-            tabs: Vec::new(),
-            turns: Vec::new(),
-        };
+/// When process `pid` started, in the ticks Claude's file names it by.
+fn born(pid: u32) -> Option<u64> {
+    #[cfg(windows)]
+    return crate::term::procs::started(pid);
+    #[cfg(unix)]
+    {
+        let _ = pid;
+        None
+    }
+}
+
+/// Each turn's tab. A turn of a session a Codex tab holds stays that tab's, and the Enters before it are spent, so another session's turn takes none of them.
+fn route(
+    turns: Vec<Turn>,
+    tabs: &[(Candidate, Option<String>)],
+    spoke: &mut HashMap<u64, SystemTime>,
+) -> Vec<(u64, Turn)> {
+    let holder = |turn: &Turn| {
+        tabs.iter()
+            .find(|(tab, held)| tab.codex && held.as_deref() == Some(turn.id.as_str()))
+            .and_then(|(tab, _)| tab.pane.parse::<u64>().ok())
     };
-    let tabs: Vec<Found> = seen
+    for turn in &turns {
+        if let Some(tab) = holder(turn) {
+            let at = spoke.entry(tab).or_insert(turn.at);
+            *at = (*at).max(turn.at);
+        }
+    }
+    let list: Vec<Candidate> = tabs
         .iter()
-        .zip(running)
-        .map(|(tab, running)| {
-            let pids: Vec<u32> = running
-                .iter()
-                .filter(|run| run.agent == Agent::Claude)
-                .flat_map(|run| run.pids.iter().copied())
-                .collect();
-            let claude = claude
-                .zip(Some(pids))
-                .and_then(|(dir, pids)| claude_pid::find(dir, &pids));
-            Found {
-                tab: tab.tab,
-                running,
-                claude,
-            }
-        })
-        .collect();
-    let codex = |tab: &Seen| {
-        let found = tabs.iter().find(|found| found.tab == tab.tab);
-        found.is_some_and(|found| found.running.iter().any(|run| run.agent == Agent::Codex))
-    };
-    let candidates: Vec<(Candidate, &Seen)> = seen
-        .iter()
-        .map(|tab| {
-            let candidate = Candidate {
-                pane: tab.tab.to_string(),
-                folder: tab.folder.clone(),
-                codex: codex(tab),
-                entered: tab.entered,
-            };
-            (candidate, tab)
+        .map(|(tab, _)| {
+            let spent = tab
+                .pane
+                .parse::<u64>()
+                .ok()
+                .and_then(|pane| spoke.get(&pane).copied());
+            let mut tab = tab.clone();
+            tab.entered
+                .retain(|at| spent.is_none_or(|spent| *at > spent));
+            tab
         })
         .collect();
     let mut paired = Vec::new();
     for turn in turns {
-        // A tab running the session already keeps it, whoever else just pressed Enter.
-        let holder = candidates
-            .iter()
-            .any(|(candidate, tab)| candidate.codex && tab.codex.as_deref() == Some(&turn.id));
-        if holder {
+        if holder(&turn).is_some() {
             continue;
         }
-        let list: Vec<Candidate> = candidates
-            .iter()
-            .map(|(candidate, _)| candidate.clone())
-            .collect();
         match pair(&turn, &list) {
             Pairing::Tab(tab) => paired.extend(tab.parse().ok().map(|tab| (tab, turn))),
             Pairing::Ambiguous(count) => log::info!(
@@ -141,10 +139,73 @@ fn scan(seen: &[Seen], claude: Option<&Path>, rollouts: Option<&mut Rollouts>) -
             Pairing::None => {}
         }
     }
-    Scan {
-        tabs,
-        turns: paired,
+    paired
+}
+
+/// Scans the tabs `seen`, Claude's folder `claude` and Codex's rollouts.
+fn scan(
+    seen: &[Seen],
+    claude: Option<&Path>,
+    rollouts: Option<&mut Rollouts>,
+    memory: &mut Memory,
+) -> Scan {
+    let turns = rollouts.map(Rollouts::scan).unwrap_or_default();
+    let tabs: Vec<Found> = seen
+        .iter()
+        .zip(running(seen))
+        .map(|(tab, running)| {
+            let root = running
+                .iter()
+                .flatten()
+                .find(|run| run.agent == Agent::Claude)
+                .map(|run| run.pid);
+            let claude = claude
+                .zip(root)
+                .and_then(|(dir, pid)| claude_pid::find(dir, pid, born(pid)));
+            Found {
+                tab: tab.tab,
+                running,
+                claude,
+            }
+        })
+        .collect();
+    memory
+        .spoke
+        .retain(|tab, _| seen.iter().any(|seen| seen.tab == *tab));
+    let candidates: Vec<(Candidate, Option<String>)> = seen
+        .iter()
+        .zip(&tabs)
+        .map(|(tab, found)| {
+            let codex = found
+                .running
+                .iter()
+                .flatten()
+                .any(|run| run.agent == Agent::Codex);
+            let candidate = Candidate {
+                pane: tab.tab.to_string(),
+                folder: tab.folder.clone(),
+                codex,
+                entered: tab.entered.clone(),
+            };
+            (candidate, tab.codex.clone())
+        })
+        .collect();
+    let turns = route(turns, &candidates, &mut memory.spoke);
+    Scan { tabs, turns }
+}
+
+/// Whether tab `tab` is `gone` for the second scan in a row; one scan may miss a process mid-exec.
+fn twice(missed: &mut HashSet<u64>, tab: u64, gone: bool) -> bool {
+    if !gone {
+        missed.remove(&tab);
+        return false;
     }
+    if missed.insert(tab) {
+        log::debug!("agents: tab {tab} shows no agent once");
+        return false;
+    }
+    missed.remove(&tab);
+    true
 }
 
 /// The agent `session` holds, if any.
@@ -163,23 +224,24 @@ impl Workspace {
             let homes = async { (install::claude_home(), install::codex_home()) };
             let (claude, codex) = cx.background_executor().spawn(homes).await;
             let mut rollouts = codex.map(Rollouts::new);
+            let mut memory = Some(Memory::default());
             loop {
                 cx.background_executor().timer(EVERY).await;
                 let Ok(seen) = this.update(cx, |this, cx| this.seen(cx)) else {
                     break;
                 };
                 let claude = claude.clone();
-                let mut kept = rollouts.take();
+                let (mut kept, mut held) = (rollouts.take(), memory.take().unwrap_or_default());
                 let read = async move {
-                    let scan = scan(&seen, claude.as_deref(), kept.as_mut());
-                    (scan, kept)
+                    let scan = scan(&seen, claude.as_deref(), kept.as_mut(), &mut held);
+                    (scan, kept, held)
                 };
-                let (scan, kept) = cx.background_executor().spawn(read).await;
+                let (scan, kept, mut held) = cx.background_executor().spawn(read).await;
                 rollouts = kept;
-                if this
-                    .update(cx, |this, cx| this.agents_found(scan, cx))
-                    .is_err()
-                {
+                let found =
+                    this.update(cx, |this, cx| this.agents_found(scan, &mut held.missed, cx));
+                memory = Some(held);
+                if found.is_err() {
                     break;
                 }
             }
@@ -209,8 +271,8 @@ impl Workspace {
             .collect()
     }
 
-    /// Hands each tab the agent a scan found, and forgets one a scan found once it no longer runs.
-    fn agents_found(&mut self, scan: Scan, cx: &mut Context<Self>) {
+    /// Hands each tab the agent a scan found, and forgets one a scan found once two scans in a row see it no longer run; `missed` holds the tabs one scan missed.
+    fn agents_found(&mut self, scan: Scan, missed: &mut HashSet<u64>, cx: &mut Context<Self>) {
         let mut changed = false;
         let Scan { tabs, mut turns } = scan;
         for found in tabs {
@@ -247,9 +309,14 @@ impl Workspace {
             for started in started {
                 changed |= hand(session, found.tab, started, marks, Source::Found);
             }
+            let Some(running) = found.running else {
+                continue;
+            };
             let gone = holds(session)
-                .is_some_and(|agent| !found.running.iter().any(|run| run.agent == agent));
-            if gone && forgets_found(session.source) && !session.watch.owns() {
+                .is_some_and(|agent| !running.iter().any(|run| run.agent == agent))
+                && forgets_found(session.source)
+                && !session.watch.owns();
+            if twice(missed, found.tab, gone) {
                 log::info!(
                     "app: tab {} runs no agent a scan found; it is forgotten",
                     found.tab
@@ -266,3 +333,6 @@ impl Workspace {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

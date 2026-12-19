@@ -10,13 +10,13 @@ use super::rollouts::Turn;
 /// How long before a turn its tab's Enter may come.
 pub const WINDOW: Duration = Duration::from_secs(3);
 
-/// A tab a Codex turn may be: its id, its shell's folder, whether Codex runs under it, and its last Enter.
+/// A tab a Codex turn may be: its id, its shell's folder, whether Codex runs under it, and its recent Enters.
 #[derive(Clone, Debug)]
 pub struct Candidate {
     pub pane: String,
     pub folder: PathBuf,
     pub codex: bool,
-    pub entered: Option<SystemTime>,
+    pub entered: Vec<SystemTime>,
 }
 
 /// Where a turn goes.
@@ -28,7 +28,7 @@ pub enum Pairing {
     None,
 }
 
-/// The one tab running Codex in `turn`'s folder whose Enter came at most `WINDOW` before it.
+/// The one tab running Codex in `turn`'s folder with an Enter at most `WINDOW` before it.
 pub fn pair(turn: &Turn, tabs: &[Candidate]) -> Pairing {
     let earliest = turn
         .at
@@ -39,7 +39,8 @@ pub fn pair(turn: &Turn, tabs: &[Candidate]) -> Pairing {
         .filter(|tab| tab.codex && same_folder(&tab.folder, &turn.cwd))
         .filter(|tab| {
             tab.entered
-                .is_some_and(|at| earliest <= at && at <= turn.at)
+                .iter()
+                .any(|at| earliest <= *at && *at <= turn.at)
         })
         .collect();
     match fits.as_slice() {
@@ -49,7 +50,7 @@ pub fn pair(turn: &Turn, tabs: &[Candidate]) -> Pairing {
     }
 }
 
-/// Whether two paths name one folder: on Windows by either separator and any case, elsewhere byte for byte; a last separator aside.
+/// Whether two paths name one folder: on Windows by either separator and any case; elsewhere byte for byte, else as their links resolve, on macOS in any case, as its volumes mostly read names; a last separator aside.
 pub fn same_folder(a: &Path, b: &Path) -> bool {
     let plain = |path: &Path| {
         let text = path.to_string_lossy();
@@ -64,7 +65,24 @@ pub fn same_folder(a: &Path, b: &Path) -> bool {
             trimmed => trimmed.to_string(),
         }
     };
-    plain(a) == plain(b)
+    if plain(a) == plain(b) {
+        return true;
+    }
+    if cfg!(windows) {
+        return false;
+    }
+    let real = |path: &Path| {
+        let real = std::fs::canonicalize(path)
+            .ok()?
+            .to_string_lossy()
+            .into_owned();
+        Some(if cfg!(target_os = "macos") {
+            real.to_lowercase()
+        } else {
+            real
+        })
+    };
+    real(a).zip(real(b)).is_some_and(|(a, b)| a == b)
 }
 
 #[cfg(test)]
@@ -79,7 +97,7 @@ mod tests {
         }
     }
 
-    fn tab(pane: &str, folder: &str, codex: bool, entered: Option<i64>) -> Candidate {
+    fn tab(pane: &str, folder: &str, codex: bool, entered: &[i64]) -> Candidate {
         let at = |secs: i64| {
             let base = SystemTime::UNIX_EPOCH + Duration::from_secs(1000);
             match secs >= 0 {
@@ -91,7 +109,7 @@ mod tests {
             pane: pane.into(),
             folder: folder.into(),
             codex,
-            entered: entered.map(at),
+            entered: entered.iter().copied().map(at).collect(),
         }
     }
 
@@ -102,49 +120,54 @@ mod tests {
 
     #[test]
     fn one_recent_enter_takes_the_turn() {
-        let tabs = [tab("a", DIR, true, Some(-1)), tab("b", DIR, true, None)];
+        let tabs = [tab("a", DIR, true, &[-1]), tab("b", DIR, true, &[])];
         assert_eq!(pair(&turn(DIR), &tabs), Pairing::Tab("a".into()));
     }
 
     #[test]
     fn two_tabs_entering_inside_the_window_take_nothing() {
-        let tabs = [tab("a", DIR, true, Some(-1)), tab("b", DIR, true, Some(-2))];
+        let tabs = [tab("a", DIR, true, &[-1]), tab("b", DIR, true, &[-2])];
         assert_eq!(pair(&turn(DIR), &tabs), Pairing::Ambiguous(2));
     }
 
     #[test]
     fn a_tab_without_codex_or_without_a_recent_enter_takes_nothing() {
         assert_eq!(
-            pair(&turn(DIR), &[tab("a", DIR, false, Some(-1))]),
+            pair(&turn(DIR), &[tab("a", DIR, false, &[-1])]),
             Pairing::None
         );
         assert_eq!(
-            pair(&turn(DIR), &[tab("a", DIR, true, Some(-4))]),
+            pair(&turn(DIR), &[tab("a", DIR, true, &[-4])]),
             Pairing::None
         );
         assert_eq!(
-            pair(&turn(DIR), &[tab("a", DIR, true, Some(1))]),
+            pair(&turn(DIR), &[tab("a", DIR, true, &[1])]),
             Pairing::None
         );
-        assert_eq!(
-            pair(&turn(DIR), &[tab("a", DIR, true, None)]),
-            Pairing::None
-        );
+        assert_eq!(pair(&turn(DIR), &[tab("a", DIR, true, &[])]), Pairing::None);
         let elsewhere = if cfg!(windows) { r"D:\Dev\y" } else { "/dev/y" };
         assert_eq!(
-            pair(&turn(DIR), &[tab("a", elsewhere, true, Some(-1))]),
+            pair(&turn(DIR), &[tab("a", elsewhere, true, &[-1])]),
             Pairing::None
         );
     }
 
     #[test]
+    fn a_later_enter_hides_no_earlier_one() {
+        let tabs = [tab("a", DIR, true, &[-1, 1])];
+        assert_eq!(pair(&turn(DIR), &tabs), Pairing::Tab("a".into()));
+        let both = [tab("a", DIR, true, &[-1, 1]), tab("b", DIR, true, &[-2])];
+        assert_eq!(pair(&turn(DIR), &both), Pairing::Ambiguous(2));
+    }
+
+    #[test]
     fn the_window_holds_its_edges() {
         assert_eq!(
-            pair(&turn(DIR), &[tab("a", DIR, true, Some(-3))]),
+            pair(&turn(DIR), &[tab("a", DIR, true, &[-3])]),
             Pairing::Tab("a".into())
         );
         assert_eq!(
-            pair(&turn(DIR), &[tab("a", DIR, true, Some(0))]),
+            pair(&turn(DIR), &[tab("a", DIR, true, &[0])]),
             Pairing::Tab("a".into())
         );
     }
@@ -157,6 +180,21 @@ mod tests {
             Path::new(r"D:\Dev\x"),
             Path::new(r"D:\Dev\xy")
         ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn same_folder_follows_a_link_and_on_macos_any_case() {
+        let dir = std::env::temp_dir().join(format!("ely-pair-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("Real")).unwrap();
+        std::os::unix::fs::symlink(dir.join("Real"), dir.join("link")).unwrap();
+        assert!(same_folder(&dir.join("link"), &dir.join("Real")));
+        assert!(!same_folder(&dir.join("link"), &dir));
+        if cfg!(target_os = "macos") {
+            assert!(same_folder(&dir.join("real"), &dir.join("Real")));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[cfg(unix)]

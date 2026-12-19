@@ -119,23 +119,29 @@ fn ask_shell() -> Named {
     (None, None)
 }
 
-/// The command an agent runs: ELY Mux's executable, quoted for the shell that agent runs hooks in, then `agent-hook` and the agent's word. Claude runs them in `sh`, or Git Bash on Windows; Codex in `sh`, or PowerShell on Windows, which calls a quoted program through `&` and keeps single quotes whole.
+/// PowerShell waits on a windowed program only while it reads the program's output.
+const WAIT: &str = " | Out-Null";
+
+/// The command an agent runs: ELY Mux's executable, quoted for the shell that agent runs hooks in, then `agent-hook` and the agent's word. Claude runs them in `sh`, or Git Bash on Windows; Codex in `sh`, or PowerShell on Windows, which calls a quoted program through `&`, keeps single quotes whole and waits on it through `WAIT`.
 pub fn command(exe: &Path, agent: Agent) -> anyhow::Result<String> {
     let text = exe
         .to_str()
         .with_context(|| format!("agents: {} is not UTF-8", exe.display()))?;
     ensure!(!text.contains('\''), "agents: {text} holds a quote");
-    let call = if cfg!(windows) && agent == Agent::Codex {
-        "& "
+    let (call, wait) = if cfg!(windows) && agent == Agent::Codex {
+        ("& ", WAIT)
     } else {
-        ""
+        ("", "")
     };
-    Ok(format!("{call}'{text}' {WORD} {}", agent.word()))
+    Ok(format!("{call}'{text}' {WORD} {}{wait}", agent.word()))
 }
 
 /// Whether `command` is `agent`'s hook from any copy of ELY Mux: the script it once ran, or an executable of its name.
 pub fn ours(command: &str, agent: Agent) -> bool {
-    let command = command.strip_prefix("& ").unwrap_or(command);
+    let command = match command.strip_prefix("& ") {
+        Some(called) => called.strip_suffix(WAIT).unwrap_or(called),
+        None => command,
+    };
     let Some((path, args)) = command
         .strip_prefix('\'')
         .and_then(|rest| rest.split_once('\''))

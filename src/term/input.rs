@@ -104,7 +104,7 @@ impl TerminalView {
         }
         drop(term);
         if super::submit::submits(&bytes) {
-            self.entered = Some(std::time::SystemTime::now());
+            super::submit::note(&mut self.entered, std::time::SystemTime::now());
         }
         self.pty.write(bytes);
         if self.records.seen() {

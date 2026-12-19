@@ -11,7 +11,8 @@ const RUNTIMES: [&str; 2] = ["node", "bun"];
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Running {
     pub agent: Agent,
-    pub pids: Vec<u32>,
+    /// Its own process, whose file Claude names by pid; never one under it.
+    pub pid: u32,
 }
 
 /// Whether `arg` names a program called `name`, or `name.exe`.
@@ -81,59 +82,45 @@ pub fn agent_in(args: &[String]) -> Option<Agent> {
         .find(|agent| agent_at(args, *agent).is_some())
 }
 
-/// The agents at or under `shell`, each with every process under it; `args` reads a runtime's arguments.
+/// The agents under `shell`; none known when a runtime's arguments do not read. `args` reads a runtime's arguments and `born` when a process started: a child that started before its parent holds a parent id that passed on, so it is not followed.
 #[cfg(windows)]
 pub fn under(
     processes: &[(u32, u32, String)],
-    args: &dyn Fn(u32) -> Vec<String>,
+    args: &dyn Fn(u32) -> Option<Vec<String>>,
+    born: &dyn Fn(u32) -> Option<u64>,
     shell: u32,
-) -> Vec<Running> {
-    let agent_of = |pid: u32, name: &str| {
-        agent_in(&[name.to_string()]).or_else(|| {
-            let runtime = RUNTIMES.iter().any(|runtime| named(name, runtime));
-            runtime.then(|| agent_in(&args(pid))).flatten()
-        })
-    };
+) -> Option<Vec<Running>> {
     let (mut under, mut found, mut at) = (vec![shell], Vec::new(), 0);
     while let Some(&pid) = under.get(at) {
         at += 1;
         let name = processes
             .iter()
             .find(|(id, ..)| *id == pid)
-            .map(|(.., name)| name);
-        if let Some(agent) = name
-            .and_then(|name| agent_of(pid, name))
-            .filter(|_| pid != shell)
-        {
-            found.push(Running {
-                agent,
-                pids: subtree(processes, pid),
-            });
+            .map(|(.., name)| name.as_str())
+            .unwrap_or_default();
+        let agent = if pid == shell {
+            None
+        } else if RUNTIMES.iter().any(|runtime| named(name, runtime)) {
+            agent_in(&args(pid)?)
+        } else {
+            agent_in(&[name.to_string()])
+        };
+        if let Some(agent) = agent {
+            found.push(Running { agent, pid });
             continue;
         }
+        let parent = born(pid);
         for (child, ..) in processes.iter().filter(|(_, of, _)| *of == pid) {
+            let older = parent
+                .zip(born(*child))
+                .is_some_and(|(parent, child)| child < parent);
             // A parent id outlives its process, so a stale one may lead back up.
-            if !under.contains(child) {
+            if !older && !under.contains(child) {
                 under.push(*child);
             }
         }
     }
-    found
-}
-
-/// `root` and every process under it.
-#[cfg(windows)]
-fn subtree(processes: &[(u32, u32, String)], root: u32) -> Vec<u32> {
-    let (mut pids, mut at) = (vec![root], 0);
-    while let Some(&pid) = pids.get(at) {
-        at += 1;
-        for (child, ..) in processes.iter().filter(|(_, of, _)| *of == pid) {
-            if !pids.contains(child) {
-                pids.push(*child);
-            }
-        }
-    }
-    pids
+    Some(found)
 }
 
 /// The agent leading a tab's foreground: its group's leader, as a restart reads it.
@@ -146,10 +133,7 @@ pub fn of_job(job: Option<&(i32, Vec<String>)>) -> Vec<Running> {
         return Vec::new();
     };
     agent_in(args)
-        .map(|agent| Running {
-            agent,
-            pids: vec![pid],
-        })
+        .map(|agent| Running { agent, pid })
         .into_iter()
         .collect()
 }
@@ -210,30 +194,60 @@ mod tests {
     }
 
     #[cfg(windows)]
-    #[test]
-    fn under_finds_an_agent_two_levels_down_with_its_children() {
-        let args = |pid: u32| match pid {
+    fn npm(pid: u32) -> Option<Vec<String>> {
+        Some(match pid {
             20 => words(&[
                 "node",
                 "C:\\npm\\node_modules\\@openai\\codex\\bin\\codex.js",
             ]),
             _ => Vec::new(),
+        })
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn under_finds_an_agent_two_levels_down() {
+        let found = under(&tree(), &npm, &|pid| Some(pid.into()), 10);
+        let codex = Running {
+            agent: Agent::Codex,
+            pid: 20,
         };
-        let found = under(&tree(), &args, 10);
-        assert_eq!(
-            found,
-            vec![Running {
-                agent: Agent::Codex,
-                pids: vec![20, 30, 40]
-            }]
-        );
+        assert_eq!(found, Some(vec![codex]));
     }
 
     #[cfg(windows)]
     #[test]
     fn under_survives_a_parent_id_loop() {
         let looped = vec![(10, 11, "a.exe".to_string()), (11, 10, "b.exe".to_string())];
-        assert!(under(&looped, &|_| Vec::new(), 10).is_empty());
+        assert_eq!(
+            under(&looped, &|_| Some(Vec::new()), &|_| None, 10),
+            Some(Vec::new())
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn under_does_not_follow_a_child_older_than_its_parent() {
+        let tree = vec![
+            (10, 1, "pwsh.exe".to_string()),
+            (30, 10, "claude.exe".to_string()),
+        ];
+        let born = |pid: u32| Some(if pid == 30 { 5 } else { 9 });
+        assert_eq!(
+            under(&tree, &|_| Some(Vec::new()), &born, 10),
+            Some(Vec::new())
+        );
+        assert_eq!(
+            under(&tree, &|_| Some(Vec::new()), &|_| None, 10).map(|found| found.len()),
+            Some(1)
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn under_is_unknown_when_a_runtime_s_arguments_do_not_read() {
+        let unread = |pid: u32| if pid == 20 { None } else { npm(pid) };
+        assert_eq!(under(&tree(), &unread, &|_| None, 10), None);
     }
 
     #[cfg(unix)]
@@ -244,7 +258,7 @@ mod tests {
             of_job(Some(&job)),
             vec![Running {
                 agent: Agent::Claude,
-                pids: vec![42]
+                pid: 42
             }]
         );
         assert!(of_job(Some(&(7, words(&["vim"])))).is_empty());

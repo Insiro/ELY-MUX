@@ -208,7 +208,8 @@ fn command_names_the_exe_and_the_word() {
         );
         assert_eq!(
             command(exe, Agent::Codex).unwrap(),
-            r"& 'C:\A b\elyterminal.exe' agent-hook codex"
+            r"& 'C:\A b\elyterminal.exe' agent-hook codex | Out-Null",
+            "PowerShell waits on a windowed program only while it reads its output"
         );
     }
 }
@@ -220,6 +221,14 @@ fn ours_knows_the_script_and_any_ely_mux_exe() {
     assert!(ours("'/y/elyterminal' agent-hook claude", Agent::Claude));
     assert!(ours(
         r"& 'C:\Old\ELYTerminal.exe' agent-hook codex",
+        Agent::Codex
+    ));
+    assert!(ours(
+        r"& 'C:\Old\ELYTerminal.exe' agent-hook codex | Out-Null",
+        Agent::Codex
+    ));
+    assert!(!ours(
+        r"& 'C:\Old\ELYTerminal.exe' agent-hook codex | Out-Null; rm x",
         Agent::Codex
     ));
     assert!(ours(

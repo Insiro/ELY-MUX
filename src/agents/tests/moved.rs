@@ -71,3 +71,24 @@ fn moved_points_an_old_or_stale_command_at_this_exe() {
     );
     fs::remove_dir_all(folder).unwrap();
 }
+
+#[test]
+fn a_build_or_a_mount_is_no_place_to_point_hooks_at() {
+    use crate::agents::transient;
+    let temp = std::env::temp_dir();
+    assert!(transient(&temp.join(".mount_ELYxyz").join("elyterminal")));
+    let built = Path::new("/d/ELYTerminal/target/release/elyterminal");
+    assert!(transient(built));
+    let debug = Path::new("/d/ELYTerminal/target/debug/elyterminal");
+    assert!(transient(debug));
+    let moved = Path::new(
+        "/private/var/folders/x/AppTranslocation/Y/d/ELY Mux.app/Contents/MacOS/elyterminal",
+    );
+    assert!(transient(moved));
+    let installed = Path::new("/c/Users/u/AppData/Local/Programs/ELY Mux/elyterminal.exe");
+    assert!(!transient(installed));
+    assert!(
+        !transient(Path::new("/opt/target/bin/elyterminal")),
+        "a folder named target alone"
+    );
+}

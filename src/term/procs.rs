@@ -85,6 +85,20 @@ pub(crate) fn launch(pid: u32) -> io::Result<Invocation> {
     Ok((args, env))
 }
 
+/// The arguments of process `pid` alone; none when they do not read.
+pub(crate) fn command(pid: u32) -> Option<Vec<String>> {
+    let id = sysinfo::Pid::from_u32(pid);
+    let mut system = System::new();
+    let read = ProcessRefreshKind::nothing().with_cmd(UpdateKind::Always);
+    system.refresh_processes_specifics(ProcessesToUpdate::Some(&[id]), true, read);
+    let args = system.process(id)?.cmd();
+    (!args.is_empty()).then(|| {
+        args.iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect()
+    })
+}
+
 /// A `NAME=value` variable, its name in upper case; its value keeps its units.
 fn variable(pair: &OsStr) -> Option<(String, OsString)> {
     let pair: Vec<u16> = pair.encode_wide().collect();
