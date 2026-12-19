@@ -20,7 +20,28 @@ pub fn named(arg: &str, name: &str) -> bool {
         return false;
     };
     let file = file.to_ascii_lowercase();
-    file == name || file.strip_suffix(".exe") == Some(name)
+    let file = file.strip_suffix(".exe").unwrap_or(&file);
+    file == name
+        || file
+            .strip_prefix(name)
+            .and_then(|rest| rest.strip_prefix('-'))
+            .is_some_and(triple)
+}
+
+/// Whether `text` is a target triple, as winget's and npm's Codex binaries carry in their names: `x86_64-pc-windows-msvc`.
+fn triple(text: &str) -> bool {
+    const SYSTEMS: [&str; 5] = [
+        "pc-windows-msvc",
+        "pc-windows-gnu",
+        "apple-darwin",
+        "unknown-linux-gnu",
+        "unknown-linux-musl",
+    ];
+    ["x86_64", "aarch64"].iter().any(|arch| {
+        text.strip_prefix(arch)
+            .and_then(|rest| rest.strip_prefix('-'))
+            .is_some_and(|system| SYSTEMS.contains(&system))
+    })
 }
 
 /// Whether a runtime's script `arg` is `agent`'s: its own name, as a link names it, or its npm package's entry.
@@ -166,6 +187,12 @@ mod tests {
         assert_eq!(agent_in(&words(&["vim", "claude"])), None);
         assert_eq!(agent_in(&words(&["node", "server.js"])), None);
         assert_eq!(agent_in(&[]), None);
+        let winget = ["C:\\WinGet\\Packages\\OpenAI.Codex\\codex-x86_64-pc-windows-msvc.exe"];
+        assert_eq!(agent_in(&words(&winget)), Some(Agent::Codex));
+        let vendored = ["/n/@openai/codex/vendor/codex-aarch64-apple-darwin", "exec"];
+        assert_eq!(agent_in(&words(&vendored)), Some(Agent::Codex));
+        assert_eq!(agent_in(&words(&["codex-command-runner.exe"])), None);
+        assert_eq!(agent_in(&words(&["codex-code-mode-host.exe"])), None);
     }
 
     #[cfg(windows)]
