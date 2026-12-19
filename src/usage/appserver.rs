@@ -324,14 +324,37 @@ fn usual() -> Vec<PathBuf> {
     folders
 }
 
-/// `codex`: on `PATH`, in the usual folders, else where the user's login shell finds it.
-pub fn program() -> Option<PathBuf> {
-    let name = if cfg!(windows) { "codex.cmd" } else { "codex" };
-    let on_path = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
-        .chain(usual())
+/// The names `codex` goes by: npm's shim, and on Windows winget's binary under its target triple.
+const NAMES: &[&str] = if cfg!(windows) {
+    &[
+        "codex.cmd",
+        "codex.exe",
+        "codex-x86_64-pc-windows-msvc.exe",
+        "codex-aarch64-pc-windows-msvc.exe",
+    ]
+} else {
+    &["codex"]
+};
+
+/// The first of `names` in the first of `folders` holding one.
+fn first_in(folders: impl Iterator<Item = PathBuf>, names: &[&str]) -> Option<PathBuf> {
+    folders
         .filter(|folder| folder.is_absolute())
-        .map(|folder| folder.join(name))
-        .find(|file| file.is_file());
+        .flat_map(|folder| names.iter().map(move |name| folder.join(name)))
+        .find(|file| file.is_file())
+}
+
+/// `codex`: on `PATH`, on Windows the registry's as it stands now, in the usual folders, else where the user's login shell finds it.
+pub fn program() -> Option<PathBuf> {
+    let mut folders: Vec<PathBuf> =
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect();
+    #[cfg(windows)]
+    match crate::term::env::path() {
+        Ok(path) => folders.extend(std::env::split_paths(&path)),
+        Err(error) => log::debug!("usage: the registry's PATH does not read: {error:#}"),
+    }
+    folders.extend(usual());
+    let on_path = first_in(folders.into_iter(), NAMES);
     if on_path.is_some() {
         return on_path;
     }
@@ -375,4 +398,24 @@ fn shell_found() -> Option<Found> {
 #[cfg(not(unix))]
 fn shell_found() -> Option<Found> {
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn first_in_finds_any_name_in_the_first_folder_holding_one() {
+        let base = std::env::temp_dir().join(format!("ely-codex-names-{}", std::process::id()));
+        let (empty, winget) = (base.join("empty"), base.join("winget"));
+        std::fs::create_dir_all(&empty).unwrap();
+        std::fs::create_dir_all(&winget).unwrap();
+        let exe = winget.join("codex-x86_64-pc-windows-msvc.exe");
+        std::fs::write(&exe, b"").unwrap();
+        let names = ["codex.cmd", "codex-x86_64-pc-windows-msvc.exe"];
+        let folders = vec![PathBuf::from("rel"), empty.clone(), winget.clone()];
+        assert_eq!(first_in(folders.into_iter(), &names), Some(exe));
+        assert_eq!(first_in(vec![empty].into_iter(), &names), None);
+        std::fs::remove_dir_all(&base).unwrap();
+    }
 }
