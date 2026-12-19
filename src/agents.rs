@@ -16,6 +16,7 @@ use crate::{projects::claude, term::Launch};
 
 pub mod codex;
 pub mod install;
+pub mod procs;
 mod spool;
 #[cfg(test)]
 mod tests;

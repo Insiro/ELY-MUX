@@ -23,7 +23,7 @@ mod paint;
 mod paths;
 mod pointer;
 #[cfg(windows)]
-mod procs;
+pub(crate) mod procs;
 mod prompts;
 mod pty;
 mod reports;

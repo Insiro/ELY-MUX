@@ -30,7 +30,8 @@ const SEEN: Duration = Duration::from_secs(2);
 
 mod args;
 
-use args::{CLAUDE, CODEX, Cut, agent_at, flags, job_of, kept, line, named, respawned};
+use crate::agents::procs::{agent_at, named};
+use args::{CLAUDE, CODEX, Cut, flags, job_of, kept, line, respawned};
 
 /// Logs what a restart carries over: flag names alone, since a value may be a secret.
 fn tell(tab: TabId, agent: Agent, kept: &[String], cut: &Cut) {
