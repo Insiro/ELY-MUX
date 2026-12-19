@@ -14,6 +14,7 @@ use serde_json::Value;
 
 use crate::{projects::claude, term::Launch};
 
+pub mod claude_pid;
 pub mod codex;
 pub mod install;
 pub mod procs;
