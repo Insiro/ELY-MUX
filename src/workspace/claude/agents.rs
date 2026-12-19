@@ -8,7 +8,7 @@ use super::super::Workspace;
 use crate::{
     agents::{Agent, Hooks, Started},
     projects::claude::Watch,
-    sessions::{Hooked, Session},
+    sessions::{Hooked, Session, Source},
 };
 
 /// How often the spool is read.
@@ -76,8 +76,27 @@ fn forgets(hooked: Hooked, busy: bool, done: u64) -> bool {
     }
 }
 
-/// Hands `session` of tab `tab` the start `started`, its shell marking commands' starts or not and its ends so far; whether it changed.
-fn hand(session: &mut Session, tab: u64, started: Started, (marked, done): (bool, u64)) -> bool {
+/// Whether a tab whose id came from `held` takes one from `from`: a hook's id gives way only to a hook.
+fn yields(held: Source, from: Source) -> bool {
+    !(held == Source::Hook && from == Source::Found)
+}
+
+/// Whether a scan that sees no agent forgets the tab's: only an id a scan found.
+pub(super) fn forgets_found(source: Source) -> bool {
+    source == Source::Found
+}
+
+/// Hands `session` of tab `tab` the start `started`, heard `from` its hook or found, its shell marking commands' starts or not and its ends so far; whether it changed.
+pub(super) fn hand(
+    session: &mut Session,
+    tab: u64,
+    started: Started,
+    (marked, done): (bool, u64),
+    from: Source,
+) -> bool {
+    if !yields(session.source, from) {
+        return false;
+    }
     let before = held(session);
     if take(before, session.watch, &started) == Take::Keep {
         let (agent, id) = (started.agent, &started.id);
@@ -98,6 +117,7 @@ fn hand(session: &mut Session, tab: u64, started: Started, (marked, done): (bool
         Agent::Codex => (None, id),
     };
     session.agent_folder = started.cwd;
+    session.source = from;
     true
 }
 
@@ -151,7 +171,7 @@ impl Workspace {
             let view = session.terminal.read(cx);
             let (busy, marked, done) = (view.busy(), view.marked(), view.done());
             for started in heard {
-                changed |= hand(session, tab.0, started, (marked, done));
+                changed |= hand(session, tab.0, started, (marked, done), Source::Hook);
             }
             let ended = forgets(session.hooked, busy, done);
             if ended {
@@ -161,6 +181,7 @@ impl Workspace {
                 );
                 (session.claude, session.codex) = (None, None);
                 (session.hooked, session.agent_folder) = (Hooked::No, None);
+                session.source = Source::None;
                 changed = true;
             }
         }
@@ -174,6 +195,22 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_found_start_does_not_move_a_hooked_tab() {
+        assert!(!yields(Source::Hook, Source::Found));
+        assert!(yields(Source::Found, Source::Found));
+        assert!(yields(Source::None, Source::Found));
+        assert!(yields(Source::Found, Source::Hook));
+        assert!(yields(Source::Hook, Source::Hook));
+    }
+
+    #[test]
+    fn a_restored_tab_is_not_forgotten_by_a_scan() {
+        assert!(!forgets_found(Source::None));
+        assert!(!forgets_found(Source::Hook));
+        assert!(forgets_found(Source::Found));
+    }
 
     const ONE: &str = "6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b";
 

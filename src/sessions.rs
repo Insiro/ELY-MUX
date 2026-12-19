@@ -43,6 +43,8 @@ pub struct Session {
     pub pane: String,
     /// How its agent, if the hook named it, goes.
     pub hooked: Hooked,
+    /// Where its agent's session id came from.
+    pub source: Source,
     /// The screen shown again as it woke.
     pub restored: Option<Restored>,
     /// The folder its agent reported, where a resume starts.
@@ -129,6 +131,15 @@ impl Session {
 }
 
 /// How a tab's agent goes when its hook, not the tab, named it.
+/// Where a tab's agent session id came from: the agent's hook, or found without one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Source {
+    #[default]
+    None,
+    Hook,
+    Found,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Hooked {
     /// The tab started it, or none runs.

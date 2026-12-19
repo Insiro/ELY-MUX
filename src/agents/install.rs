@@ -67,6 +67,15 @@ pub fn claude_home() -> Option<PathBuf> {
         .or_else(|| dirs::home_dir().map(|home| home.join(".claude")))
 }
 
+/// Codex's folder: `CODEX_HOME`, else `~/.codex`.
+pub fn codex_home() -> Option<PathBuf> {
+    let named = std::env::var_os("CODEX_HOME").filter(|value| !value.is_empty());
+    let named = named.or_else(|| shell_named().1);
+    named
+        .map(PathBuf::from)
+        .or_else(|| dirs::home_dir().map(|home| home.join(".codex")))
+}
+
 /// What the login shell names, asked once a run.
 type Named = (Option<std::ffi::OsString>, Option<std::ffi::OsString>);
 

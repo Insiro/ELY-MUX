@@ -1,6 +1,7 @@
 //! Agent tabs: a shell whose integration starts `claude` at its first prompt, by id, or `codex`, afresh or by id.
 
 mod agents;
+mod found;
 mod restart;
 
 use std::{path::Path, time::Duration};
@@ -222,6 +223,7 @@ impl Workspace {
             log::info!("app: tab {} forgets Codex {id}", tab.0);
         }
         (session.hooked, session.agent_folder) = (Default::default(), None);
+        session.source = Default::default();
         session.watch = Watch::Ended(std::time::Instant::now());
         let terminal = session.terminal.clone();
         terminal.update(cx, |view, _| view.watch_marks(false));

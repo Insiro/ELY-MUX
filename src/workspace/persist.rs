@@ -169,6 +169,7 @@ impl Workspace {
     ) -> anyhow::Result<()> {
         self.modes = boot.modes;
         self.hear_agents(cx);
+        self.find_agents(cx);
         let (state, corrupt) = match boot.loaded {
             Loaded::Fresh(state) | Loaded::Ok(state) => (state, None),
             Loaded::Corrupt { backup } => (State::empty(), Some(backup)),

@@ -17,6 +17,7 @@ use crate::{projects::claude, term::Launch};
 pub mod claude_pid;
 pub mod codex;
 pub mod install;
+pub mod pair;
 pub mod procs;
 pub mod rollouts;
 mod spool;
