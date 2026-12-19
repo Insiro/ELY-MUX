@@ -103,6 +103,9 @@ impl TerminalView {
             log::debug!("terminal {}: input clears the selection", self.pty.pid);
         }
         drop(term);
+        if super::submit::submits(&bytes) {
+            self.entered = Some(std::time::SystemTime::now());
+        }
         self.pty.write(bytes);
         if self.records.seen() {
             self.restate(cx);

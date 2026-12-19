@@ -99,6 +99,8 @@ pub struct TerminalView {
     pub(super) reports: u64,
     /// What programs say they are doing, OSC 7501.
     pub(super) records: Records,
+    /// When an Enter last went to the program.
+    pub(super) entered: Option<std::time::SystemTime>,
     /// The status its shell's last command ended with; none before one, or when it gave none.
     pub(super) ended: Option<i32>,
     /// A command started, as OSC 133 C says, since the last one ended, at the moment C came.
@@ -190,6 +192,7 @@ impl TerminalView {
             size,
             reports: 0,
             records: Records::default(),
+            entered: None,
             ended: None,
             ran: None,
             done: 0,
@@ -229,6 +232,10 @@ impl TerminalView {
 
     pub fn pid(&self) -> u32 {
         self.pty.pid
+    }
+
+    pub fn entered(&self) -> Option<std::time::SystemTime> {
+        self.entered
     }
 
     /// What programs in this terminal say they are doing.

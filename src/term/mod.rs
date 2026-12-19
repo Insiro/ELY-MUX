@@ -32,6 +32,7 @@ mod screen;
 mod scrollbar;
 pub mod shell;
 mod status;
+pub(crate) mod submit;
 mod tap;
 mod titles;
 #[cfg(unix)]
