@@ -18,6 +18,7 @@ pub mod claude_pid;
 pub mod codex;
 pub mod install;
 pub mod procs;
+pub mod rollouts;
 mod spool;
 #[cfg(test)]
 mod tests;
