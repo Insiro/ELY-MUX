@@ -181,10 +181,10 @@ pub const MESSAGES: &[(&str, &str)] = &[
         "et.codex.close_body",
         "Codex 仍在其中运行；关闭标签页会结束它。之后可以用 codex resume 恢复该会话。",
     ),
-    ("et.agents.title", "跟踪 Claude 和 Codex 会话"),
+    ("et.agents.title", "注册 Claude 和 Codex 钩子"),
     (
         "et.agents.hint",
-        "在 Claude 的 settings.json（CLAUDE_CONFIG_DIR，否则 ~/.claude）和 Codex 的 hooks.json（CODEX_HOME，否则 ~/.codex；应用缺少这两个变量时从登录 shell 读取）中加入 SessionStart 钩子，各备份一次，并请 Codex 信任它，让每个标签页知道自己的会话并在重启后恢复。关闭期间打开的标签页在重新打开前不会被跟踪。关闭时移除钩子。",
+        "无需此项，标签页也能识别各自的 Claude 和 Codex 会话。开启后，在 Claude 的 settings.json（CLAUDE_CONFIG_DIR，否则 ~/.claude）和 Codex 的 hooks.json（CODEX_HOME，否则 ~/.codex）中加入 SessionStart 钩子，各备份一次，让每个标签页准确知道自己的会话，并请 Codex 信任它。关闭时移除钩子。",
     ),
     (
         "et.dev.managed",

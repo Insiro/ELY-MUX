@@ -152,11 +152,9 @@ impl Hooks {
         std::env::current_exe().context("agents: this program's path does not read")
     }
 
-    /// The spool to read while the settings track agents.
+    /// The spool, which a hook from any earlier switch may still write.
     pub fn spool(cx: &App) -> Option<Arc<Mutex<Spool>>> {
-        let on = crate::settings::SettingsStore::get(cx).agent_hooks;
-        on.then(|| cx.try_global::<Self>().map(|hooks| hooks.spool.clone()))
-            .flatten()
+        cx.try_global::<Self>().map(|hooks| hooks.spool.clone())
     }
 
     /// Keeps `started`, in order per tab, until a window takes them.
@@ -191,9 +189,8 @@ pub fn pane(launch: &mut Launch, cx: &App) -> String {
     let pane = claude::new_id();
     launch.env.push((PANE.into(), pane.clone()));
     crate::ide::env(launch, cx);
-    // The spool waits only while the settings track agents.
-    let on = crate::settings::SettingsStore::get(cx).agent_hooks;
-    if let Some(hooks) = cx.try_global::<Hooks>().filter(|_| on) {
+    // Every tab gets the spool, so a hook in place, the switch's or the user's own, names its session.
+    if let Some(hooks) = cx.try_global::<Hooks>() {
         launch
             .env
             .push((SPOOL.into(), hooks.spooled.to_string_lossy().into_owned()));
@@ -222,7 +219,7 @@ fn check(exe: PathBuf, on: bool, dev: bool) {
             log::info!("agents: every agent holds the hook");
         }
         for wrong in wrong {
-            log::warn!("{wrong}; turn Track Claude and Codex sessions off and on again");
+            log::warn!("{wrong}; turn Register Claude and Codex hooks off and on again");
         }
     });
 }

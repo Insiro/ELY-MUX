@@ -277,10 +277,6 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("et.codex.new", "New Codex session"),
     ("et.codex.failed", "Cannot start a Codex session"),
     (
-        "et.codex.untracked",
-        "Turn on Settings › Terminal › Track Claude and Codex sessions: a new Codex names its session only through that hook",
-    ),
-    (
         "et.claude.unsupported",
         "{shell} has no shell integration, which starts Claude and Codex; choose zsh, bash, fish or PowerShell as the shell",
     ),

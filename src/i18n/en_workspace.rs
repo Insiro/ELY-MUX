@@ -190,10 +190,10 @@ pub const MESSAGES: &[(&str, &str)] = &[
         "et.codex.close_body",
         "Codex still runs in it; closing the tab ends it. Its session can be resumed later with codex resume.",
     ),
-    ("et.agents.title", "Track Claude and Codex sessions"),
+    ("et.agents.title", "Register Claude and Codex hooks"),
     (
         "et.agents.hint",
-        "Adds a SessionStart hook to Claude's settings.json (CLAUDE_CONFIG_DIR, else ~/.claude) and Codex's hooks.json (CODEX_HOME, else ~/.codex; either variable read from the login shell when the app lacks it), each backed up once, and asks Codex to trust it, so each tab knows its session and resumes it after a restart. Tabs opened while it is off stay untracked until opened again. Off takes the hook out.",
+        "Tabs know their Claude and Codex sessions without this. On, a SessionStart hook in Claude's settings.json (CLAUDE_CONFIG_DIR, else ~/.claude) and Codex's hooks.json (CODEX_HOME, else ~/.codex), each backed up once, tells each tab its session exactly, Codex trusting it. Off takes the hook out.",
     ),
     (
         "et.dev.managed",
