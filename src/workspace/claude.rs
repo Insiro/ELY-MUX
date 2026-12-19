@@ -1,6 +1,7 @@
 //! Agent tabs: a shell whose integration starts `claude` at its first prompt, by id, or `codex`, afresh or by id.
 
 mod agents;
+mod found;
 mod restart;
 
 use std::{path::Path, time::Duration};
@@ -120,12 +121,7 @@ impl Workspace {
         let shell = set_shell(&mut gone, cx);
         said(gone, window, cx);
         let place = (self.selected.clone(), None);
-        // A fresh Codex names its id only through its hook.
-        if agent == Agent::Codex && crate::agents::Hooks::spool(cx).is_none() {
-            log::warn!("app: no fresh Codex tab while Codex's sessions go untracked");
-            let why = text(cx, "et.codex.untracked", &[]);
-            return notice("et.codex.failed", anyhow::anyhow!("{why}"), window, cx);
-        }
+        // A fresh Codex names its id through its hook, or the scan pairs its first turn.
         let (claude, failed) = match agent {
             Agent::Claude => ((claude::new_id(), Mode::New), "et.claude.failed"),
             Agent::Codex => ((String::new(), Mode::CodexNew), "et.codex.failed"),
@@ -222,6 +218,7 @@ impl Workspace {
             log::info!("app: tab {} forgets Codex {id}", tab.0);
         }
         (session.hooked, session.agent_folder) = (Default::default(), None);
+        session.source = Default::default();
         session.watch = Watch::Ended(std::time::Instant::now());
         let terminal = session.terminal.clone();
         terminal.update(cx, |view, _| view.watch_marks(false));

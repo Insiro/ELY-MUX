@@ -262,10 +262,6 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("et.codex.new", "新建 Codex 会话"),
     ("et.codex.failed", "无法启动 Codex 会话"),
     (
-        "et.codex.untracked",
-        "请打开 设置 › 终端 › 跟踪 Claude 和 Codex 会话：新的 Codex 只能通过该钩子告知其会话",
-    ),
-    (
         "et.claude.unsupported",
         "{shell} 没有 shell 集成，无法启动 Claude 和 Codex；请将 shell 设为 zsh、bash、fish 或 PowerShell",
     ),

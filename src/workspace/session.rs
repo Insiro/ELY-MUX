@@ -266,6 +266,7 @@ impl Workspace {
             codex: None,
             pane,
             hooked: Default::default(),
+            source: Default::default(),
             restored: None,
             agent_folder: None,
             watch: crate::projects::claude::Watch::Off,

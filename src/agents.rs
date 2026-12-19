@@ -14,16 +14,19 @@ use serde_json::Value;
 
 use crate::{projects::claude, term::Launch};
 
+pub mod claude_pid;
 pub mod codex;
+pub mod hook;
 pub mod install;
+pub mod pair;
+pub mod procs;
+pub mod rollouts;
 mod spool;
 #[cfg(test)]
 mod tests;
 
 pub use spool::Spool;
 
-/// The hook both agents run.
-pub const SCRIPT: &str = include_str!("../assets/agent-hooks/ely-hook.sh");
 /// The variables a tab's shell hands its agents.
 pub const PANE: &str = "ELY_PANE";
 pub const SPOOL: &str = "ELY_AGENT_SPOOL";
@@ -110,9 +113,8 @@ pub fn parse(line: &str) -> Option<Started> {
     })
 }
 
-/// The hook's folder, which every variant shares, this variant's spool, the starts heard for tabs not yet seen, and the settings row's word.
+/// This variant's spool, the starts heard for tabs not yet seen, and the settings row's word.
 pub struct Hooks {
-    pub dir: PathBuf,
     spooled: PathBuf,
     spool: Arc<Mutex<Spool>>,
     heard: HashMap<String, Vec<(Started, Instant)>>,
@@ -125,21 +127,17 @@ pub struct Hooks {
 impl Global for Hooks {}
 
 impl Hooks {
-    /// Keeps the hook in the installed app's data folder, which a dev run writes only while it lacks one, and this variant's spool.
+    /// Keeps this variant's spool, and checks the agents' hooks off the main thread.
     pub fn init(cx: &mut App) -> anyhow::Result<()> {
-        let dir = crate::identity::main_data_dir()?.join("agent-hooks");
         let dev = crate::identity::variant() == crate::identity::Variant::Dev;
-        share_script(&dir, dev)?;
         let own = crate::identity::data_dir()?.join("agent-hooks");
         fs::create_dir_all(&own)
             .with_context(|| format!("agents: cannot create {}", own.display()))?;
         let spooled = own.join("spool.ndjson");
         let spool = Spool::at_end(spooled.clone());
         let on = crate::settings::SettingsStore::get(cx).agent_hooks;
-        let former = crate::identity::former::data_dir()?.join("agent-hooks/ely-hook.sh");
-        check(former, dir.join("ely-hook.sh"), on, dev);
+        check(Self::exe()?, on, dev);
         cx.set_global(Self {
-            dir,
             spooled,
             spool: Arc::new(Mutex::new(spool)),
             heard: HashMap::new(),
@@ -149,15 +147,18 @@ impl Hooks {
         Ok(())
     }
 
-    pub fn script(&self) -> PathBuf {
-        self.dir.join("ely-hook.sh")
+    /// The executable the hook runs: this one.
+    pub fn exe() -> anyhow::Result<PathBuf> {
+        // An AppImage runs from a mount that goes when it quits; the image itself stays.
+        if let Some(image) = std::env::var_os("APPIMAGE") {
+            return Ok(PathBuf::from(image));
+        }
+        std::env::current_exe().context("agents: this program's path does not read")
     }
 
-    /// The spool to read while the settings track agents.
+    /// The spool, which a hook from any earlier switch may still write.
     pub fn spool(cx: &App) -> Option<Arc<Mutex<Spool>>> {
-        let on = crate::settings::SettingsStore::get(cx).agent_hooks;
-        on.then(|| cx.try_global::<Self>().map(|hooks| hooks.spool.clone()))
-            .flatten()
+        cx.try_global::<Self>().map(|hooks| hooks.spool.clone())
     }
 
     /// Keeps `started`, in order per tab, until a window takes them.
@@ -192,9 +193,8 @@ pub fn pane(launch: &mut Launch, cx: &App) -> String {
     let pane = claude::new_id();
     launch.env.push((PANE.into(), pane.clone()));
     crate::ide::env(launch, cx);
-    // The spool waits only while the settings track agents.
-    let on = crate::settings::SettingsStore::get(cx).agent_hooks;
-    if let Some(hooks) = cx.try_global::<Hooks>().filter(|_| on) {
+    // Every tab gets the spool, so a hook in place, the switch's or the user's own, names its session.
+    if let Some(hooks) = cx.try_global::<Hooks>() {
         launch
             .env
             .push((SPOOL.into(), hooks.spooled.to_string_lossy().into_owned()));
@@ -202,8 +202,29 @@ pub fn pane(launch: &mut Launch, cx: &App) -> String {
     pane
 }
 
-/// Off the main thread, moves a hook left at `former`'s path to `script`, unless `dev`, which writes no agent's file, then, while `on`, checks that each agent holds it, Codex trusting it; what is wrong is logged.
-fn check(former: PathBuf, script: PathBuf, on: bool, dev: bool) {
+/// Whether `exe` lies where it will not stay: a cargo build's output, the temporary folder, as an AppImage's mount, or macOS's translocation.
+pub fn transient(exe: &Path) -> bool {
+    let names: Vec<&std::ffi::OsStr> = exe.iter().collect();
+    let built = names
+        .windows(2)
+        .any(|pair| pair[0] == "target" && (pair[1] == "release" || pair[1] == "debug"));
+    built
+        || names.iter().any(|name| *name == "AppTranslocation")
+        || exe.starts_with(std::env::temp_dir())
+}
+
+/// While `on`, off the main thread, points any hook of ours at `exe`, unless `dev`, which writes no agent's file, or `exe` will not stay, then checks that each agent holds it, Codex trusting it; what is wrong is logged.
+fn check(exe: PathBuf, on: bool, dev: bool) {
+    if !on {
+        return;
+    }
+    if transient(&exe) {
+        log::info!(
+            "agents: {} will not stay, so the agents' hooks are left as they are",
+            exe.display()
+        );
+        return;
+    }
     std::thread::spawn(move || {
         let places = install::Places::found();
         let mut call = codex::server(places.codex_home.clone());
@@ -212,51 +233,15 @@ fn check(former: PathBuf, script: PathBuf, on: bool, dev: bool) {
             .map_or(0, |time| time.as_secs());
         if dev {
             log::info!("agents: a dev run leaves the agents' files to ELY Mux");
-        } else if let Err(error) = install::moved(&places, &former, &script, now, &mut call) {
+        } else if let Err(error) = install::moved(&places, &exe, now, &mut call) {
             log::warn!("{error:#}");
         }
-        if !on {
-            return;
-        }
-        let wrong = install::verify(&places, &script, &mut call);
+        let wrong = install::verify(&places, &exe, &mut call);
         if wrong.is_empty() {
             log::info!("agents: every agent holds the hook");
         }
         for wrong in wrong {
-            log::warn!("{wrong}; turn Track Claude and Codex sessions off and on again");
+            log::warn!("{wrong}; turn Register Claude and Codex hooks off and on again");
         }
     });
-}
-
-/// Writes the shared hook; a dev run writes it only where none stands, and warns once of one that differs.
-pub fn share_script(dir: &Path, dev: bool) -> anyhow::Result<()> {
-    let path = dir.join("ely-hook.sh");
-    if !dev || fs::symlink_metadata(&path).is_err() {
-        return write_script(dir);
-    }
-    if !fs::read_to_string(&path).is_ok_and(|kept| kept == SCRIPT) {
-        log::warn!(
-            "agents: {} differs from this dev run's hook; ELY Mux keeps it",
-            path.display()
-        );
-    }
-    Ok(())
-}
-
-/// Writes the hook, executable, unless it holds it already.
-pub fn write_script(dir: &Path) -> anyhow::Result<()> {
-    let path = dir.join("ely-hook.sh");
-    fs::create_dir_all(dir).with_context(|| format!("agents: cannot create {}", dir.display()))?;
-    if fs::read_to_string(&path).is_ok_and(|kept| kept == SCRIPT) {
-        return Ok(());
-    }
-    crate::atomic::write(&path, SCRIPT, "agents")?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755))
-            .with_context(|| format!("agents: cannot make {} executable", path.display()))?;
-    }
-    log::info!("agents: wrote {}", path.display());
-    Ok(())
 }

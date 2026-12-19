@@ -23,7 +23,7 @@ mod paint;
 mod paths;
 mod pointer;
 #[cfg(windows)]
-mod procs;
+pub(crate) mod procs;
 mod prompts;
 mod pty;
 mod reports;
@@ -32,6 +32,7 @@ mod screen;
 mod scrollbar;
 pub mod shell;
 mod status;
+pub(crate) mod submit;
 mod tap;
 mod titles;
 #[cfg(unix)]

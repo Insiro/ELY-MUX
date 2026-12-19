@@ -1,9 +1,5 @@
-#[cfg(unix)]
 use std::{
     collections::HashMap,
-    process::{Command, Stdio},
-};
-use std::{
     fs,
     io::Write,
     path::{Path, PathBuf},
@@ -14,18 +10,21 @@ use serde_json::{Value, json};
 use super::{
     Agent, Spool, Started,
     codex::entries,
-    install::{change, command, edit},
+    install::{Places, apply, change, command, edit, ours, verify},
     parse,
-};
-#[cfg(unix)]
-use super::{
-    SCRIPT,
-    install::{Places, apply, moved, verify},
-    write_script,
 };
 
 const PANE: &str = "0b5f8c4e-6b7a-4d2e-9f1a-2c3d4e5f6a7b";
 const ID: &str = "6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b";
+
+/// ELY Mux's executable under `folder`, as each system names it.
+fn exe(folder: &Path) -> PathBuf {
+    folder.join(if cfg!(windows) {
+        "elyterminal.exe"
+    } else {
+        "elyterminal"
+    })
+}
 
 fn folder(name: &str) -> PathBuf {
     let folder =
@@ -43,15 +42,16 @@ fn line(agent: &str, payload: Value) -> String {
 
 #[test]
 fn a_session_start_names_its_tab_s_agent() {
+    let app = if cfg!(windows) { r"C:\p\app" } else { "/p/app" };
     let claude = line(
         "claude",
-        json!({"session_id": ID, "cwd": "/p/app", "hook_event_name": "SessionStart", "source": "clear"}),
+        json!({"session_id": ID, "cwd": app, "hook_event_name": "SessionStart", "source": "clear"}),
     );
     let started = Started {
         pane: PANE.into(),
         agent: Agent::Claude,
         id: ID.into(),
-        cwd: Some("/p/app".into()),
+        cwd: Some(app.into()),
         source: "clear".into(),
     };
     assert_eq!(parse(&claude), Some(started));
@@ -119,67 +119,9 @@ fn the_spool_reads_each_whole_line_once_and_starts_fresh_past_its_size() {
     fs::remove_dir_all(folder).unwrap();
 }
 
-#[cfg(unix)]
-#[test]
-fn the_hook_writes_one_line_and_nothing_without_its_tab() {
-    let folder = folder("hook");
-    write_script(&folder).expect("writes");
-    let script = folder.join("ely-hook.sh");
-    assert_eq!(fs::read_to_string(&script).unwrap(), SCRIPT);
-    let spool = folder.join("spool.ndjson");
-    let run = |env: &[(&str, &str)], agent: &str, input: &str| {
-        let mut child = Command::new(&script)
-            .arg(agent)
-            .env_remove("ELY_PANE")
-            .env_remove("ELY_AGENT_SPOOL")
-            .envs(env.iter().copied())
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .expect("the hook runs");
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(input.as_bytes())
-            .unwrap();
-        let out = child.wait_with_output().unwrap();
-        assert!(out.status.success() && out.stdout.is_empty(), "{out:?}");
-    };
-    let spooled = spool.to_str().unwrap();
-    let payload = format!("{{\n  \"session_id\": \"{ID}\",\n  \"cwd\": \"/p/a b\"\n}}\n");
-    run(&[("ELY_AGENT_SPOOL", spooled)], "claude", &payload);
-    run(
-        &[("ELY_PANE", "$(x)"), ("ELY_AGENT_SPOOL", spooled)],
-        "claude",
-        &payload,
-    );
-    run(
-        &[("ELY_PANE", PANE), ("ELY_AGENT_SPOOL", spooled)],
-        "other",
-        &payload,
-    );
-    assert!(
-        !spool.exists(),
-        "no tab, a strange tab or agent writes nothing"
-    );
-    run(
-        &[("ELY_PANE", PANE), ("ELY_AGENT_SPOOL", spooled)],
-        "codex",
-        &payload,
-    );
-    let text = fs::read_to_string(&spool).unwrap();
-    assert_eq!(text.lines().count(), 1, "{text}");
-    let started = parse(text.trim()).expect("a start");
-    assert_eq!((started.agent, started.id.as_str()), (Agent::Codex, ID));
-    assert_eq!(started.cwd, Some("/p/a b".into()));
-    fs::remove_dir_all(folder).unwrap();
-}
-
 #[test]
 fn the_hook_goes_in_once_beside_others_and_out_alone() {
     let cmd = command(Path::new("/a b/ely-hook.sh"), Agent::Claude).unwrap();
-    assert_eq!(cmd, "'/a b/ely-hook.sh' claude");
     assert!(command(Path::new("/it's/x"), Agent::Codex).is_err());
     let theirs = json!({"hooks": [{"type": "command", "command": "orca-hook"}]});
     let start = json!({"theme": "dark", "hooks": {"Stop": [theirs.clone()], "SessionStart": [theirs.clone()]}, "zz": 1});
@@ -242,8 +184,67 @@ fn a_file_is_backed_up_once_and_written_only_on_a_change() {
     fs::remove_dir_all(folder).unwrap();
 }
 
+#[test]
+fn command_names_the_exe_and_the_word() {
+    #[cfg(unix)]
+    {
+        let exe = Path::new("/A b/elyterminal");
+        assert_eq!(
+            command(exe, Agent::Claude).unwrap(),
+            "'/A b/elyterminal' agent-hook claude"
+        );
+        assert_eq!(
+            command(exe, Agent::Codex).unwrap(),
+            "'/A b/elyterminal' agent-hook codex"
+        );
+    }
+    #[cfg(windows)]
+    {
+        // Claude runs hooks in Git Bash, Codex in PowerShell.
+        let exe = Path::new(r"C:\A b\elyterminal.exe");
+        assert_eq!(
+            command(exe, Agent::Claude).unwrap(),
+            r"'C:\A b\elyterminal.exe' agent-hook claude"
+        );
+        assert_eq!(
+            command(exe, Agent::Codex).unwrap(),
+            r"& 'C:\A b\elyterminal.exe' agent-hook codex | Out-Null",
+            "PowerShell waits on a windowed program only while it reads its output"
+        );
+    }
+}
+
+#[test]
+fn ours_knows_the_script_and_any_ely_mux_exe() {
+    assert!(ours("'/x/ely-hook.sh' claude", Agent::Claude));
+    assert!(!ours("'/x/ely-hook.sh' claude", Agent::Codex));
+    assert!(ours("'/y/elyterminal' agent-hook claude", Agent::Claude));
+    assert!(ours(
+        r"& 'C:\Old\ELYTerminal.exe' agent-hook codex",
+        Agent::Codex
+    ));
+    assert!(ours(
+        r"& 'C:\Old\ELYTerminal.exe' agent-hook codex | Out-Null",
+        Agent::Codex
+    ));
+    assert!(!ours(
+        r"& 'C:\Old\ELYTerminal.exe' agent-hook codex | Out-Null; rm x",
+        Agent::Codex
+    ));
+    assert!(ours(
+        r"'C:\a b\elyterminal.exe' agent-hook claude",
+        Agent::Claude
+    ));
+    assert!(!ours("'/y/other' agent-hook claude", Agent::Claude));
+    assert!(!ours("'/y/elyterminal' agent-hook codex", Agent::Claude));
+    assert!(!ours("orca-hook", Agent::Claude));
+    assert!(!ours(
+        "'/y/elyterminal' agent-hook claude && rm x",
+        Agent::Claude
+    ));
+}
+
 /// Codex's app server as far as trust goes: entries keyed by place in `hooks.json`, a hash of each command.
-#[cfg(unix)]
 struct Fake {
     file: PathBuf,
     trusted: HashMap<String, String>,
@@ -251,7 +252,6 @@ struct Fake {
     down: bool,
 }
 
-#[cfg(unix)]
 impl Fake {
     fn new(file: PathBuf) -> Self {
         let (trusted, calls) = (HashMap::new(), Vec::new());
@@ -297,7 +297,6 @@ impl Fake {
     }
 }
 
-#[cfg(unix)]
 #[test]
 fn apply_edits_each_agent_and_keeps_codex_s_trust_whole() {
     let folder = folder("apply");
@@ -310,8 +309,8 @@ fn apply_edits_each_agent_and_keeps_codex_s_trust_whole() {
         codex: Some(hooks.clone()),
         codex_home: None,
     };
-    let script = folder.join("ely-hook.sh");
-    let ours = format!("'{}' codex", script.display());
+    let script = exe(&folder);
+    let ours = command(&script, Agent::Codex).unwrap();
     let mut fake = Fake::new(hooks.clone());
     apply(&places, &script, true, 1, &mut |m, p| fake.call(m, p)).unwrap();
     assert!(
@@ -357,7 +356,6 @@ fn apply_edits_each_agent_and_keeps_codex_s_trust_whole() {
     fs::remove_dir_all(folder).unwrap();
 }
 
-#[cfg(unix)]
 #[test]
 fn verify_names_a_missing_or_untrusted_hook() {
     let folder = folder("verify");
@@ -367,7 +365,7 @@ fn verify_names_a_missing_or_untrusted_hook() {
         codex: Some(hooks.clone()),
         codex_home: None,
     };
-    let script = folder.join("ely-hook.sh");
+    let script = exe(&folder);
     let mut fake = Fake::new(hooks.clone());
     fs::write(&hooks, "{}").unwrap();
     assert_eq!(
@@ -442,47 +440,4 @@ fn a_new_run_reads_the_spool_from_its_end_and_drops_an_endless_line() {
     fs::remove_dir_all(folder).unwrap();
 }
 
-#[cfg(unix)]
-#[test]
-fn a_hook_under_the_former_name_moves_and_others_stay() {
-    let folder = folder("moved");
-    let (claude, codex) = (folder.join("claude"), folder.join("codex"));
-    fs::create_dir_all(&claude).unwrap();
-    fs::create_dir_all(&codex).unwrap();
-    let hooks = codex.join("hooks.json");
-    let places = Places {
-        claude: Some(claude.join("settings.json")),
-        codex: Some(hooks.clone()),
-        codex_home: None,
-    };
-    let (old, new) = (
-        folder.join("old/ely-hook.sh"),
-        folder.join("new/ely-hook.sh"),
-    );
-    let mut fake = Fake::new(hooks.clone());
-    assert!(!moved(&places, &old, &new, 1, &mut |m, p| fake.call(m, p)).unwrap());
-    apply(&places, &old, true, 1, &mut |m, p| fake.call(m, p)).unwrap();
-    assert!(moved(&places, &old, &new, 2, &mut |m, p| fake.call(m, p)).unwrap());
-    for (path, agent) in [
-        (claude.join("settings.json"), Agent::Claude),
-        (hooks.clone(), Agent::Codex),
-    ] {
-        let text = fs::read_to_string(&path).unwrap();
-        let word = agent.word();
-        assert!(text.contains(&format!("{}' {word}", new.display())));
-        assert!(
-            !text.contains(old.to_str().unwrap()),
-            "{} keeps the old path",
-            path.display()
-        );
-    }
-    let ours = command(&new, Agent::Codex).unwrap();
-    assert!(
-        fake.trusted
-            .values()
-            .any(|hash| *hash == format!("h:{ours}"))
-    );
-    assert!(verify(&places, &new, &mut |m, p| fake.call(m, p)).is_empty());
-    assert!(!moved(&places, &old, &new, 3, &mut |m, p| fake.call(m, p)).unwrap());
-    fs::remove_dir_all(folder).unwrap();
-}
+mod moved;

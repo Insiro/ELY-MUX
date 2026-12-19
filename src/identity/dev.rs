@@ -170,18 +170,4 @@ mod tests {
         let bad = read(Some(std::ffi::OsStr::new("Dev")), true, bundle).unwrap_err();
         assert!(format!("{bad:#}").contains("ELY_MUX_VARIANT"), "{bad:#}");
     }
-
-    #[test]
-    fn a_dev_run_writes_the_shared_hook_only_where_none_stands() {
-        let base = base("hook");
-        let script = base.join("ely-hook.sh");
-        crate::agents::share_script(&base, true).unwrap();
-        assert_eq!(fs::read_to_string(&script).unwrap(), crate::agents::SCRIPT);
-        fs::write(&script, "main's own").unwrap();
-        crate::agents::share_script(&base, true).unwrap();
-        assert_eq!(fs::read_to_string(&script).unwrap(), "main's own");
-        crate::agents::share_script(&base, false).unwrap();
-        assert_eq!(fs::read_to_string(&script).unwrap(), crate::agents::SCRIPT);
-        fs::remove_dir_all(&base).unwrap();
-    }
 }

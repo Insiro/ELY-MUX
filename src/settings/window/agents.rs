@@ -86,8 +86,17 @@ fn row(this: &Entity<SettingsWindow>, cx: &App) -> SettingsRow {
 
 /// Installs the hook, or removes it, off the main thread; the row shows how it went.
 fn change(on: bool, cx: &mut App) {
-    let Some(script) = cx.try_global::<Hooks>().map(Hooks::script) else {
+    if !cx.has_global::<Hooks>() {
         return;
+    }
+    let exe = match Hooks::exe() {
+        Ok(exe) => exe,
+        Err(error) => {
+            log::error!("{error:#}");
+            let trouble = Some(format!("{error:#}"));
+            cx.update_global::<Hooks, _>(|hooks, _| hooks.trouble = trouble);
+            return;
+        }
     };
     cx.update_global::<Hooks, _>(|hooks, _| (hooks.busy, hooks.trouble) = (true, None));
     log::info!("agents: the hook goes {}", if on { "in" } else { "out" });
@@ -95,10 +104,10 @@ fn change(on: bool, cx: &mut App) {
         let now = u64::try_from(time::now()).unwrap_or_default();
         let places = Places::found();
         let mut call = codex::server(places.codex_home.clone());
-        let done = apply(&places, &script, on, now, &mut call);
+        let done = apply(&places, &exe, on, now, &mut call);
         // A part that went in comes out again, so a failed install leaves no file holding the hook.
         match done {
-            Err(error) if on => match apply(&places, &script, false, now, &mut call) {
+            Err(error) if on => match apply(&places, &exe, false, now, &mut call) {
                 Ok(()) => Err(error.context("agents: the hook is taken out again")),
                 Err(undo) => Err(error.context(format!("{undo:#}"))),
             },

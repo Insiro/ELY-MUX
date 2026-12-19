@@ -1,12 +1,11 @@
 //! An agent's arguments as a restart reads and carries them.
 
-use std::path::Path;
-
-use crate::{agents::Agent, sessions::Job};
+use crate::{
+    agents::{Agent, procs::agent_in},
+    sessions::Job,
+};
 
 /// The programs that run an agent's script.
-const RUNTIMES: [&str; 2] = ["node", "bun"];
-
 /// How a restart reads an agent's arguments, as its `--help` lists them: a word no flag owns is a prompt, which goes.
 pub(in crate::workspace) struct Cut {
     /// Flags that name a session or start another, which go alone.
@@ -152,34 +151,12 @@ pub(in crate::workspace) const CODEX: Cut = Cut {
     dangerous: &["--dangerously-bypass-approvals-and-sandbox", "--yolo"],
 };
 
-/// Whether `arg` names a program called `name`.
-pub(super) fn named(arg: &str, name: &str) -> bool {
-    Path::new(arg).file_name().is_some_and(|file| file == name)
-}
-
-/// Where `agent`'s own arguments start in a job's: past its program, run itself or by node or bun.
-pub(in crate::workspace) fn agent_at(args: &[String], agent: Agent) -> Option<usize> {
-    match args {
-        [first, ..] if named(first, agent.word()) => Some(1),
-        [first, second, ..]
-            if RUNTIMES.iter().any(|runtime| named(first, runtime))
-                && named(second, agent.word()) =>
-        {
-            Some(2)
-        }
-        _ => None,
-    }
-}
-
 /// What a shell runs: idle while it reads, else its job's agent, another program, or none a group shows.
 pub(in crate::workspace) fn job_of(busy: bool, job: Option<&(i32, Vec<String>)>) -> Job {
     match job {
         None if busy => Job::Hidden,
         None => Job::Idle,
-        Some((_, args)) => [Agent::Claude, Agent::Codex]
-            .into_iter()
-            .find(|agent| agent_at(args, *agent).is_some())
-            .map_or(Job::Other, Job::Agent),
+        Some((_, args)) => agent_in(args).map_or(Job::Other, Job::Agent),
     }
 }
 
