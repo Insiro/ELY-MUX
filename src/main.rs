@@ -50,6 +50,8 @@ fn main() {
         env_logger::Env::default().default_filter_or("elyterminal=info,ely_gpui_component=info"),
     )
     .init();
+    #[cfg(unix)]
+    elyterminal::fds::raise();
     if let Err(error) = elyterminal::identity::init() {
         log::error!("{error:#}");
         std::process::exit(1);

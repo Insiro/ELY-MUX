@@ -48,3 +48,37 @@ fn a_terminal_holds_two_copies_of_its_master() {
     let _ran = spawn(&launch, (20, 4), (8, 16), config(&Settings::default())).expect("cat starts");
     assert_eq!(masters() - before, 2);
 }
+
+#[test]
+fn a_shell_keeps_the_open_files_limit_the_app_started_with() {
+    if !alone("a_shell_keeps_the_open_files_limit_the_app_started_with") {
+        return;
+    }
+    let limits = || {
+        let mut limits = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        // SAFETY: `limits` outlives the call.
+        assert_eq!(
+            unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limits) },
+            0
+        );
+        limits
+    };
+    let low = libc::rlimit {
+        rlim_cur: 200,
+        ..limits()
+    };
+    // SAFETY: this process runs this test alone.
+    assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &low) }, 0);
+    let limit = || super::tests::run("ulimit -n", (40, 4)).text;
+    assert_eq!(limit(), "200", "nothing raised yet");
+    crate::fds::raise();
+    let raised = limits().rlim_cur;
+    assert!(raised > 200, "{raised}");
+    assert_eq!(limit(), "200");
+    crate::fds::raise();
+    assert_eq!(limits().rlim_cur, raised);
+    assert_eq!(limit(), "200", "a second raise keeps the first's");
+}

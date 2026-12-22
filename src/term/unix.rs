@@ -95,6 +95,7 @@ pub(crate) fn spawn(
     command.envs(env);
     super::scrub_env(&mut command);
     let folder = CString::new(cwd.as_os_str().as_bytes())?;
+    let limits = crate::fds::started();
     let (master_fd, slave_fd) = (master.as_raw_fd(), slave.as_raw_fd());
     // SAFETY: the hook calls only async-signal-safe libc functions.
     unsafe {
@@ -103,6 +104,11 @@ pub(crate) fn spawn(
                 return Err(io::Error::last_os_error());
             }
             if libc::ioctl(slave_fd, libc::TIOCSCTTY as _, 0) == -1 {
+                return Err(io::Error::last_os_error());
+            }
+            if let Some(limits) = limits
+                && libc::setrlimit(libc::RLIMIT_NOFILE, &limits) == -1
+            {
                 return Err(io::Error::last_os_error());
             }
             libc::close(slave_fd);
