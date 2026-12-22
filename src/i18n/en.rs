@@ -378,6 +378,7 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("et.tip.show_panel", "Show Git and Files"),
     ("et.panel.git", "Git"),
     ("et.panel.files", "Files"),
+    ("et.panel.refresh", "Refresh Git and Files"),
     ("et.files.open", "Open"),
     ("et.files.new_session", "New session here"),
     ("et.files.choose_folder", "Choose folder for a new session…"),

@@ -1,11 +1,11 @@
 use ely_gpui_component::{
-    buttons::{Button, ButtonVariant, SegmentedControl},
+    buttons::{Button, ButtonVariant, IconButton, SegmentedControl},
     i18n::text,
     layout::Collapsible,
     primitives::IconName,
     theme::ControlSize,
 };
-use gpui::{App, Context, Focusable, ParentElement, Styled, Window, div};
+use gpui::{App, Context, Div, Focusable, ParentElement, Styled, Window, div};
 
 use super::Workspace;
 use crate::{
@@ -30,7 +30,35 @@ impl Workspace {
         panel_shows(&self.selected, SettingsStore::get(cx).show_panel)
     }
 
-    pub(super) fn panel_tabs(&self, cx: &Context<Self>) -> SegmentedControl {
+    /// The switch in the middle, and at the end the button that reads both tabs again.
+    pub(super) fn panel_switch(&self, cx: &Context<Self>) -> Div {
+        let workspace = cx.entity();
+        // Fetch, just below, wears the two arrows.
+        let refresh = IconButton::new("panel-refresh", IconName::RotateCw)
+            .variant(ButtonVariant::Ghost)
+            .size(ControlSize::Sm)
+            .tooltip(text(cx, "et.panel.refresh", &[]))
+            .on_click(move |_, _, cx| workspace.update(cx, |this, cx| this.refresh_panel(cx)));
+        div()
+            .flex()
+            .items_center()
+            .px_2()
+            .pt_2()
+            .child(div().flex_1())
+            .child(self.panel_tabs(cx))
+            .child(div().flex_1().flex().justify_end().pl_1().child(refresh))
+    }
+
+    /// Reads Git and Files again, and the worktrees of the selected home's project.
+    fn refresh_panel(&mut self, cx: &mut Context<Self>) {
+        self.git.update(cx, |git, cx| git.refresh(cx));
+        self.files.update(cx, |files, cx| files.refresh(cx));
+        if let Home::Tree { project, .. } = self.selected.clone() {
+            self.refresh_folder(&project, cx);
+        }
+    }
+
+    fn panel_tabs(&self, cx: &Context<Self>) -> SegmentedControl {
         let chosen = TABS
             .iter()
             .find(|(_, _, tab)| *tab == self.tab)

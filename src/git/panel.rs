@@ -78,6 +78,24 @@ fn listed(repo: &Repo, section: ChangeSection) -> &[Change] {
     }
 }
 
+/// What git says of `folder` now; none outside any repository.
+pub(super) fn load(folder: &Path, count: usize) -> anyhow::Result<Option<Read>> {
+    let Some(mut repo) = super::repo(folder)? else {
+        return Ok(None);
+    };
+    (repo.parent, repo.merging) = super::head_state(&repo.top)?;
+    if repo.commit.is_some() {
+        repo.pushed = super::pushed(&repo.top)?;
+    }
+    // Git refuses a log before the first commit.
+    let commits = match repo.commit {
+        Some(_) => super::log(&repo.top, count)?,
+        None => Vec::new(),
+    };
+    let graph = super::graph(&commits);
+    Ok(Some((repo, commits, graph)))
+}
+
 /// The Git panel: the shown folder's repository, its changes, a commit, recent commits and diffs.
 pub struct GitPanel {
     folder: PathBuf,
@@ -241,6 +259,12 @@ impl GitPanel {
         self.read(cx);
     }
 
+    /// Reads the shown folder again as the user asks; what is typed and open stays.
+    pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        log::info!("git panel: reads {} again", self.folder.display());
+        self.read(cx);
+    }
+
     /// Whether the repository shown is the one at `top`.
     fn shows_top(&self, top: &Path) -> bool {
         // A cd inside the work tree keeps it shown while the new folder reads.
@@ -275,22 +299,7 @@ impl GitPanel {
     /// Reads the repository and its recent commits, off the main thread.
     fn read(&mut self, cx: &mut Context<Self>) {
         let (folder, count) = (self.folder.clone(), self.count);
-        let read = cx.background_spawn(async move {
-            let Some(mut repo) = super::repo(&folder)? else {
-                return Ok(None);
-            };
-            (repo.parent, repo.merging) = super::head_state(&repo.top)?;
-            if repo.commit.is_some() {
-                repo.pushed = super::pushed(&repo.top)?;
-            }
-            // Git refuses a log before the first commit.
-            let commits = match repo.commit {
-                Some(_) => super::log(&repo.top, count)?,
-                None => Vec::new(),
-            };
-            let graph = super::graph(&commits);
-            anyhow::Ok(Some((repo, commits, graph)))
-        });
+        let read = cx.background_spawn(async move { load(&folder, count) });
         self.reading = cx.spawn(async move |panel, cx| {
             let read = read.await;
             panel.update(cx, |panel, cx| panel.store(read, cx)).ok();
