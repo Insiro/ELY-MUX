@@ -357,6 +357,7 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("et.tip.show_panel", "显示 Git 和文件"),
     ("et.panel.git", "Git"),
     ("et.panel.files", "文件"),
+    ("et.panel.refresh", "刷新 Git 和文件"),
     ("et.files.open", "打开"),
     ("et.files.new_session", "在此新建会话"),
     ("et.files.choose_folder", "选择文件夹新建会话…"),

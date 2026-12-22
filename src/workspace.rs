@@ -370,7 +370,7 @@ impl Render for Workspace {
         }
         if self.panel_shown(cx) {
             let tab = self.tab;
-            let switch = self.panel_tabs(cx);
+            let switch = self.panel_switch(cx);
             let quiet = self
                 .current()
                 .and_then(|tab| tab.term())
@@ -400,7 +400,7 @@ impl Render for Workspace {
                             .flex()
                             .flex_col()
                             // Below the title bar, clear of Windows' caption buttons.
-                            .child(div().flex().justify_center().px_2().pt_2().child(switch))
+                            .child(switch)
                             .child(div().flex_none().child(self.folder_actions(cx)))
                             .children(quiet.then(caption))
                             .child(

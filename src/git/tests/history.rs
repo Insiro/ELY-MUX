@@ -45,3 +45,17 @@ fn a_commit_a_remote_branch_holds_reads_as_pushed() {
     );
     assert_eq!(split_message("one"), ("one".into(), String::new()));
 }
+
+#[test]
+fn a_plain_folder_reads_as_a_repository_once_git_init_ran() {
+    let root = folder("hist-init");
+    write(&root, "a.txt", "one");
+    assert!(panel::load(&root, 50).unwrap().is_none());
+    assert_eq!(worktrees(&root).unwrap(), None);
+    prepare(&root, &["init", "-q", "-b", "main"]);
+    let (repo, commits, _) = panel::load(&root, 50).unwrap().expect("a repository");
+    assert_eq!(repo.branch.as_deref(), Some("main"));
+    assert_eq!(repo.untracked, [change("a.txt", GitStatus::Untracked)]);
+    assert!(commits.is_empty(), "no commit yet");
+    assert_eq!(worktrees(&root).unwrap().expect("worktrees").len(), 1);
+}
