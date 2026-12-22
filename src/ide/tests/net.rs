@@ -217,7 +217,7 @@ fn fragments_gather_by_the_rules() {
 #[test]
 fn a_send_never_waits_on_a_client_that_reads_nothing() {
     let (near, _far) = pair();
-    let peer = Peer::new(1, near, Duration::from_secs(10)).expect("a writer");
+    let peer = Peer::new(1, near.into(), Duration::from_secs(10)).expect("a writer");
     let big = json!({"text": "x".repeat(1 << 20)});
     let started = Instant::now();
     // Far past what the socket's buffers hold, which a write in place would wait 10 s on.

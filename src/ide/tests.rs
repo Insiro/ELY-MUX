@@ -244,8 +244,9 @@ fn proposal(tab: &str) -> mcp::Proposal {
 #[test]
 fn diffs_answer_accept_reject_close_and_a_client_gone() {
     let (near, mut far) = net::pair();
+    let near = std::sync::Arc::new(near);
     let wait = std::time::Duration::from_secs(5);
-    let peer = server::Peer::new(1, near.try_clone().expect("a clone"), wait).expect("a writer");
+    let peer = server::Peer::new(1, near.clone(), wait).expect("a writer");
     let other = server::Peer::new(2, near, wait).expect("a writer");
     let mut diffs = Diffs::default();
     let (first, none) = diffs.add(peer.clone(), json!(1), &proposal("a"));

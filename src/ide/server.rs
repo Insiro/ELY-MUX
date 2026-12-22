@@ -59,7 +59,7 @@ pub struct Peer {
 
 impl Peer {
     /// A writer thread on `stream`, which shuts the stream once a write fails or outlasts `wait`.
-    pub fn new(id: u64, stream: TcpStream, wait: Duration) -> io::Result<Self> {
+    pub fn new(id: u64, stream: Arc<TcpStream>, wait: Duration) -> io::Result<Self> {
         stream.set_write_timeout(Some(wait))?;
         let (out, queue) = mpsc::channel();
         std::thread::Builder::new()
@@ -84,9 +84,9 @@ impl Peer {
     }
 }
 
-fn write(id: u64, mut stream: TcpStream, queue: &mpsc::Receiver<Out>) {
+fn write(id: u64, stream: Arc<TcpStream>, queue: &mpsc::Receiver<Out>) {
     while let Ok(Out::Frame(frame)) = queue.recv() {
-        if let Err(error) = stream.write_all(&frame) {
+        if let Err(error) = (&*stream).write_all(&frame) {
             log::warn!("ide: client {id}'s write failed: {error}");
             break;
         }
@@ -113,10 +113,10 @@ impl Drop for Server {
     }
 }
 
-/// A client's stream, kept so a stop can end it, and when it was last heard.
+/// A client's stream, one descriptor its threads share, kept so a stop can end it, and when it was last heard.
 struct Held {
     id: u64,
-    stream: TcpStream,
+    stream: Arc<TcpStream>,
     peer: Option<Peer>,
     heard: Arc<AtomicU64>,
 }
@@ -225,14 +225,10 @@ fn ping(shared: &Shared) {
 
 /// Takes `stream` into the handshake, unless as many wait already.
 fn admit(id: u64, stream: TcpStream, shared: &Arc<Shared>) {
-    let kept = (|| {
-        stream.set_nonblocking(false)?;
-        stream.try_clone()
-    })();
-    let kept = match kept {
-        Ok(kept) => kept,
-        Err(error) => return log::warn!("ide: connection {id} failed: {error}"),
-    };
+    if let Err(error) = stream.set_nonblocking(false) {
+        return log::warn!("ide: connection {id} failed: {error}");
+    }
+    let stream = Arc::new(stream);
     {
         let mut shaking = locked(&shared.shaking);
         if shaking.len() >= shared.limits.shaking {
@@ -245,7 +241,7 @@ fn admit(id: u64, stream: TcpStream, shared: &Arc<Shared>) {
         }
         shaking.push(Held {
             id,
-            stream: kept,
+            stream: stream.clone(),
             peer: None,
             heard: Arc::default(),
         });
@@ -264,7 +260,7 @@ fn admit(id: u64, stream: TcpStream, shared: &Arc<Shared>) {
 }
 
 /// The handshake; whether it opened the connection.
-fn shake(id: u64, stream: &mut TcpStream, shared: &Shared) -> io::Result<bool> {
+fn shake(id: u64, mut stream: &TcpStream, shared: &Shared) -> io::Result<bool> {
     let deadline = Instant::now() + shared.limits.handshake;
     let request = ws::read_request(stream, deadline)?;
     let refused = match ws::answer(&request, &shared.token) {
@@ -289,9 +285,9 @@ fn shake(id: u64, stream: &mut TcpStream, shared: &Shared) -> io::Result<bool> {
     Ok(true)
 }
 
-fn serve(id: u64, mut stream: TcpStream, shared: &Shared) {
+fn serve(id: u64, stream: Arc<TcpStream>, shared: &Shared) {
     stream.set_write_timeout(Some(shared.limits.write)).ok();
-    let shook = shake(id, &mut stream, shared);
+    let shook = shake(id, &stream, shared);
     // A stop that drained the handshakes leaves none to take.
     let held = {
         let mut shaking = locked(&shared.shaking);
@@ -305,11 +301,10 @@ fn serve(id: u64, mut stream: TcpStream, shared: &Shared) {
         let _ = stream.shutdown(Shutdown::Both);
         return;
     };
-    let peer =
-        match (held.stream.try_clone()).and_then(|out| Peer::new(id, out, shared.limits.write)) {
-            Ok(peer) => peer,
-            Err(error) => return log::warn!("ide: client {id}'s writer did not start: {error}"),
-        };
+    let peer = match Peer::new(id, stream.clone(), shared.limits.write) {
+        Ok(peer) => peer,
+        Err(error) => return log::warn!("ide: client {id}'s writer did not start: {error}"),
+    };
     let heard = Arc::new(AtomicU64::new(shared.now()));
     {
         // Under the lock the stop drains, so a client is ended by it or never kept.
@@ -331,7 +326,7 @@ fn serve(id: u64, mut stream: TcpStream, shared: &Shared) {
         });
     }
     log::info!("ide: client {id} connected");
-    let ended = read(&peer, &mut stream, &heard, shared);
+    let ended = read(&peer, &stream, &heard, shared);
     log::info!("ide: client {id} disconnected: {ended}");
     let _ = peer.out.send(Out::Shut);
     locked(&shared.peers).retain(|kept| kept.id != id);
@@ -339,10 +334,10 @@ fn serve(id: u64, mut stream: TcpStream, shared: &Shared) {
 }
 
 /// Reads frames until the client ends; why it ended.
-fn read(peer: &Peer, stream: &mut TcpStream, heard: &AtomicU64, shared: &Shared) -> String {
+fn read(peer: &Peer, mut stream: &TcpStream, heard: &AtomicU64, shared: &Shared) -> String {
     let mut gather = Gather::default();
     loop {
-        let frame = match ws::read_frame(stream, gather.room(MOST)) {
+        let frame = match ws::read_frame(&mut stream, gather.room(MOST)) {
             Ok(frame) => frame,
             Err(Fault::Io(error)) => break error.to_string(),
             Err(Fault::Rule(code, why)) => {
