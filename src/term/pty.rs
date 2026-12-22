@@ -95,7 +95,7 @@ pub struct Pty {
     pub(super) wake: Arc<Wake>,
     notifier: Notifier,
     #[cfg(unix)]
-    master: std::fs::File,
+    master: Arc<std::fs::File>,
 }
 
 /// What a pty reports, in order.
@@ -177,6 +177,7 @@ pub fn spawn(
     #[cfg(unix)]
     let master = raw
         .master()
+        .map(Arc::new)
         .map_err(|error| anyhow::anyhow!("pty {pid}: no copy of the master: {error}"))?;
     log::info!(
         "pty {pid}: started {:?} in {}",
@@ -199,9 +200,7 @@ pub fn spawn(
     );
     let tapped = Tapped::new(raw, sender, pid, wake.clone());
     #[cfg(unix)]
-    let tapped = tapped.holding(master.try_clone().map_err(|error| {
-        anyhow::anyhow!("pty {pid}: no copy of the master for the tap: {error}")
-    })?);
+    let tapped = tapped.holding(master.clone());
     let event_loop = EventLoop::new(term.clone(), listener, tapped, true, false)?;
     let notifier = Notifier(event_loop.channel());
     event_loop.spawn();
@@ -434,6 +433,8 @@ pub fn fit(columns: usize, lines: usize, cell: (u16, u16)) -> WindowSize {
     }
 }
 
+#[cfg(all(test, unix))]
+mod fds;
 #[cfg(all(test, unix))]
 mod resets;
 #[cfg(all(test, unix))]

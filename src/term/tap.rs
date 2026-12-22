@@ -26,9 +26,9 @@ pub(super) const TURN: usize = u16::MAX as usize;
 
 /// A pty whose reader shows each byte to its scanners before the parser.
 pub(crate) struct Tapped<P> {
-    /// The master's copy, naming the foreground group; drops before `inner`.
+    /// The view's copy of the master, naming the foreground group; drops before `inner`.
     #[cfg(unix)]
-    master: Option<std::fs::File>,
+    master: Option<Arc<std::fs::File>>,
     pub inner: P,
     scanner: Osc,
     modes: Modes,
@@ -76,7 +76,7 @@ impl<P> Tapped<P> {
 
     /// Names, by `master`, the process group each report comes from.
     #[cfg(unix)]
-    pub fn holding(mut self, master: std::fs::File) -> Self {
+    pub fn holding(mut self, master: Arc<std::fs::File>) -> Self {
         self.master = Some(master);
         self
     }
@@ -130,7 +130,7 @@ impl<P: EventedReadWrite> Tapped<P> {
         let rewriter = &mut self.prompts;
         #[cfg(unix)]
         let (holder, prompts) = (
-            || holder(self.master.as_ref(), pid),
+            || holder(self.master.as_deref(), pid),
             |group: Option<i32>, click| group.is_some_and(|group| prompts(group, click, pid)),
         );
         #[cfg(windows)]
