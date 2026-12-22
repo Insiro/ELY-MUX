@@ -261,10 +261,17 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let Some(terminal) = (self.index(id))
+            .and_then(|at| self.tabs[at].term())
+            .map(|session| session.terminal.entity_id())
+        else {
+            return;
+        };
         cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(START).await;
             let _ = this.update_in(cx, |this, window, cx| {
-                let Some(index) = this.index(id) else {
+                // One that slept and woke meanwhile runs another program, timed on its own.
+                let Some(index) = this.holding(terminal) else {
                     return;
                 };
                 let Some(session) = this.tabs[index].term() else {

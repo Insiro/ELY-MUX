@@ -281,4 +281,46 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ),
     ("et.profile.failed", "Profile could not start"),
     ("et.session.failed", "Session could not start"),
+    ("et.sleep.sleep", "Sleep"),
+    ("et.sleep.home_title", "Put {name} to sleep?"),
+    ("et.sleep.tab_title", "Put the tab to sleep?"),
+    (
+        "et.sleep.working",
+        "Agents working or waiting on you: {count}. They stop now, and each resumes its conversation as its tab is opened.",
+    ),
+    (
+        "et.sleep.commands",
+        "Shells running a command: {count}. The commands end and do not start again.",
+    ),
+    (
+        "et.sleep.unknown",
+        "Agents whose session is not known: {count}. They end and cannot be resumed from here.",
+    ),
+    (
+        "et.sleep.diffs",
+        "Changes Claude Code proposes: {count}. They are rejected.",
+    ),
+    (
+        "et.sleep.edited",
+        "Documents with unsaved edits: {count}. They stay open as they are.",
+    ),
+    (
+        "et.sleep.awake",
+        "Terminals that cannot sleep: {count}. They stay as they are and run on.",
+    ),
+    ("et.sleep.awaited", "Starting"),
+    ("et.sleep.awaited_hint", "Its last program is still ending."),
+    ("et.sleep.failed", "Some tabs did not sleep and still run"),
+    ("et.sleep.restarting", "its agent is restarting"),
+    (
+        "et.sleep.no_resume",
+        "its program could not start its agent again",
+    ),
+    (
+        "et.sleep.unkept",
+        "workspace.json cannot keep it; the log says why",
+    ),
+    ("et.reveal.finder", "Reveal in Finder"),
+    ("et.reveal.explorer", "Reveal in File Explorer"),
+    ("et.reveal.manager", "Reveal in file manager"),
 ];

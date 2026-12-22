@@ -217,6 +217,8 @@ impl Workspace {
             self.asking = None;
         }
         let tab = self.tabs.remove(index);
+        self.leaving.remove(&id);
+        self.unask_sleep();
         // A diff closed is rejected, and the tab or start screen it covered shows again.
         let (back, from_start) = match &tab.body {
             Body::Diff(diff) => {
@@ -244,10 +246,11 @@ impl Workspace {
         }
         self.dirty(cx);
         let next = back.or_else(|| neighbor(&strip, id));
-        // An agent that restarts takes this place in a moment, so no tab wakes for it.
-        let respawns = tab.term().is_some_and(|session| session.restarting)
-            && (next.and_then(|next| self.index(next))).is_some_and(|at| self.tabs[at].asleep());
-        let screen = (current, from_start || respawns);
+        // A tab asleep starts only as the user opens it, so the start screen stands over it.
+        let screen = (
+            current,
+            from_start || next.is_some_and(|next| self.sleeps(next)),
+        );
         match self.shown.closes(&home, id, next, screen) {
             Closed::Shows(next) if current => return self.show(next, window, cx),
             Closed::Starts if current => return self.show_none(window, cx),

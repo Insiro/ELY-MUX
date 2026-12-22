@@ -21,7 +21,7 @@ use crate::{sessions, settings::SettingsStore};
 mod kept;
 mod listing;
 mod marks;
-mod menu;
+pub(crate) mod menu;
 mod moves;
 
 pub use kept::Toggled;

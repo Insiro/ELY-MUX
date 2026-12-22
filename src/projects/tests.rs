@@ -49,6 +49,7 @@ pub(super) fn state(claude: Option<&str>) -> State {
                 path: "/p/app-feat".into(),
                 shown: 0,
                 tabs: vec![tab(claude)],
+                slept: false,
             }],
             group: None,
             parent: None,
@@ -455,4 +456,23 @@ fn a_relative_panel_path_is_corrupt() {
     bad.panels[0].open = vec!["src".into()];
     let text = serde_json::to_string(&bad).expect("serializes");
     corrupt("ws-panel-relative", &text);
+}
+
+#[test]
+fn a_home_put_to_sleep_round_trips_and_an_older_file_has_none() {
+    let old = json(|_| {});
+    assert!(!old.contains("slept"), "none asleep writes none: {old}");
+    assert_eq!(
+        serde_json::from_str::<State>(&old).expect("loads"),
+        state(None)
+    );
+    let mut saved = state(None);
+    saved.projects[0].spaces[0].slept = true;
+    saved.others.slept = true;
+    let text = serde_json::to_string(&saved).expect("encodes");
+    assert_eq!(text.matches(r#""slept":true"#).count(), 2, "{text}");
+    assert_eq!(
+        serde_json::from_str::<State>(&text).expect("decodes"),
+        saved
+    );
 }

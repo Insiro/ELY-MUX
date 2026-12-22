@@ -53,7 +53,7 @@ fn alive(pid: u32) -> bool {
 }
 
 /// Waits up to `limit` for `pids` to end; the ones still running.
-fn wait_gone(mut pids: Vec<u32>, limit: Duration) -> Vec<u32> {
+pub(super) fn wait_gone(mut pids: Vec<u32>, limit: Duration) -> Vec<u32> {
     let deadline = Instant::now() + limit;
     loop {
         pids.retain(|pid| alive(*pid));

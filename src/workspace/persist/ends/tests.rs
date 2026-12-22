@@ -54,7 +54,7 @@ fn ended_tabs_go_back_in_their_places_within_the_grace() {
     let ended = [end(now, 1, true, "2"), end(now, 1, true, "3")];
     let merged = merged(live, &ended);
     assert_eq!(names(&merged), ["o*", "1", "2*", "3", "4"]);
-    let saved = state(&[], merged, &HashMap::new(), &Home::Others);
+    let saved = state(&[], merged, &HashMap::new(), &Home::Others, |_| false);
     assert_eq!(saved.others.tabs, vec![tab("o")]);
 }
 

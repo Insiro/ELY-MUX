@@ -16,6 +16,7 @@ use super::{
 };
 use crate::{
     docs::{DocEvent, Document, Place, kind::Kind},
+    files,
     projects::{Home, TabId},
 };
 
@@ -144,14 +145,25 @@ impl Workspace {
         let id = TabId(self.next_tab);
         self.next_tab += 1;
         log::info!("app: tab {} opens {} in {home:?}", id.0, path.display());
-        let doc = cx.new(|cx| Document::new(path, Place::Tab, false, window, cx));
-        self.follow_links(&doc, window, cx);
+        let doc = self.doc(path, window, cx);
         self.tabs.push(Tab {
             id,
             home,
             body: Body::Doc(doc),
         });
         id
+    }
+
+    /// A document of `path` for a tab, its links followed, unread until shown.
+    pub(super) fn doc(
+        &self,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<Document> {
+        let doc = cx.new(|cx| Document::new(path, Place::Tab, false, window, cx));
+        self.follow_links(&doc, window, cx);
+        doc
     }
 
     /// A link in `doc` to another file opens it as a tab; a change, a file gone among them, draws the strip again.
@@ -172,6 +184,7 @@ impl Workspace {
 /// A document tab's ⋯ menu.
 pub fn menu(workspace: &Entity<Workspace>, id: TabId, doc: &Document, cx: &App) -> Menu {
     let path = doc.path().to_path_buf();
+    let shows = files::menu::reveal(&path, cx);
     let (copy, system, browser) = (path.clone(), path.clone(), path);
     let (close, moved) = (workspace.clone(), workspace.clone());
     let mut menu = Menu::new()
@@ -186,6 +199,7 @@ pub fn menu(workspace: &Entity<Workspace>, id: TabId, doc: &Document, cx: &App) 
                     None => log::error!("app: {} is no UTF-8 to copy", copy.display()),
                 }),
         )
+        .item(shows)
         .item(
             MenuItem::new(text(cx, "et.doc.open_system", &[]))
                 .icon(IconName::ExternalLink)

@@ -263,4 +263,40 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ),
     ("et.profile.failed", "配置文件无法启动"),
     ("et.session.failed", "会话无法启动"),
+    ("et.sleep.sleep", "休眠"),
+    ("et.sleep.home_title", "让 {name} 休眠？"),
+    ("et.sleep.tab_title", "让此标签页休眠？"),
+    (
+        "et.sleep.working",
+        "正在工作或等待你的代理：{count}。它们现在停止，打开各自的标签页时继续原来的对话。",
+    ),
+    (
+        "et.sleep.commands",
+        "正在运行命令的 shell：{count}。命令会结束，且不会重新开始。",
+    ),
+    (
+        "et.sleep.unknown",
+        "会话未知的代理：{count}。它们会结束，无法从这里继续。",
+    ),
+    (
+        "et.sleep.diffs",
+        "Claude Code 提议的修改：{count}。它们会被拒绝。",
+    ),
+    (
+        "et.sleep.edited",
+        "有未保存编辑的文档：{count}。它们保持打开，不受影响。",
+    ),
+    (
+        "et.sleep.awake",
+        "无法休眠的终端：{count}。它们保持原样，继续运行。",
+    ),
+    ("et.sleep.awaited", "正在启动"),
+    ("et.sleep.awaited_hint", "它上一个程序仍在结束。"),
+    ("et.sleep.failed", "部分标签页未休眠，仍在运行"),
+    ("et.sleep.restarting", "其代理正在重启"),
+    ("et.sleep.no_resume", "其程序无法再次启动代理"),
+    ("et.sleep.unkept", "workspace.json 无法保存它，原因见日志"),
+    ("et.reveal.finder", "在访达中显示"),
+    ("et.reveal.explorer", "在文件资源管理器中显示"),
+    ("et.reveal.manager", "在文件管理器中显示"),
 ];

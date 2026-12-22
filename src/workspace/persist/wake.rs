@@ -1,6 +1,6 @@
 //! Each home's saved tabs brought back asleep as it is selected, and one started as it is first shown.
 
-use std::{collections::HashSet, path::Path};
+use std::{collections::HashSet, path::Path, time::Duration};
 
 use ely_gpui_component::{buttons::Button, feedback::EmptyState, i18n::text, primitives::IconName};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div};
@@ -17,9 +17,14 @@ use crate::{
     workspace::{
         parked::show_again,
         projects::notice,
+        sleep::Leaving,
         tabs::{Body, Tab},
+        worktrees::wait_gone,
     },
 };
+
+/// How long a tab's start waits for the programs its sleep ended.
+const ENDS: Duration = Duration::from_secs(5);
 
 /// The agent `saved` starts, and how: Claude as its transcript stands now, Codex resumed.
 fn agent(saved: &SavedTerm) -> Option<(String, Mode)> {
@@ -84,8 +89,9 @@ impl Workspace {
         let shown = woken.iter().find(|(at, _)| *at == asleep.shown);
         if let Some(&(_, last)) = shown.or(woken.first()) {
             let with = SettingsStore::get(cx).open_with;
-            log::info!("workspace: {home:?} opens with {with:?}");
-            self.shown.opens(home, last, with);
+            let slept = if asleep.slept { ", asleep" } else { "" };
+            log::info!("workspace: {home:?} opens with {with:?}{slept}");
+            self.shown.opens(home, last, with, asleep.slept);
         }
     }
 
@@ -124,6 +130,9 @@ impl Workspace {
             return;
         };
         let saved = (**saved).clone();
+        if self.awaits(self.tabs[at].id, window, cx) {
+            return;
+        }
         let start = saved.folder.clone().map_or(Start::Home, Start::In);
         let program = (saved.shell.as_str(), saved.args.clone());
         let mut session = match self.session(program, start, agent(&saved), window, cx) {
@@ -148,7 +157,40 @@ impl Workspace {
         self.dirty(cx);
     }
 
-    /// What shows for tab `id` asleep in view: a word that it did not start, and a button that starts it.
+    /// Whether tab `id`'s start waits for the programs its sleep ended, so no agent resumes a session still held; once they went, or after `ENDS`, it starts if it still shows.
+    fn awaits(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let pids = match self.leaving.remove(&id) {
+            None => return false,
+            Some(Leaving::Awaited) => {
+                self.leaving.insert(id, Leaving::Awaited);
+                return true;
+            }
+            Some(Leaving::Ending(pids)) => wait_gone(pids, Duration::ZERO),
+        };
+        if pids.is_empty() {
+            return false;
+        }
+        log::info!("app: tab {} starts once {pids:?} ended", id.0);
+        self.leaving.insert(id, Leaving::Awaited);
+        cx.spawn_in(window, async move |this, cx| {
+            let left = (cx.background_executor())
+                .spawn(async move { wait_gone(pids, ENDS) })
+                .await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if !left.is_empty() {
+                    log::warn!("app: programs {left:?} of tab {} still run", id.0);
+                }
+                this.leaving.remove(&id);
+                if this.current_id() == Some(id) {
+                    this.show(id, window, cx);
+                }
+            });
+        })
+        .detach();
+        true
+    }
+
+    /// What shows for tab `id` asleep in view: that its last program still ends, or a word that it did not start and a button that starts it.
     pub(in crate::workspace) fn sleeping(&self, id: TabId, cx: &Context<Self>) -> AnyElement {
         let workspace = cx.entity();
         let start = Button::new("start-tab", text(cx, "et.empty.start", &[]))
@@ -156,17 +198,22 @@ impl Workspace {
             .on_click(move |_, window, cx| {
                 workspace.update(cx, |this, cx| this.show(id, window, cx))
             });
-        let title = text(cx, "et.empty.asleep", &[]);
+        let waits = matches!(self.leaving.get(&id), Some(Leaving::Awaited));
+        let (title, hint) = match waits {
+            true => ("et.sleep.awaited", "et.sleep.awaited_hint"),
+            false => ("et.empty.asleep", "et.empty.asleep_hint"),
+        };
+        let mut state = EmptyState::new("tab-asleep", IconName::Terminal, text(cx, title, &[]))
+            .body(text(cx, hint, &[]));
+        if !waits {
+            state = state.action(start);
+        }
         div()
             .size_full()
             .flex()
             .items_center()
             .justify_center()
-            .child(
-                EmptyState::new("tab-asleep", IconName::Terminal, title)
-                    .body(text(cx, "et.empty.asleep_hint", &[]))
-                    .action(start),
-            )
+            .child(state)
             .into_any_element()
     }
 }

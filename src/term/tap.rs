@@ -374,7 +374,7 @@ impl<P: OnResize> OnResize for Tapped<P> {
 }
 
 pub(in crate::term) mod folder;
-mod holder;
+pub(in crate::term) mod holder;
 mod modes;
 mod osc;
 #[cfg(test)]

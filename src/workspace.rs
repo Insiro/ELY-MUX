@@ -48,6 +48,7 @@ mod refresh;
 mod session;
 mod showing;
 mod sidebar;
+mod sleep;
 mod strip;
 mod tabs;
 mod toggles;
@@ -65,6 +66,7 @@ use panel::panel_shows;
 pub use persist::Boot;
 use persist::{Dormant, Persist};
 use projects::Project;
+pub use sleep::Nap;
 use tabs::{Body, Tab};
 use toggles::column_toggle;
 use widths::{Dragged, Side};
@@ -111,6 +113,8 @@ pub struct Workspace {
     refreshed: Option<Instant>,
     /// The saved tabs of each home not woken yet.
     dormant: HashMap<Home, Dormant>,
+    /// The programs of tabs put to sleep, till each tab starts again.
+    leaving: HashMap<crate::projects::TabId, sleep::Leaving>,
     /// Tabs saved for later, in the order saved.
     parked: Vec<crate::projects::store::Parked>,
     /// Saves `workspace.json`, once restored.
@@ -189,6 +193,7 @@ impl Workspace {
             listings: refresh::Queue::default(),
             refreshed: None,
             dormant: HashMap::new(),
+            leaving: HashMap::new(),
             parked: Vec::new(),
             persist: None,
             asking: None,

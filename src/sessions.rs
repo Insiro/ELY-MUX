@@ -62,6 +62,8 @@ pub struct Session {
     pub args: Vec<String>,
     /// Its shell has integration, or it reported a folder anyway.
     pub reports: bool,
+    /// Its launch has integration, so its shell can start an agent; `reports` says less.
+    pub integrated: bool,
     /// A bell rang while it was hidden.
     pub bell: bool,
     /// It started waiting on the user while hidden.
@@ -135,6 +137,11 @@ impl Session {
     pub fn moves(&self, now: Instant) -> bool {
         self.look
             .is_some_and(|(look, since)| orb::moves(look, now.saturating_duration_since(since)))
+    }
+
+    /// Whether an agent of its works or waits on the user, whatever its mark shows.
+    pub fn at_work(&self, cx: &App) -> bool {
+        self.terminal.read(cx).records().at_work()
     }
 
     /// What it asks of the user now.

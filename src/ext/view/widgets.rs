@@ -6,6 +6,11 @@ use gpui::{AppContext, Context, Entity, PathPromptOptions, Window};
 use super::{ExtView, Phase, held};
 
 impl ExtView {
+    /// Whether it opened since the start or its last sleep.
+    pub fn loaded(&self) -> bool {
+        !matches!(self.phase, Phase::Idle)
+    }
+
     /// A checkbox changed, sent when it names an action.
     pub(in crate::ext) fn check(
         &mut self,

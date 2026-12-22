@@ -87,15 +87,25 @@ impl Workspace {
         let id = TabId(self.next_tab);
         self.next_tab += 1;
         log::info!("app: tab {} holds view {view} of {ext} in {home:?}", id.0);
-        let shown = cx.new(|cx| ExtView::new(ext, view, label, cx));
-        cx.subscribe(&shown, |_, _, ExtEvent::Changed, cx| cx.notify())
-            .detach();
+        let shown = self.ext_view((ext, view, label), cx);
         self.tabs.push(Tab {
             id,
             home,
             body: Body::Ext(shown),
         });
         id
+    }
+
+    /// View `view` of `ext`, its changes heard, shut until shown.
+    pub(super) fn ext_view(
+        &self,
+        (ext, view, label): (String, String, String),
+        cx: &mut Context<Self>,
+    ) -> Entity<ExtView> {
+        let shown = cx.new(|cx| ExtView::new(ext, view, label, cx));
+        cx.subscribe(&shown, |_, _, ExtEvent::Changed, cx| cx.notify())
+            .detach();
+        shown
     }
 }
 

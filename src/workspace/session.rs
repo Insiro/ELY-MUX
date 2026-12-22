@@ -302,6 +302,7 @@ impl Workspace {
             shell,
             args,
             reports: launch.reports,
+            integrated: launch.reports,
             bell: false,
             waiting: false,
             look: None,

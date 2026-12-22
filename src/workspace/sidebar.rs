@@ -54,8 +54,7 @@ impl Workspace {
         }
         self.wake(&home, window, cx);
         let shown = self.shown.get(&home);
-        let sleeps = |id: &TabId| self.index(*id).is_some_and(|at| self.tabs[at].asleep());
-        match shown.filter(|id| start || !sleeps(id)) {
+        match shown.filter(|id| start || !self.sleeps(*id)) {
             Some(id) => self.show(id, window, cx),
             None => {
                 if let Some(tab) = self.current() {
@@ -157,7 +156,7 @@ fn look(session: &Session, now: Instant, cx: &Context<Workspace>) -> Option<AnyE
 }
 
 impl Workspace {
-    /// `row`'s trailing marks: how many tabs it holds saved for later, then its most pressing tab's mark.
+    /// `row`'s trailing marks: a moon while it was put to sleep, how many tabs it holds saved for later, then its most pressing tab's mark.
     fn marks(&self, row: &Row, now: Instant, cx: &Context<Self>) -> Option<AnyElement> {
         self.marks_where(|home| row.covers(home), now, cx)
     }
@@ -182,10 +181,17 @@ impl Workspace {
                 .child(count.to_string())
         });
         let mark = (self.loudest_where(&covers)).and_then(|session| look(session, now, cx));
-        if saved.is_none() && mark.is_none() {
+        let moon = (self.lulled(&covers))
+            .then(|| Icon::new(IconName::Moon).size(IconSize::Xs).color(muted));
+        if saved.is_none() && mark.is_none() && moon.is_none() {
             return None;
         }
-        let marks = div().flex().items_center().gap_1().children(saved);
+        let marks = div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .children(moon)
+            .children(saved);
         Some(marks.children(mark).into_any_element())
     }
 
@@ -230,7 +236,8 @@ impl Workspace {
             if let Some(mark) = self.marks(&Row::Others, now, cx) {
                 row = row.trailing(mark);
             }
-            row
+            let menu = menu::others(&cx.entity(), self.awake(&Home::Others, cx), cx);
+            ContextMenu::new("others-menu", menu).child(row)
         };
         let drags = SettingsStore::get(cx).drag_sessions;
         let entries = groups::entries(&self.placed(), &self.groups);
@@ -367,11 +374,18 @@ impl Workspace {
         if let Some(mark) = with_eye(viewed, self.marks_where(covers, now, cx), cx) {
             item = item.trailing(mark);
         }
+        let awake = self.awake(&home, cx);
         let nesting = menu::Nesting {
             holds,
             hosts: self.hosts(project, holds),
         };
-        let menu = menu::project(&workspace, (project, &self.groups, nesting), viewed, cx);
+        let menu = menu::project(
+            &workspace,
+            (project, &self.groups, nesting),
+            viewed,
+            awake,
+            cx,
+        );
         let head = ContextMenu::new(("project-menu", id as usize), menu).child(item);
         let head = if SettingsStore::get(cx).drag_sessions {
             self.draggable(id, project.label().into(), head, cx)
@@ -403,6 +417,7 @@ impl Workspace {
             if let Some(mark) = with_eye(viewed, marks, cx) {
                 item = item.trailing(mark);
             }
+            let awake = self.awake(&home, cx);
             // git lists the main worktree first; only a linked one it lists may go.
             let removable = match &project.trees {
                 Trees::Git(listed) => listed
@@ -412,7 +427,7 @@ impl Workspace {
                     .then(|| (id, tree.branch.clone())),
                 _ => None,
             };
-            let menu = menu::worktree(&workspace, (home, tree.path), removable, viewed, cx);
+            let menu = menu::worktree(&workspace, (home, tree.path), removable, viewed, awake, cx);
             ContextMenu::new(gpui::ElementId::Name(format!("menu:{key}").into()), menu)
                 .pl_4()
                 .child(item)

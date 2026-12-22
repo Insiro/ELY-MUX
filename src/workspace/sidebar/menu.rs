@@ -9,7 +9,10 @@ use ely_gpui_component::{
 };
 use gpui::{App, ClipboardItem, Entity};
 
-use super::{super::projects::Project, Group, Naming, Workspace};
+use super::{
+    super::{projects::Project, sleep::Nap},
+    Group, Naming, Workspace,
+};
 use crate::{
     agents::Agent,
     ext::manifest::Section,
@@ -27,6 +30,24 @@ fn new_terminal(workspace: &Entity<Workspace>, home: Home, cx: &App) -> MenuItem
                 this.new_session(window, cx);
             })
         })
+}
+
+/// Puts `home`'s tabs to sleep, no press taken while none is `awake`.
+fn sleep(workspace: &Entity<Workspace>, home: Home, awake: bool, cx: &App) -> MenuItem {
+    let workspace = workspace.clone();
+    MenuItem::new(text(cx, "et.sleep.sleep", &[]))
+        .icon(IconName::Moon)
+        .disabled(!awake)
+        .on_click(move |window, cx| {
+            workspace.update(cx, |this, cx| {
+                this.ask_sleep(Nap::Home(home.clone()), window, cx)
+            })
+        })
+}
+
+/// Others' menu: its tabs put to sleep.
+pub(super) fn others(workspace: &Entity<Workspace>, awake: bool, cx: &App) -> Menu {
+    Menu::new().item(sleep(workspace, Home::Others, awake, cx))
 }
 
 /// A new tab of `agent` in `home`, selected.
@@ -166,6 +187,7 @@ pub(super) fn project(
     workspace: &Entity<Workspace>,
     (project, groups, nested): (&Project, &[Group], Nesting),
     viewer: Viewer,
+    awake: bool,
     cx: &App,
 ) -> Menu {
     let id = project.id;
@@ -198,6 +220,7 @@ pub(super) fn project(
                 }),
         )
         .item(reveal(project.folder.clone(), cx))
+        .item(sleep(workspace, project.home(), awake, cx))
         .separator();
     grouping.fold(menu, Menu::item).separator().item(
         MenuItem::new(text(cx, "et.projects.remove", &[]))
@@ -206,11 +229,12 @@ pub(super) fn project(
     )
 }
 
-/// An extension's entry's menu: Open view ▸ its items, a terminal, a reload, its settings, then its group; it neither holds nor lies under a project.
+/// An extension's entry's menu: Open view ▸ its items, a terminal, a reload, its settings, a sleep, then its group; it neither holds nor lies under a project.
 pub(super) fn ext(
     workspace: &Entity<Workspace>,
     (project, groups): (&Project, &[Group]),
     (id, sections): (&str, &[Section]),
+    awake: bool,
     cx: &App,
 ) -> Menu {
     let items = sections.iter().flat_map(|section| &section.items);
@@ -239,7 +263,8 @@ pub(super) fn ext(
             MenuItem::new(text(cx, "et.ext.settings", &[]))
                 .icon(IconName::Settings)
                 .on_click(move |_, cx| crate::settings::window::extensions::open(&asked, cx)),
-        );
+        )
+        .item(sleep(workspace, project.home(), awake, cx));
     let grouped: Vec<MenuItem> = grouping(workspace, (project, groups), false, cx).collect();
     match grouped.is_empty() {
         true => menu,
@@ -274,6 +299,7 @@ pub(super) fn worktree(
     (home, path): (Home, PathBuf),
     removable: Option<(u64, Option<String>)>,
     viewer: Viewer,
+    awake: bool,
     cx: &App,
 ) -> Menu {
     let copied = path.clone();
@@ -291,7 +317,7 @@ pub(super) fn worktree(
     let menu = viewing(Menu::new(), workspace, viewer, path.clone(), cx)
         .item(new_terminal(workspace, home.clone(), cx))
         .item(new_agent(workspace, Agent::Claude, home.clone(), cx))
-        .item(new_agent(workspace, Agent::Codex, home, cx))
+        .item(new_agent(workspace, Agent::Codex, home.clone(), cx))
         .item(
             MenuItem::new(text(cx, "et.files.copy_path", &[]))
                 .icon(IconName::Copy)
@@ -303,7 +329,8 @@ pub(super) fn worktree(
                     None => log::error!("app: {} is no UTF-8 to copy", copied.display()),
                 }),
         )
-        .item(reveal(path, cx));
+        .item(reveal(path, cx))
+        .item(sleep(workspace, home, awake, cx));
     match remove {
         Some(remove) => menu.separator().item(remove),
         None => menu,
