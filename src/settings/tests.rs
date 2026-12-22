@@ -100,6 +100,18 @@ fn a_backdrop_is_acrylic_unless_named() {
 }
 
 #[test]
+fn a_workspace_opens_with_its_last_tab_unless_none_is_named() {
+    let old: Settings = serde_json::from_str("{}").expect("every field has a default");
+    assert_eq!(old.open_with, OpenWith::LastTab);
+    let none: Settings = serde_json::from_str(r#"{"open_with": "none"}"#).expect("a known choice");
+    assert_eq!(none.open_with, OpenWith::None);
+    let text = serde_json::to_string(&none).expect("settings write");
+    assert!(text.contains(r#""open_with":"none""#), "{text}");
+    assert_eq!(serde_json::from_str::<Settings>(&text).unwrap(), none);
+    assert!(serde_json::from_str::<Settings>(r#"{"open_with": "all"}"#).is_err());
+}
+
+#[test]
 fn antialias_is_grayscale_unless_subpixel_is_named() {
     assert_eq!(Settings::default().text_antialias, Antialias::Grayscale);
     let settings: Settings = serde_json::from_str(r#"{"text_antialias": "subpixel"}"#)

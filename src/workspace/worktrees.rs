@@ -148,12 +148,17 @@ impl Workspace {
             parts.push(text(cx, "et.worktree.remove_tabs", &[("count", &count)]));
             let claude = open
                 .iter()
-                .filter(|tab| tab.term().is_some_and(|s| s.claude.is_some()))
+                .filter(|tab| tab.term().is_some_and(|s| s.agent()))
                 .count();
             if claude > 0 {
                 let count = claude.to_string();
                 parts.push(text(cx, "et.projects.remove_claude", &[("count", &count)]));
             }
+        }
+        let asleep = self.sleeping_agents(|held| *held == home);
+        if asleep > 0 {
+            let count = asleep.to_string();
+            parts.push(text(cx, "et.projects.remove_asleep", &[("count", &count)]));
         }
         if removal.dirty {
             parts.push(text(cx, "et.worktree.remove_dirty", &[]));
@@ -285,7 +290,7 @@ impl Workspace {
         };
         log::info!("app: worktree {} removed", path.display());
         self.forget_panels(|kept| *kept == home, vec![path.to_path_buf()], cx);
-        self.shown.remove(&home);
+        self.shown.forget(|gone| *gone == home);
         self.dormant.remove(&home);
         self.drop_parked(|parked| *parked == home);
         self.refresh(project, cx);

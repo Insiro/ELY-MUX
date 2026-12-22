@@ -9,7 +9,7 @@ use crate::sessions::Restored;
 use crate::{
     projects::{
         Home, Worktree,
-        store::{SavedProject, SavedSpace, SavedTab, SavedTree, State},
+        store::{SavedProject, SavedSpace, SavedTab, SavedTerm, SavedTree, State},
     },
     workspace::{
         projects::{Ext, Listing, Project, Tree, Trees, folder_name},
@@ -22,8 +22,6 @@ use crate::{
 pub(in crate::workspace) struct Dormant {
     pub shown: usize,
     pub tabs: Vec<SavedTab>,
-    /// They failed to start, not waited for a missing folder; not saved.
-    pub failed: bool,
 }
 
 /// The order homes save in: projects' by path, extensions' by id, Others last.
@@ -92,7 +90,6 @@ pub(in crate::workspace) fn state(
                 let empty = Dormant {
                     shown: 0,
                     tabs: Vec::new(),
-                    failed: false,
                 };
                 spaces.push((home, empty));
                 spaces.len() - 1
@@ -185,7 +182,6 @@ pub(in crate::workspace) fn parts(
             let asleep = Dormant {
                 shown: tree.shown,
                 tabs: tree.tabs,
-                failed: false,
             };
             dormant.insert(home, asleep);
         }
@@ -215,7 +211,6 @@ pub(in crate::workspace) fn parts(
         let asleep = Dormant {
             shown: state.others.shown,
             tabs: state.others.tabs,
-            failed: false,
         };
         dormant.insert(Home::Others, asleep);
     }
@@ -240,7 +235,7 @@ pub(in crate::workspace) fn parts(
     (projects, dormant, selected)
 }
 
-/// A tab as `workspace.json` keeps it: a session where it started, not where it is; a document by its path; a diff never.
+/// A tab as `workspace.json` keeps it: a session where it started, not where it is; one asleep as it was; a document by its path; a diff never.
 pub(in crate::workspace) fn saved(body: &Body, cx: &App) -> Option<SavedTab> {
     Some(match body {
         Body::Term(session) => {
@@ -254,8 +249,9 @@ pub(in crate::workspace) fn saved(body: &Body, cx: &App) -> Option<SavedTab> {
                 |r: &&Restored| r.done == view.done() && !view.busy() && view.quiet_since(&r.shown);
             let restored = restored.filter(quiet).map(|r| (r.screen.as_str(), r.at));
             let (screen, screen_at) = kept_screen(on, session.agent(), restored, read, now);
-            SavedTab::Terminal {
+            SavedTab::Terminal(SavedTerm {
                 name: session.name.clone(),
+                title: session.title.clone(),
                 shell: session.shell.clone(),
                 args: session.args.clone(),
                 // An agent resumes where it reported, since its session belongs to that folder.
@@ -265,8 +261,9 @@ pub(in crate::workspace) fn saved(body: &Body, cx: &App) -> Option<SavedTab> {
                 screen,
                 screen_at,
                 viewed: session.viewed.clone(),
-            }
+            })
         }
+        Body::Asleep(saved) => asleep_as(saved),
         Body::Doc(doc) => SavedTab::Doc {
             path: doc.read(cx).path().to_path_buf(),
         },
@@ -280,6 +277,11 @@ pub(in crate::workspace) fn saved(body: &Body, cx: &App) -> Option<SavedTab> {
         }
         Body::Diff(_) => return None,
     })
+}
+
+/// A tab asleep saves as it was, whatever the settings say now.
+pub(in crate::workspace) fn asleep_as(saved: &SavedTerm) -> SavedTab {
+    SavedTab::Terminal(saved.clone())
 }
 
 /// The screen a tab keeps and when: none while the setting is off or an agent runs in it, which resumes its own.

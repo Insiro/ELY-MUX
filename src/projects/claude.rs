@@ -1,8 +1,5 @@
 //! Claude Code sessions a tab can resume: their ids and transcripts.
-use std::{
-    collections::HashMap,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 /// How a tab starts Claude.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,7 +85,7 @@ pub fn env(id: &str, mode: Mode) -> String {
 /// The key fish binds to Claude's line at its first prompt, a private-use character no keyboard types.
 pub const KEY: &str = "\u{e000}";
 
-/// How long a wake waits for the transcript search.
+/// How long a start waits for the transcript search.
 const SEARCH: std::time::Duration = std::time::Duration::from_millis(300);
 
 /// The status a shell gives a job it suspended, 128 and SIGTSTP; Claude runs on.
@@ -105,65 +102,23 @@ pub fn mode(found: Option<bool>) -> Mode {
     }
 }
 
-/// The modes of restored ids, found off the main thread from the start.
-#[derive(Debug, Default)]
-pub struct Modes {
-    finding: Option<std::thread::JoinHandle<HashMap<String, Mode>>>,
-    found: HashMap<String, Mode>,
-}
-
-impl Modes {
-    /// Looks for each of `ids`' transcripts on a thread of its own.
-    pub fn find(ids: Vec<String>) -> Self {
-        if ids.is_empty() {
-            return Self::default();
+/// How a tab of session `id` starts as it stands now under Claude's folder `config`, searched on a thread of its own; resume while that runs past `SEARCH`.
+pub fn mode_now(id: &str, config: Option<PathBuf>) -> Mode {
+    let (tell, heard) = std::sync::mpsc::channel();
+    let asked = id.to_string();
+    std::thread::spawn(move || {
+        let found = config.and_then(|dir| transcript(&asked, &dir));
+        // A search past its wait tells no one.
+        let _ = tell.send(mode(found));
+    });
+    match heard.recv_timeout(SEARCH) {
+        Ok(mode) => {
+            log::info!("claude: {id} restores as {mode:?}");
+            mode
         }
-        let finding = std::thread::spawn(move || {
-            let dir = config_dir();
-            ids.into_iter()
-                .map(|id| {
-                    let found = dir.as_deref().and_then(|dir| transcript(&id, dir));
-                    let mode = mode(found);
-                    log::info!("claude: {id} restores as {mode:?}");
-                    (id, mode)
-                })
-                .collect()
-        });
-        Self {
-            finding: Some(finding),
-            found: HashMap::new(),
-        }
-    }
-
-    /// The mode `id` restores in; Resume while the search runs or when it was not looked for.
-    pub fn of(&mut self, id: &str) -> Mode {
-        // The search reads a folder or two: waiting a little for it beats resuming a session never written.
-        let since = std::time::Instant::now();
-        while self
-            .finding
-            .as_ref()
-            .is_some_and(|finding| !finding.is_finished())
-            && since.elapsed() < SEARCH
-        {
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        if self
-            .finding
-            .as_ref()
-            .is_some_and(|finding| finding.is_finished())
-            && let Some(finding) = self.finding.take()
-        {
-            match finding.join() {
-                Ok(found) => self.found = found,
-                Err(_) => log::error!("claude: the transcript search panicked"),
-            }
-        }
-        match self.found.get(id) {
-            Some(mode) => *mode,
-            None => {
-                log::info!("claude: {id}'s transcript is not known yet, so it resumes");
-                Mode::Resume
-            }
+        Err(error) => {
+            log::info!("claude: {id}'s transcript is not known yet, so it resumes: {error}");
+            Mode::Resume
         }
     }
 }

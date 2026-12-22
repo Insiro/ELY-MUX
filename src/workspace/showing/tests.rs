@@ -1,0 +1,156 @@
+use std::path::PathBuf;
+
+use super::*;
+
+const A: TabId = TabId(1);
+const B: TabId = TabId(2);
+const C: TabId = TabId(3);
+
+fn tree(path: &str) -> Home {
+    Home::Tree {
+        project: PathBuf::from(path),
+        path: PathBuf::from(path),
+    }
+}
+
+/// `home` on its start screen, `last` shown before.
+fn rested(home: &Home, last: TabId) -> Showing {
+    let mut showing = Showing::default();
+    showing.opens(home, last, OpenWith::None);
+    showing
+}
+
+fn shown(home: &Home, id: TabId) -> Showing {
+    let mut showing = Showing::default();
+    showing.opens(home, id, OpenWith::LastTab);
+    showing
+}
+
+#[test]
+fn a_home_opens_with_its_last_tab_or_none_and_keeps_which_was_last() {
+    let home = tree("/a");
+    for (with, open) in [(OpenWith::LastTab, Some(A)), (OpenWith::None, None)] {
+        let mut showing = Showing::default();
+        showing.opens(&home, A, with);
+        assert_eq!(showing.get(&home), open, "{with:?}");
+        assert_eq!(showing.last(&home), Some(A), "{with:?}");
+        assert_eq!(showing.last(&Home::Others), None);
+        showing.shows(&home, B);
+        assert_eq!(showing.last(&home), Some(B), "a tab shown since is last");
+    }
+}
+
+#[test]
+fn what_a_home_opens_with_counts_once_and_its_start_screen_stays() {
+    let home = tree("/a");
+    let mut showing = shown(&home, A);
+    showing.rests(&home);
+    showing.rests(&home);
+    assert_eq!((showing.get(&home), showing.last(&home)), (None, Some(A)));
+    // The folder came back under a home left on its start screen, or on a tab.
+    showing.opens(&home, B, OpenWith::LastTab);
+    assert_eq!((showing.get(&home), showing.last(&home)), (None, Some(A)));
+    showing.shows(&home, C);
+    showing.opens(&home, B, OpenWith::None);
+    assert_eq!(showing.get(&home), Some(C));
+}
+
+#[test]
+fn a_tab_shown_tells_what_stood_before_it() {
+    let home = tree("/a");
+    let mut showing = rested(&home, A);
+    assert_eq!(showing.shows(&home, B), (Some(A), true), "the start screen");
+    assert_eq!(showing.shows(&home, B), (None, false), "itself, home again");
+    assert_eq!(showing.shows(&home, C), (Some(B), false), "a tab");
+    showing.rests(&home);
+    assert_eq!(showing.shows(&home, C), (None, true), "itself, rested");
+}
+
+#[test]
+fn a_diff_opened_from_the_start_screen_closes_back_to_it() {
+    let home = tree("/a");
+    let mut showing = rested(&home, A);
+    let (back, start) = showing.shows(&home, B);
+    // Whether its home is in front or not.
+    for front in [true, false] {
+        assert_eq!(
+            showing.closes(&home, B, back, (front, start)),
+            Closed::Starts
+        );
+        assert_eq!((showing.get(&home), showing.last(&home)), (None, Some(A)));
+        showing.shows(&home, B);
+    }
+}
+
+#[test]
+fn a_closed_tab_leaves_its_place_to_the_next() {
+    let home = tree("/a");
+    let mut showing = shown(&home, A);
+    assert_eq!(
+        showing.closes(&home, B, Some(C), (true, false)),
+        Closed::Stays
+    );
+    assert_eq!(showing.get(&home), Some(A));
+    assert_eq!(
+        showing.closes(&home, A, Some(B), (true, false)),
+        Closed::Shows(B)
+    );
+    assert_eq!(showing.get(&home), None, "in front, the caller shows it");
+    let mut showing = shown(&home, A);
+    assert_eq!(
+        showing.closes(&home, A, Some(B), (false, false)),
+        Closed::Shows(B)
+    );
+    assert_eq!(showing.get(&home), Some(B));
+    assert_eq!(
+        showing.closes(&home, B, None, (true, true)),
+        Closed::Empty,
+        "no tab is left for a start screen to stand over"
+    );
+    assert_eq!(showing.last(&home), None);
+}
+
+#[test]
+fn a_rested_tab_closed_leaves_the_start_screen_and_its_neighbor_last() {
+    let home = tree("/a");
+    let mut showing = rested(&home, A);
+    assert_eq!(
+        showing.closes(&home, A, Some(B), (true, false)),
+        Closed::Stays
+    );
+    assert_eq!((showing.get(&home), showing.last(&home)), (None, Some(B)));
+    showing.closes(&home, B, None, (true, false));
+    assert_eq!(showing.last(&home), None);
+}
+
+#[test]
+fn a_tab_moved_is_shown_where_none_was_and_leaves_its_neighbor() {
+    let (old, home) = (Home::Others, tree("/a"));
+    let homes = (&old, &home);
+    let mut showing = shown(&old, A);
+    assert!(showing.moves(A, homes, Some(B), false), "it showed");
+    assert_eq!((showing.get(&old), showing.get(&home)), (Some(B), Some(A)));
+
+    let mut showing = rested(&old, A);
+    assert!(!showing.moves(A, homes, Some(B), false));
+    assert_eq!((showing.get(&old), showing.last(&old)), (None, Some(B)));
+    assert_eq!(showing.get(&home), Some(A), "the home showed none");
+
+    let mut showing = shown(&old, B);
+    showing.moves(A, homes, Some(B), true);
+    assert_eq!((showing.get(&old), showing.get(&home)), (Some(B), None));
+    assert_eq!(showing.last(&home), Some(A), "selected, its screen stays");
+
+    for with in [OpenWith::LastTab, OpenWith::None] {
+        let mut showing = shown(&old, B);
+        showing.opens(&home, C, with);
+        let before = showing.get(&home);
+        showing.moves(A, homes, Some(B), false);
+        assert_eq!(showing.get(&home), before, "what the home shows stays");
+        assert_eq!(showing.last(&home), Some(C));
+    }
+
+    let mut showing = shown(&old, A);
+    showing.moves(A, homes, None, false);
+    assert_eq!(showing.last(&old), None, "no tab is left there");
+}

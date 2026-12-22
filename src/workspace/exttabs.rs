@@ -44,7 +44,7 @@ impl Workspace {
             return log::info!("app: {ext} has no row; view {view} stays shut");
         }
         if self.selected != home {
-            self.select_home(home.clone(), window, cx);
+            self.make_room(home.clone(), window, cx);
         }
         let tabs: Vec<(Home, String, String, TabId)> = (self.tabs.iter())
             .filter_map(|tab| match &tab.body {

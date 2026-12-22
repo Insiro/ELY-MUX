@@ -35,6 +35,8 @@ pub(super) struct Shown {
     pub id: TabId,
     pub title: SharedString,
     pub icon: IconName,
+    /// Its program waits for its first opening, so it draws faint.
+    pub asleep: bool,
     pub menu: Option<Menu>,
 }
 
@@ -152,6 +154,7 @@ impl Workspace {
                     id,
                     title,
                     icon,
+                    asleep,
                     menu,
                 } = tab;
                 let on = selected == Some(id);
@@ -159,6 +162,7 @@ impl Workspace {
                 let held = held && cx.has_active_drag();
                 let group = SharedString::from(format!("strip-tab-{}", id.0));
                 let fg = if on { colors.fg } else { colors.fg_muted };
+                let faint = if asleep { 0.6 } else { 1. };
                 let (select, close, middle) = (cx.entity(), cx.entity(), cx.entity());
                 let close_button = IconButton::new(("close-tab", id.0 as usize), IconName::X)
                     .size(ControlSize::Sm)
@@ -239,10 +243,16 @@ impl Workspace {
                             DragGhost::new(ghost.clone(), Some(icon), cx)
                         })
                     })
-                    .child(Icon::new(icon).size(IconSize::Sm).color(fg))
+                    .child(
+                        div()
+                            .flex_none()
+                            .opacity(faint)
+                            .child(Icon::new(icon).size(IconSize::Sm).color(fg)),
+                    )
                     .child(
                         div()
                             .min_w_0()
+                            .opacity(faint)
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis()

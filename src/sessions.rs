@@ -10,7 +10,10 @@ use ely_gpui_component::{
 };
 use gpui::{AnyElement, App, Entity, SharedString, Subscription, div, prelude::*, rems};
 
-use crate::term::{Kind, Record, Records, State, TerminalView};
+use crate::{
+    projects::{Home, TabId},
+    term::{Kind, Record, Records, State, TerminalView},
+};
 
 pub mod menu;
 pub mod orb;
@@ -85,6 +88,16 @@ pub enum Job {
 }
 
 impl Session {
+    /// Logs that tab `id` of `home` opens it.
+    pub fn opens(&self, id: TabId, home: &Home, cx: &App) {
+        log::info!(
+            "app: tab {} opens {} in {} of {home:?}",
+            id.0,
+            self.terminal.read(cx).pid(),
+            self.folder.display()
+        );
+    }
+
     /// Whether Claude or Codex runs in it.
     pub fn agent(&self) -> bool {
         self.claude.is_some() || self.codex.is_some()

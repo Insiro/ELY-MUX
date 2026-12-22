@@ -139,33 +139,50 @@ pub struct SavedSpace {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SavedTab {
-    Terminal {
-        name: String,
-        shell: String,
-        args: Vec<String>,
-        /// The folder it started in; none for home, which `wsl` takes as its distribution's.
-        folder: Option<PathBuf>,
-        claude: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        codex: Option<String>,
-        /// Its screen as plain text when it was saved, shown again as it wakes.
-        #[serde(default, skip_serializing_if = "String::is_empty")]
-        screen: String,
-        /// When that screen was saved, in seconds since the Unix epoch.
-        #[serde(default, skip_serializing_if = "is_zero")]
-        screen_at: u64,
-        /// The worktree the user picked for it in the sidebar, which its panels show.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        viewed: Option<PathBuf>,
-    },
+    Terminal(SavedTerm),
     /// A document tab of the file at `path`.
-    Doc { path: PathBuf },
+    Doc {
+        path: PathBuf,
+    },
     /// View `view` of extension `extension`, under the label its item had.
     Ext {
         extension: String,
         view: String,
         label: String,
     },
+}
+
+/// A terminal tab: what it runs and where, and what it last showed.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SavedTerm {
+    pub name: String,
+    /// The title its program last gave it, which it shows until it starts.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub title: String,
+    pub shell: String,
+    pub args: Vec<String>,
+    /// The folder it started in; none for home, which `wsl` takes as its distribution's.
+    pub folder: Option<PathBuf>,
+    pub claude: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex: Option<String>,
+    /// Its screen as plain text when it was saved, shown again as it wakes.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub screen: String,
+    /// When that screen was saved, in seconds since the Unix epoch.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub screen_at: u64,
+    /// The worktree the user picked for it in the sidebar, which its panels show.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub viewed: Option<PathBuf>,
+}
+
+impl SavedTerm {
+    /// Whether it resumes a Claude or Codex session.
+    pub fn agent(&self) -> bool {
+        self.claude.is_some() || self.codex.is_some()
+    }
 }
 
 /// What the file gave.
@@ -228,17 +245,12 @@ impl State {
         }
         for parked in &self.parked {
             check_home(&parked.home)?;
-            let tab = SavedTab::Terminal {
-                name: String::new(),
-                shell: String::new(),
-                args: Vec::new(),
+            let tab = SavedTab::Terminal(SavedTerm {
                 folder: parked.folder.clone(),
                 claude: parked.claude.clone(),
                 codex: parked.codex.clone(),
-                screen: String::new(),
-                screen_at: 0,
-                viewed: None,
-            };
+                ..SavedTerm::default()
+            });
             check_tabs(&[tab])?;
         }
         check_tabs(&self.others.tabs)
@@ -361,13 +373,13 @@ fn check_home(home: &Home) -> Result<(), String> {
 fn check_tabs(tabs: &[SavedTab]) -> Result<(), String> {
     for tab in tabs {
         match tab {
-            SavedTab::Terminal {
+            SavedTab::Terminal(SavedTerm {
                 folder,
                 claude,
                 codex,
                 viewed,
                 ..
-            } => {
+            }) => {
                 for folder in [folder, viewed].into_iter().flatten() {
                     absolute(folder)?;
                 }

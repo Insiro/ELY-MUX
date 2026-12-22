@@ -23,7 +23,7 @@ fn new_terminal(workspace: &Entity<Workspace>, home: Home, cx: &App) -> MenuItem
         .icon(IconName::Plus)
         .on_click(move |window, cx| {
             workspace.update(cx, |this, cx| {
-                this.select_home(home.clone(), window, cx);
+                this.make_room(home.clone(), window, cx);
                 this.new_session(window, cx);
             })
         })

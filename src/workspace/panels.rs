@@ -115,7 +115,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let homes = (self.panels.keys())
-            .chain(self.shown.keys())
+            .chain(self.shown.homes())
             .chain(self.dormant.keys())
             .chain(self.tabs.iter().map(|tab| &tab.home));
         roots.extend(homes.filter(|home| gone(home)).filter_map(tree_root));

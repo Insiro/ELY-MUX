@@ -4,7 +4,10 @@ mod exts;
 
 use super::{
     Home, Worktree, claude, home_of, normal,
-    store::{Loaded, SavedPanel, SavedProject, SavedSpace, SavedTab, SavedTree, State, load, save},
+    store::{
+        Loaded, SavedPanel, SavedProject, SavedSpace, SavedTab, SavedTerm, SavedTree, State, load,
+        save,
+    },
 };
 
 pub(super) fn folder(name: &str) -> PathBuf {
@@ -17,17 +20,13 @@ pub(super) fn folder(name: &str) -> PathBuf {
 }
 
 pub(super) fn tab(claude: Option<&str>) -> SavedTab {
-    SavedTab::Terminal {
-        name: String::new(),
+    SavedTab::Terminal(SavedTerm {
         shell: "/bin/zsh".into(),
         args: vec!["-l".into()],
         folder: Some("/p/app-feat".into()),
         claude: claude.map(Into::into),
-        codex: None,
-        screen: String::new(),
-        screen_at: 0,
-        viewed: None,
-    }
+        ..SavedTerm::default()
+    })
 }
 
 pub(super) fn state(claude: Option<&str>) -> State {
@@ -84,17 +83,11 @@ fn a_saved_state_loads_back_and_leaves_no_temp() {
 fn a_codex_tab_round_trips_and_a_tab_without_one_writes_none() {
     let id = "019a3f2e-7b6c-7d5e-8f40-1a2b3c4d5e6f";
     let mut saved = state(None);
-    saved.others.tabs = vec![SavedTab::Terminal {
-        name: String::new(),
-        shell: String::new(),
-        args: Vec::new(),
+    saved.others.tabs = vec![SavedTab::Terminal(SavedTerm {
         folder: Some("/p/app".into()),
-        claude: None,
         codex: Some(id.into()),
-        screen: String::new(),
-        screen_at: 0,
-        viewed: None,
-    }];
+        ..SavedTerm::default()
+    })];
     let text = serde_json::to_string(&saved).expect("encodes");
     assert!(text.contains(&format!("\"codex\":\"{id}\"")), "{text}");
     assert_eq!(
@@ -288,8 +281,15 @@ fn a_restored_id_resumes_unless_its_transcript_is_surely_absent() {
     assert_eq!(mode(Some(true)), Mode::Resume);
     assert_eq!(mode(Some(false)), Mode::New);
     assert_eq!(mode(None), Mode::Resume);
-    let mut none = claude::Modes::find(Vec::new());
-    assert_eq!(none.of(&claude::new_id()), Mode::Resume);
+    // Asked as the tab starts, so a transcript written since the app did counts.
+    let (config, id) = (folder("ws-claude-mode"), claude::new_id());
+    assert_eq!(claude::mode_now(&id, None), Mode::Resume);
+    let project = config.join("projects/-p-app");
+    fs::create_dir_all(&project).expect("project folder");
+    assert_eq!(claude::mode_now(&id, Some(config.clone())), Mode::New);
+    fs::write(project.join(format!("{id}.jsonl")), "{}").expect("writes");
+    assert_eq!(claude::mode_now(&id, Some(config.clone())), Mode::Resume);
+    fs::remove_dir_all(config).expect("cleanup");
 }
 
 #[test]
@@ -408,8 +408,8 @@ fn a_usage_tab_from_before_loads_as_git() {
 fn a_viewed_worktree_round_trips_and_none_writes_none() {
     assert!(!json(|_| {}).contains("viewed"), "no pick writes none");
     let mut picked = tab(None);
-    if let SavedTab::Terminal { viewed, .. } = &mut picked {
-        *viewed = Some("/p/app-wt".into());
+    if let SavedTab::Terminal(term) = &mut picked {
+        term.viewed = Some("/p/app-wt".into());
     }
     let mut saved = state(None);
     saved.others.tabs = vec![picked];
@@ -420,6 +420,33 @@ fn a_viewed_worktree_round_trips_and_none_writes_none() {
         saved
     );
     corrupt("ws-viewed-relative", &text.replace("/p/app-wt", "app-wt"));
+}
+
+#[test]
+fn a_saved_title_round_trips_and_an_older_file_has_none() {
+    let bare = serde_json::to_string(&tab(None)).expect("encodes");
+    assert!(!bare.contains("title"), "no title writes none: {bare}");
+    let old: SavedTab = serde_json::from_str(
+        r#"{"kind":"terminal","name":"","shell":"/bin/zsh","args":["-l"],"folder":"/p/app-feat","claude":null}"#,
+    )
+    .expect("a tab from before loads");
+    assert_eq!(old, tab(None));
+    let mut titled = tab(None);
+    if let SavedTab::Terminal(term) = &mut titled {
+        term.title = "vim notes".into();
+    }
+    let text = serde_json::to_string(&titled).expect("encodes");
+    assert!(text.starts_with(r#"{"kind":"terminal","#), "{text}");
+    assert!(text.contains(r#""title":"vim notes""#), "{text}");
+    assert_eq!(
+        serde_json::from_str::<SavedTab>(&text).expect("decodes"),
+        titled
+    );
+    let odd = text.replace("\"title\"", "\"tilte\"");
+    assert!(
+        serde_json::from_str::<SavedTab>(&odd).is_err(),
+        "an unknown field is refused"
+    );
 }
 
 #[test]

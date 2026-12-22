@@ -463,7 +463,7 @@ impl Workspace {
                 folder.display()
             );
         }
-        self.shown.retain(|home, _| !inside(home));
+        self.shown.forget(inside);
         self.dormant.retain(|home, _| !inside(home));
         self.drop_parked(inside);
         self.dirty(cx);

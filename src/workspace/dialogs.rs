@@ -10,6 +10,7 @@ use gpui::{AnyElement, AppContext, Context, Entity, IntoElement, Window};
 use super::{
     Workspace,
     projects::{folder_name, tabs_of},
+    tabs::Body,
 };
 use crate::projects::TabId;
 
@@ -63,10 +64,11 @@ impl Workspace {
         let Some(index) = self.index(id) else {
             return;
         };
-        let Some(session) = self.tabs[index].term() else {
-            return;
+        let (name, title) = match &self.tabs[index].body {
+            Body::Term(session) => (session.name.clone(), session.title.clone()),
+            Body::Asleep(saved) => (saved.name.clone(), saved.title.clone()),
+            _ => return,
         };
-        let (name, title) = (session.name.clone(), session.title.clone());
         let field = cx.new(|cx| {
             let mut input = TextInput::new(window, cx);
             input.set_text(name, cx);
@@ -91,14 +93,14 @@ impl Workspace {
             log::debug!("app: the tab renamed is gone");
             return;
         };
-        let Some(session) = self.tabs[index].term_mut() else {
+        let Some(kept) = self.tabs[index].name_mut() else {
             return;
         };
-        session.name = name.trim().to_string();
-        if session.name.is_empty() {
+        *kept = name.trim().to_string();
+        if kept.is_empty() {
             log::info!("app: tab {} takes its program's title again", id.0);
         } else {
-            log::info!("app: tab {} is named {:?}", id.0, session.name);
+            log::info!("app: tab {} is named {kept:?}", id.0);
         }
         self.dirty(cx);
         self.retitle(window, cx);
@@ -127,10 +129,8 @@ impl Workspace {
 
     /// Gives the shown tab the keys again, else the workspace.
     pub(super) fn refocus(&self, window: &mut Window, cx: &mut Context<Self>) {
-        match self.current() {
-            Some(tab) => tab.focus(window, cx),
-            None => window.focus(&self.focus, cx),
-        }
+        let handle = self.current().and_then(|tab| tab.handle(cx));
+        window.focus(handle.as_ref().unwrap_or(&self.focus), cx);
     }
 
     pub(super) fn dialog(&self, cx: &Context<Self>) -> Option<AnyElement> {
@@ -208,6 +208,14 @@ impl Workspace {
                         format!("{message} {more}").into()
                     }
                 };
+                let message = match self.sleeping_agents(|home| project.holds(home)) {
+                    0 => message,
+                    count => {
+                        let count = count.to_string();
+                        let more = text(cx, "et.projects.remove_asleep", &[("count", &count)]);
+                        format!("{message} {more}").into()
+                    }
+                };
                 ConfirmDialog::new("remove-project", title, message, closed)
                     .confirm(text(cx, "et.projects.remove_confirm", &[]))
                     .destructive()
@@ -249,13 +257,20 @@ impl Workspace {
             }
             Asking::CloseClaude { id } => {
                 let id = *id;
-                let codex = self.index(id).and_then(|at| self.tabs[at].term());
-                // A fresh Codex holds no id until its hook names one; a Claude the tab started always does.
-                let codex = codex
-                    .is_some_and(|s| s.codex.is_some() || (s.claude.is_none() && s.watch.owns()));
-                let (title, message) = match codex {
-                    true => ("et.codex.close_title", "et.codex.close_body"),
-                    false => ("et.claude.close_title", "et.claude.close_body"),
+                let (codex, asleep) = match &self.tabs[self.index(id)?].body {
+                    // A fresh Codex holds no id until its hook names one; a Claude the tab started always does.
+                    Body::Term(s) => (
+                        s.codex.is_some() || (s.claude.is_none() && s.watch.owns()),
+                        false,
+                    ),
+                    Body::Asleep(saved) => (saved.claude.is_none(), true),
+                    _ => return None,
+                };
+                let (title, message) = match (codex, asleep) {
+                    (true, false) => ("et.codex.close_title", "et.codex.close_body"),
+                    (true, true) => ("et.codex.close_title", "et.codex.close_asleep"),
+                    (false, false) => ("et.claude.close_title", "et.claude.close_body"),
+                    (false, true) => ("et.claude.close_title", "et.claude.close_asleep"),
                 };
                 let (title, message) = (text(cx, title, &[]), text(cx, message, &[]));
                 ConfirmDialog::new("close-claude", title, message, closed)

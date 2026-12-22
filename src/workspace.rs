@@ -24,7 +24,7 @@ use crate::{
     files::{Files, Here},
     git::panel::{Acted, GitPanel},
     menus,
-    projects::{Home, TabId, claude::Modes},
+    projects::Home,
     sessions::orb,
     settings::{PanelTab, SettingsStore, window::OpenSettings},
 };
@@ -46,6 +46,7 @@ mod preview;
 mod projects;
 mod refresh;
 mod session;
+mod showing;
 mod sidebar;
 mod strip;
 mod tabs;
@@ -98,7 +99,7 @@ pub struct Workspace {
     /// The home whose tabs the strip shows.
     selected: Home,
     /// The tab each home shows.
-    shown: HashMap<Home, TabId>,
+    shown: showing::Showing,
     next_tab: u64,
     /// The projects the left column lists, in order, and their groups.
     projects: Vec<Project>,
@@ -112,8 +113,6 @@ pub struct Workspace {
     dormant: HashMap<Home, Dormant>,
     /// Tabs saved for later, in the order saved.
     parked: Vec<crate::projects::store::Parked>,
-    /// How each restored Claude tab starts.
-    modes: Modes,
     /// Saves `workspace.json`, once restored.
     persist: Option<Persist>,
     asking: Option<Asking>,
@@ -181,7 +180,7 @@ impl Workspace {
             focus: cx.focus_handle(),
             tabs: Vec::new(),
             selected: Home::Others,
-            shown: HashMap::new(),
+            shown: Default::default(),
             next_tab: 0,
             projects: Vec::new(),
             groups: Vec::new(),
@@ -191,7 +190,6 @@ impl Workspace {
             refreshed: None,
             dormant: HashMap::new(),
             parked: Vec::new(),
-            modes: Modes::default(),
             persist: None,
             asking: None,
             files,
@@ -333,9 +331,10 @@ impl Render for Workspace {
             .children(gear)
             .children(panel_shows(&self.selected, true).then_some(right));
         let mut shell = ColumnShell::new("workspace").glass();
-        let body = match self.current().map(|tab| tab.body.element()) {
-            Some(body) => body,
-            None if self.dormant.contains_key(&self.selected) => self.asleep(cx),
+        let body = match self.current().map(|tab| (tab.id, tab.body.element())) {
+            Some((_, Some(body))) => body,
+            Some((id, None)) => self.sleeping(id, cx),
+            None if self.dormant.contains_key(&self.selected) => self.missing(cx),
             None => self.empty(cx).into_any_element(),
         };
         let mut terminal = ShellColumn::new("terminal")

@@ -82,7 +82,7 @@ impl Workspace {
         let end = Ended {
             id,
             at: Instant::now(),
-            shown: self.shown.get(&home) == Some(&id),
+            shown: self.shown.last(&home) == Some(id),
             tab,
             home,
             index,
@@ -103,7 +103,7 @@ impl Workspace {
     fn strip_place(&self, at: usize) -> (Home, usize) {
         let home = self.tabs[at].home.clone();
         let index = (self.tabs[..at].iter())
-            .filter(|tab| tab.home == home && (tab.term().is_some() || tab.doc().is_some()))
+            .filter(|tab| tab.home == home && tab.kept())
             .count();
         (home, index)
     }

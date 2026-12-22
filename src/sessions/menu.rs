@@ -7,11 +7,12 @@ use gpui::{App, Entity};
 
 use crate::{agents::Agent, projects::TabId, workspace::Workspace};
 
-/// What the strip's ⋯ offers for tab `id`, the one shown: a rename, with `full` a duplicate and a close, Claude's id while it runs one, and a restart of its agent.
+/// What the strip's ⋯ offers for tab `id`, the one shown: a rename, with `full` a duplicate and a close, Claude's id while it runs one, and a restart of its agent; one asleep, not `live`, neither saves for later nor duplicates.
 pub fn tab(
     workspace: &Entity<Workspace>,
     id: TabId,
     (full, claude, restart): (bool, Option<String>, Option<Agent>),
+    live: bool,
     cx: &App,
 ) -> Menu {
     let (rename, duplicate, close) = (workspace.clone(), workspace.clone(), workspace.clone());
@@ -42,26 +43,29 @@ pub fn tab(
                 }),
         );
     }
-    let parked = workspace.clone();
-    let menu = menu.item(
-        MenuItem::new(text(cx, "et.parked.save", &[]))
-            .icon(IconName::Archive)
-            .on_click(move |window, cx| {
-                parked.update(cx, |this, cx| this.ask_park(id, window, cx))
-            }),
-    );
+    if live {
+        let parked = workspace.clone();
+        menu = menu.item(
+            MenuItem::new(text(cx, "et.parked.save", &[]))
+                .icon(IconName::Archive)
+                .on_click(move |window, cx| {
+                    parked.update(cx, |this, cx| this.ask_park(id, window, cx))
+                }),
+        );
+    }
     if !full {
         return menu;
     }
-    menu.item(
-        MenuItem::new(text(cx, "et.tab.duplicate", &[]))
-            .icon(IconName::Copy)
-            .on_click(move |window, cx| {
-                duplicate.update(cx, |this, cx| this.duplicate(id, window, cx))
-            }),
-    )
-    .separator()
-    .item(
+    if live {
+        menu = menu.item(
+            MenuItem::new(text(cx, "et.tab.duplicate", &[]))
+                .icon(IconName::Copy)
+                .on_click(move |window, cx| {
+                    duplicate.update(cx, |this, cx| this.duplicate(id, window, cx))
+                }),
+        );
+    }
+    menu.separator().item(
         MenuItem::new(text(cx, "et.session.close", &[]))
             .icon(IconName::X)
             .on_click(move |window, cx| {

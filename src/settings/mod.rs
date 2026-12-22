@@ -2,6 +2,7 @@ mod extensions;
 mod picture;
 mod profiles;
 mod program;
+mod start;
 mod store;
 pub mod window;
 
@@ -19,17 +20,8 @@ pub use extensions::ExtChoice;
 pub use picture::{PictureAxis, PictureLength, PicturePosition, PictureRepeat, PictureSize};
 pub use profiles::{Profile, command_line, words};
 pub use program::{alias, gone, program_path, program_path_in};
+pub use start::{OpenWith, StartIn};
 pub use store::{SettingsStore, load, save};
-
-/// Where new sessions start: home, the shown folder, `start_folder`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum StartIn {
-    #[default]
-    Home,
-    Session,
-    Folder,
-}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -136,6 +128,7 @@ pub struct Settings {
     pub start_in: StartIn,
     /// Start in's Folder; empty until one is chosen.
     pub start_folder: String,
+    pub open_with: OpenWith,
     /// What the new-session menu offers before the detected shells.
     pub profiles: Vec<Profile>,
     /// A command a Claude tab's shell runs just before Claude; empty for none.
@@ -259,6 +252,7 @@ impl Default for Settings {
             shell: String::new(),
             start_in: StartIn::Home,
             start_folder: String::new(),
+            open_with: OpenWith::LastTab,
             profiles: Vec::new(),
             claude_prelude: String::new(),
             theme: themes::default_id().into(),

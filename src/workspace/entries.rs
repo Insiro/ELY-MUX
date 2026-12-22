@@ -93,7 +93,9 @@ impl Workspace {
                 ext.live = live;
             }
         }
-        if let Some(home) = self.synced.pending.take().filter(|h| self.reachable(h)) {
+        let pending = self.synced.pending.take();
+        let waited = pending.is_some();
+        if let Some(home) = pending.filter(|h| self.reachable(h)) {
             log::info!("app: {home:?} restored as selected, now its extension is read");
             self.select_home(home, window, cx);
         } else if !self.reachable(&self.selected) {
@@ -102,6 +104,9 @@ impl Workspace {
                 self.selected
             );
             self.select_home(Home::Others, window, cx);
+        } else if waited {
+            // The tab shown meanwhile slept, as the extension's was to show.
+            self.select_home(self.selected.clone(), window, cx);
         }
         if added {
             self.dirty(cx);
@@ -109,7 +114,7 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Drops extension `id`'s entry and closes its tabs; a busy terminal or an agent among them asks first.
+    /// Drops extension `id`'s entry and closes its tabs; a busy terminal or an agent among them, asleep or not, asks first.
     fn drop_ext(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let home = Home::Ext(id.to_string());
         let Some(entry) = self
@@ -121,7 +126,8 @@ impl Workspace {
             return;
         };
         let terms = self.tabs.iter().filter(|tab| tab.home == home);
-        let busy = (terms.filter_map(Tab::term)).any(|s| s.agent() || s.terminal.read(cx).busy());
+        let busy = (terms.filter_map(Tab::term)).any(|s| s.agent() || s.terminal.read(cx).busy())
+            || self.sleeping_agents(|held| *held == home) > 0;
         match busy {
             true => {
                 log::info!("app: extension {id} went; its busy tabs ask before its entry goes");

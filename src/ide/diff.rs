@@ -132,6 +132,8 @@ pub struct DiffTab {
     focus: FocusHandle,
     /// The tab shown before it, shown again once it closes.
     pub back: Option<TabId>,
+    /// The start screen stood before it, `back` the tab shown before that.
+    pub from_start: bool,
     /// The user opened it; till then its strip mark asks for attention.
     pub seen: bool,
 }
@@ -145,6 +147,7 @@ impl DiffTab {
             layout: DiffLayout::Unified,
             focus: cx.focus_handle(),
             back: None,
+            from_start: false,
             seen: false,
         }
     }
