@@ -105,6 +105,7 @@ pub struct Workspace {
     groups: Vec<sidebar::Group>,
     next_project: u64,
     synced: entries::Synced,
+    listings: refresh::Queue,
     /// When an activation last listed every project's worktrees.
     refreshed: Option<Instant>,
     /// The saved tabs of each home not woken yet.
@@ -186,6 +187,7 @@ impl Workspace {
             groups: Vec::new(),
             next_project: 0,
             synced: entries::Synced::default(),
+            listings: refresh::Queue::default(),
             refreshed: None,
             dormant: HashMap::new(),
             parked: Vec::new(),

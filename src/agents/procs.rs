@@ -148,10 +148,6 @@ mod tests {
 
     #[test]
     fn agent_in_reads_a_bare_exe_and_a_runtime() {
-        assert_eq!(
-            agent_in(&words(&["C:\\x\\claude.exe"])),
-            Some(Agent::Claude)
-        );
         assert_eq!(agent_in(&words(&["CLAUDE.EXE"])), Some(Agent::Claude));
         assert_eq!(
             agent_in(&words(&["/u/bin/claude", "-r"])),
@@ -161,22 +157,31 @@ mod tests {
             agent_in(&words(&["node", "/u/lib/codex"])),
             Some(Agent::Codex)
         );
-        let npm = [
-            "C:\\nodejs\\node.exe",
-            "C:\\npm\\node_modules\\@openai\\codex\\bin\\codex.js",
-        ];
-        assert_eq!(agent_in(&words(&npm)), Some(Agent::Codex));
         let cli = ["node", "/n/node_modules/@anthropic-ai/claude-code/cli.js"];
         assert_eq!(agent_in(&words(&cli)), Some(Agent::Claude));
         assert_eq!(agent_in(&words(&["vim", "claude"])), None);
         assert_eq!(agent_in(&words(&["node", "server.js"])), None);
         assert_eq!(agent_in(&[]), None);
-        let winget = ["C:\\WinGet\\Packages\\OpenAI.Codex\\codex-x86_64-pc-windows-msvc.exe"];
-        assert_eq!(agent_in(&words(&winget)), Some(Agent::Codex));
         let vendored = ["/n/@openai/codex/vendor/codex-aarch64-apple-darwin", "exec"];
         assert_eq!(agent_in(&words(&vendored)), Some(Agent::Codex));
         assert_eq!(agent_in(&words(&["codex-command-runner.exe"])), None);
         assert_eq!(agent_in(&words(&["codex-code-mode-host.exe"])), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn agent_in_reads_windows_paths() {
+        assert_eq!(
+            agent_in(&words(&["C:\\x\\claude.exe"])),
+            Some(Agent::Claude)
+        );
+        let npm = [
+            "C:\\nodejs\\node.exe",
+            "C:\\npm\\node_modules\\@openai\\codex\\bin\\codex.js",
+        ];
+        assert_eq!(agent_in(&words(&npm)), Some(Agent::Codex));
+        let winget = ["C:\\WinGet\\Packages\\OpenAI.Codex\\codex-x86_64-pc-windows-msvc.exe"];
+        assert_eq!(agent_in(&words(&winget)), Some(Agent::Codex));
     }
 
     #[cfg(windows)]

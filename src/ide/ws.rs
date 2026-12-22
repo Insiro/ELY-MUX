@@ -37,7 +37,7 @@ pub struct Frame {
 }
 
 /// The upgrade request's head, up to its blank line: 16 KiB at most, whole before `deadline`.
-pub fn read_request(stream: &mut std::net::TcpStream, deadline: Instant) -> io::Result<String> {
+pub fn read_request(mut stream: &std::net::TcpStream, deadline: Instant) -> io::Result<String> {
     let mut head = Vec::new();
     let mut byte = [0];
     while !head.ends_with(b"\r\n\r\n") {

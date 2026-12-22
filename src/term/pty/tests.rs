@@ -11,7 +11,7 @@ use crate::term::{
     status::{Record, State},
 };
 
-struct Ran {
+pub(super) struct Ran {
     folders: Vec<PathBuf>,
     marks: Vec<Mark>,
     /// What programs said of their status, a full reset as none.
@@ -20,7 +20,7 @@ struct Ran {
     asks: Vec<Ask>,
     /// Titles, notifications and full resets, in the output's order.
     said: Vec<String>,
-    text: String,
+    pub(super) text: String,
     /// The first line's cells that carry a prompt's link.
     prompt: Vec<usize>,
     success: bool,
@@ -28,7 +28,7 @@ struct Ran {
     columns: usize,
 }
 
-fn run(script: &str, size: (usize, usize)) -> Ran {
+pub(super) fn run(script: &str, size: (usize, usize)) -> Ran {
     crate::testlog::init();
     let launch = Launch {
         program: Some(("/bin/sh".into(), vec!["-c".into(), script.into()])),

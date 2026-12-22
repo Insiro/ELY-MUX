@@ -6,6 +6,8 @@ pub mod docs;
 #[cfg(windows)]
 pub mod explorer;
 pub mod ext;
+#[cfg(unix)]
+pub mod fds;
 pub mod files;
 pub mod git;
 pub mod i18n;
