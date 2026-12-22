@@ -373,6 +373,12 @@ impl Records {
             .map(|(id, record, ..)| (id.as_str(), record))
     }
 
+    /// Whether a program works or waits on the user, whatever else stands beside it.
+    pub fn at_work(&self) -> bool {
+        self.iter()
+            .any(|(_, record)| matches!(record.state, State::Working | State::Blocked))
+    }
+
     /// The app of the record at `id`: its own, else its nearest ancestor's, the root's last; herdr's agents have none.
     pub fn app(&self, id: &str) -> Option<&str> {
         let mut at = id;

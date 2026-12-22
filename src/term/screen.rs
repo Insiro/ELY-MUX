@@ -77,7 +77,7 @@ impl TerminalView {
         self.done
     }
 
-    /// The shell runs a command, as OSC 133 C without its D says; a shell without marks runs none.
+    /// The shell runs a command, as OSC 133 C without its D says; a shell without marks runs none; `runs` looks further.
     pub fn busy(&self) -> bool {
         self.ran.is_some()
     }

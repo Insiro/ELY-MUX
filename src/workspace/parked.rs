@@ -157,7 +157,7 @@ impl Workspace {
         let Some(session) = self.index(id).and_then(|at| self.tabs[at].term()) else {
             return;
         };
-        if !session.agent() && session.terminal.read(cx).busy() {
+        if !session.agent() && session.terminal.read(cx).runs() {
             log::debug!("app: tab {} runs a command, so saving asks", id.0);
             self.asking = Some(Asking::Park { id });
             cx.notify();

@@ -1,5 +1,8 @@
 use super::{Holder, marks::Click};
 
+mod job;
+pub(in crate::term) use job::works;
+
 /// The process group that holds the terminal now, by `master`.
 #[cfg(unix)]
 pub(super) fn holder(master: Option<&std::fs::File>, pid: u32) -> Option<i32> {
@@ -38,24 +41,38 @@ fn leader(group: i32, pid: u32) -> Option<std::path::PathBuf> {
 /// Whether an interactive shell leading `group` drew it.
 #[cfg(unix)]
 pub(super) fn prompts(group: i32, click: Click, pid: u32) -> bool {
+    // fish and nu mark their own lines and fork no copy.
+    shell(group, pid).is_some_and(|(group, exe)| {
+        (click != Click::Arrows && crate::term::shell::clicks(&exe)) || alone(group, pid)
+    })
+}
+
+/// Whether `group` holds one process.
+#[cfg(unix)]
+fn alone(group: i32, pid: u32) -> bool {
+    crate::term::unix::lone(group).unwrap_or_else(|error| {
+        log::warn!("pty {pid}: group {group}'s processes do not read: {error}");
+        false
+    })
+}
+
+/// The interactive shell leading `group`, or the pty a relay leads there: its group and executable.
+#[cfg(unix)]
+fn shell(group: i32, pid: u32) -> Option<(i32, std::path::PathBuf)> {
     use crate::term::{shell, unix};
-    let Some(exe) = leader(group, pid) else {
-        return false;
-    };
+    let exe = leader(group, pid)?;
     // A relay's own pty shows its foreground, sudo's among them.
     if shell::relays(&exe) {
         return match unix::inner(group) {
-            Ok(Some(inner)) if inner != group => prompts(inner, click, pid),
-            Ok(_) => false,
+            Ok(Some(inner)) if inner != group => self::shell(inner, pid),
+            Ok(_) => None,
             Err(error) => {
                 log::debug!("pty {pid}: relay {group}'s pty does not read: {error}");
-                false
+                None
             }
         };
     }
-    let Some(options) = shell::options(&exe) else {
-        return false;
-    };
+    let options = shell::options(&exe)?;
     let interactive = match unix::args(group) {
         // Linux shows no arguments while an exec loads.
         Ok(args) if args.first().is_none_or(String::is_empty) => false,
@@ -74,15 +91,9 @@ pub(super) fn prompts(group: i32, click: Click, pid: u32) -> bool {
     // An exec between the two reads mixes two programs.
     if interactive && leader(group, pid).as_ref() != Some(&exe) {
         log::debug!("pty {pid}: group {group} left {exe:?} mid-read");
-        return false;
+        return None;
     }
-    // fish and nu mark their own lines and fork no copy.
-    interactive
-        && ((click != Click::Arrows && shell::clicks(&exe))
-            || unix::lone(group).unwrap_or_else(|error| {
-                log::warn!("pty {pid}: group {group}'s processes do not read: {error}");
-                false
-            }))
+    interactive.then_some((group, exe))
 }
 
 /// Whether an interactive shell, the one leaf under the session's or the session's own running nothing, drew it.

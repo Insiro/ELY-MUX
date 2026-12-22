@@ -311,6 +311,45 @@ fn the_foreground_is_the_program_s_own_group() {
 }
 
 #[test]
+fn a_job_leads_the_terminal_and_a_shell_at_its_prompt_is_none() {
+    use crate::term::tap::holder::works;
+    let launch = Launch {
+        program: Some(("/bin/bash".into(), vec!["--norc".into()])),
+        cwd: std::env::temp_dir(),
+        env: vec![("HISTFILE".into(), "/dev/null".into())],
+        reports: false,
+        quote: Quote::Posix,
+    };
+    let (pty, _events) =
+        spawn(&launch, (20, 4), (8, 16), config(&Settings::default())).expect("bash starts");
+    let until = |what: &str, holds: &dyn Fn(i32) -> bool| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !(pty.foreground().ok().flatten()).is_some_and(holds) {
+            assert!(std::time::Instant::now() < deadline, "{what}");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    };
+    let own = pty.pid as i32;
+    let runs = |group: i32| group != own && works(group, false, pty.pid);
+    until("the shell reads", &|group| {
+        group == own && !works(group, false, pty.pid)
+    });
+    pty.write(b"sleep 30\r".to_vec());
+    until("sleep is a job", &runs);
+    pty.write(b"\x03".to_vec());
+    until("the shell leads again", &|group| group == own);
+    pty.write(b"/bin/bash --norc\r".to_vec());
+    until("a shell in it is none", &|group| {
+        group != own && !works(group, false, pty.pid)
+    });
+    pty.write(b"(sleep 30; :)\r".to_vec());
+    until(
+        "its subshell is one, told by marks where it has them",
+        &|group| runs(group) && !works(group, true, pty.pid),
+    );
+}
+
+#[test]
 fn a_size_past_the_kernel_is_one_size_for_grid_and_program() {
     let ran = run("stty size", (9000, 8));
     assert_eq!(ran.columns, usize::from(u16::MAX / 8));

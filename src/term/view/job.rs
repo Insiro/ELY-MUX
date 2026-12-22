@@ -37,6 +37,39 @@ impl TerminalView {
         })
     }
 
+    /// Whether a program its shell runs would end with it, though the shell marks no commands: one leads the terminal.
+    #[cfg(unix)]
+    pub fn runs(&self) -> bool {
+        self.busy()
+            || self.job().is_some_and(|(group, _)| {
+                super::super::tap::holder::works(group, self.marked(), self.pty.pid)
+            })
+    }
+
+    /// Whether a program its shell runs would end with it; one that marks no commands' starts, as cmd, is read from its processes.
+    #[cfg(windows)]
+    pub fn runs(&self) -> bool {
+        let marks = self.integrated() && self.pty.quote != Quote::Cmd;
+        self.busy() || !marks && super::super::tap::holder::works(self.pty.pid)
+    }
+
+    /// The processes that end with it: its own program, then the job or agents under it.
+    pub fn programs(&self) -> Vec<u32> {
+        let own = self.pty.pid;
+        #[cfg(unix)]
+        let under = self.job().and_then(|(group, _)| u32::try_from(group).ok());
+        #[cfg(windows)]
+        let under = {
+            use crate::term::procs;
+            let all = procs::processes().unwrap_or_default();
+            crate::agents::procs::under(&all, &procs::command, &procs::started, own)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|run| run.pid)
+        };
+        std::iter::once(own).chain(under).collect()
+    }
+
     /// Windows shows no process groups.
     #[cfg(not(unix))]
     pub fn job(&self) -> Option<(i32, Vec<String>)> {
