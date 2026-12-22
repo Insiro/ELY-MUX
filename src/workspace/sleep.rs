@@ -14,12 +14,9 @@ use super::{
     projects::notice,
     tabs::{Body, Tab},
 };
-use crate::{
-    projects::{
-        Home, TabId,
-        store::{SavedTab, SavedTerm},
-    },
-    sessions::Need,
+use crate::projects::{
+    Home, TabId,
+    store::{SavedTab, SavedTerm},
 };
 
 /// What goes to sleep.
@@ -42,32 +39,54 @@ pub(super) struct Losses {
     diffs: usize,
     /// Documents with unsaved edits, which stay as they are.
     edited: usize,
+    /// Terminals that cannot sleep, whose programs run on.
+    awake: usize,
+}
+
+/// The programs of a tab put to sleep, as its next start finds them.
+pub(super) enum Leaving {
+    /// They were asked to end.
+    Ending(Vec<u32>),
+    /// A start waits for them.
+    Awaited,
 }
 
 /// A terminal as a sleep finds it.
 #[derive(Clone, Copy, Debug)]
 struct Running {
+    /// It cannot sleep.
+    stays: bool,
     /// An agent runs in it, and whether its session is known.
     agent: Option<bool>,
-    need: Need,
-    busy: bool,
+    at_work: bool,
+    /// A program runs in its shell.
+    runs: bool,
 }
 
 impl Losses {
     fn count(&mut self, running: Running) {
         match running.agent {
+            _ if running.stays => self.awake += 1,
             Some(false) => self.unknown += 1,
-            Some(true) if matches!(running.need, Need::Working | Need::Waiting) => {
-                self.working += 1
-            }
-            None if running.busy => self.commands += 1,
+            Some(true) if running.at_work => self.working += 1,
+            None if running.runs => self.commands += 1,
             _ => {}
         }
     }
 
-    /// Whether the user is asked first; edits that stay ask nothing.
+    /// What is lost; what stays as it is counts not.
+    fn lost(&self) -> [usize; 4] {
+        [self.working, self.commands, self.unknown, self.diffs]
+    }
+
+    /// Whether the user is asked first; what stays asks nothing.
     fn ask(&self) -> bool {
-        self.working + self.commands + self.unknown + self.diffs > 0
+        self.lost().iter().any(|count| *count > 0)
+    }
+
+    /// Whether more is lost of any kind than `told`, which the user agreed to.
+    fn passes(&self, told: &Self) -> bool {
+        (self.lost().iter().zip(told.lost())).any(|(now, then)| *now > then)
     }
 
     /// The words that tell each loss, and its count.
@@ -78,24 +97,23 @@ impl Losses {
             ("et.sleep.unknown", self.unknown),
             ("et.sleep.diffs", self.diffs),
             ("et.sleep.edited", self.edited),
+            ("et.sleep.awake", self.awake),
         ]
         .into_iter()
         .filter(|(_, count)| *count > 0)
     }
 }
 
-/// `kept`, a terminal as a quit writes it, when a start could use it; else the words that say why it stays awake.
-fn asleep(
-    kept: Option<SavedTab>,
-    restarting: bool,
-    resumes: bool,
-) -> Result<SavedTerm, &'static str> {
+/// Why a terminal cannot sleep, in words: its agent restarts, or it runs one that its program, not launched `integrated`, could not start again.
+fn stays(restarting: bool, agent: bool, integrated: bool) -> Option<&'static str> {
     if restarting {
-        return Err("et.sleep.restarting");
+        return Some("et.sleep.restarting");
     }
-    if !resumes {
-        return Err("et.sleep.no_resume");
-    }
+    (agent && !integrated).then_some("et.sleep.no_resume")
+}
+
+/// `kept`, a terminal as a quit writes it, when a start could use it; else the words that say why it stays awake.
+fn asleep(kept: Option<SavedTab>) -> Result<SavedTerm, &'static str> {
     let Some(kept) = kept else {
         return Err("et.sleep.unkept");
     };
@@ -121,7 +139,24 @@ fn quiet(tabs: impl IntoIterator<Item = (bool, bool)>) -> bool {
     slept
 }
 
+impl Nap {
+    fn takes(&self, tab: &Tab) -> bool {
+        match self {
+            Nap::Home(home) => tab.home == *home,
+            Nap::Tab(id) => tab.id == *id,
+        }
+    }
+}
+
 impl Tab {
+    /// The tab it was opened over, when it is a diff.
+    fn covers(&self, cx: &App) -> Option<TabId> {
+        match &self.body {
+            Body::Diff(diff) => diff.read(cx).back,
+            _ => None,
+        }
+    }
+
     /// Whether a sleep would unload it: a terminal running, or a document without unsaved edits or a view that was opened.
     fn loaded(&self, cx: &App) -> bool {
         match &self.body {
@@ -153,15 +188,40 @@ impl Workspace {
         quiet(live.chain(dormant))
     }
 
+    /// Whether tab `id` stands asleep, to start only as the user opens it.
+    pub(super) fn sleeps(&self, id: TabId) -> bool {
+        self.index(id).is_some_and(|at| self.tabs[at].asleep())
+    }
+
+    /// Whether `home` shows a diff over a tab asleep, which a restart is not to start in its place.
+    pub(super) fn over_sleeper(&self, home: &Home, cx: &App) -> bool {
+        (self.shown.get(home).and_then(|id| self.index(id)))
+            .and_then(|at| self.tabs[at].covers(cx))
+            .is_some_and(|back| self.sleeps(back))
+    }
+
+    /// Whether `nap` still has something to put to sleep, in a home with a row.
+    fn stands(&self, nap: &Nap) -> bool {
+        (self.tabs.iter()).any(|tab| nap.takes(tab) && self.reachable(&tab.home))
+    }
+
+    /// Drops the question before a sleep once its home or tab went.
+    pub(super) fn unask_sleep(&mut self) {
+        if let Some(Asking::Sleep { nap, .. }) = &self.asking
+            && !self.stands(nap)
+        {
+            log::debug!("app: {nap:?} went, and the question of its sleep");
+            self.asking = None;
+        }
+    }
+
     /// What putting `nap` to sleep takes.
     fn losses(&self, nap: &Nap, cx: &App) -> Losses {
         let mut losses = Losses::default();
         for tab in &self.tabs {
-            let within = match nap {
-                Nap::Home(home) => tab.home == *home,
-                Nap::Tab(id) => tab.id == *id,
-            };
-            if !within {
+            // An agent's diffs go with it.
+            let over = matches!(nap, Nap::Tab(id) if tab.covers(cx) == Some(*id));
+            if !nap.takes(tab) && !over {
                 continue;
             }
             match &tab.body {
@@ -171,8 +231,10 @@ impl Workspace {
                         || self.restartable(tab.id, cx).is_some();
                     losses.count(Running {
                         agent: agent.then(|| session.agent()),
-                        need: session.need(),
-                        busy: session.terminal.read(cx).busy(),
+                        stays: stays(session.restarting, session.agent(), session.integrated)
+                            .is_some(),
+                        at_work: session.at_work(cx),
+                        runs: session.terminal.read(cx).runs(),
                     });
                 }
                 Body::Diff(_) => losses.diffs += 1,
@@ -192,6 +254,17 @@ impl Workspace {
             cx.notify();
         } else {
             self.sleep(&nap, window, cx);
+        }
+    }
+
+    /// Puts `nap` to sleep as the user agreed to lose `told`, asking again when more would go by now.
+    fn agreed(&mut self, nap: Nap, told: Losses, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.stands(&nap) {
+            return log::debug!("app: {nap:?} went before its sleep");
+        }
+        match self.losses(&nap, cx).passes(&told) {
+            true => self.ask_sleep(nap, window, cx),
+            false => self.sleep(&nap, window, cx),
         }
     }
 
@@ -247,11 +320,27 @@ impl Workspace {
         if let Some(why) = self.unload(id, window, cx) {
             return vec![why];
         }
-        if self.shown.last(&home) == Some(id) {
-            self.shown.sleeps(&home);
-            if self.selected == home {
-                self.show_none(window, cx);
+        let last = self.shown.last(&home);
+        let over = (last.and_then(|last| self.index(last)))
+            .is_some_and(|at| self.tabs[at].covers(cx) == Some(id));
+        if last == Some(id) || over {
+            if self.selected == home
+                && let Some(tab) = self.current()
+            {
+                tab.hide(window, cx);
             }
+            self.shown.sleeps(&home);
+        }
+        // Its diffs go after the start screen stands, so none shows a neighbor.
+        let diffs: Vec<TabId> = (self.tabs.iter())
+            .filter(|tab| tab.covers(cx) == Some(id))
+            .map(|tab| tab.id)
+            .collect();
+        for diff in diffs {
+            self.close(diff, window, cx);
+        }
+        if self.selected == home && self.current().is_none() {
+            self.show_none(window, cx);
         }
         Vec::new()
     }
@@ -265,11 +354,11 @@ impl Workspace {
         }
         let body = match &tab.body {
             Body::Term(session) => {
-                // A shell without integration starts no agent, so its tab could never wake.
-                let resumes = !session.agent() || session.reports;
-                let kept = saved(&tab.body, cx);
-                match asleep(kept, session.restarting, resumes) {
+                let stays = stays(session.restarting, session.agent(), session.integrated);
+                match stays.map_or_else(|| asleep(saved(&tab.body, cx)), Err) {
                     Ok(term) => {
+                        let programs = session.terminal.read(cx).programs();
+                        self.leaving.insert(id, Leaving::Ending(programs));
                         log::info!(
                             "app: tab {} sleeps, its program {} ended, {} bytes of screen kept",
                             id.0,
@@ -335,7 +424,7 @@ impl Workspace {
             text(cx, "dialog.cancel", &[]),
             text(cx, "et.sleep.sleep", &[]),
         );
-        let (submit, nap) = (cx.entity(), nap.clone());
+        let (submit, nap, losses) = (cx.entity(), nap.clone(), *losses);
         Dialog::new("sleep", title, closed)
             .child(told)
             .action(move |close| {
@@ -348,7 +437,7 @@ impl Workspace {
                     .variant(ButtonVariant::Danger)
                     .on_click(move |_, window, cx| {
                         close(window, cx);
-                        submit.update(cx, |this, cx| this.sleep(&nap, window, cx));
+                        submit.update(cx, |this, cx| this.agreed(nap.clone(), losses, window, cx));
                     })
             })
             .into_any_element()

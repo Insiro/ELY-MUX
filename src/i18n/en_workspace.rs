@@ -304,6 +304,12 @@ pub const MESSAGES: &[(&str, &str)] = &[
         "et.sleep.edited",
         "Documents with unsaved edits: {count}. They stay open as they are.",
     ),
+    (
+        "et.sleep.awake",
+        "Terminals that cannot sleep: {count}. They stay as they are and run on.",
+    ),
+    ("et.sleep.awaited", "Starting"),
+    ("et.sleep.awaited_hint", "Its last program is still ending."),
     ("et.sleep.failed", "Some tabs did not sleep and still run"),
     ("et.sleep.restarting", "its agent is restarting"),
     (

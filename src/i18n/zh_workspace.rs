@@ -286,6 +286,12 @@ pub const MESSAGES: &[(&str, &str)] = &[
         "et.sleep.edited",
         "有未保存编辑的文档：{count}。它们保持打开，不受影响。",
     ),
+    (
+        "et.sleep.awake",
+        "无法休眠的终端：{count}。它们保持原样，继续运行。",
+    ),
+    ("et.sleep.awaited", "正在启动"),
+    ("et.sleep.awaited_hint", "它上一个程序仍在结束。"),
     ("et.sleep.failed", "部分标签页未休眠，仍在运行"),
     ("et.sleep.restarting", "其代理正在重启"),
     ("et.sleep.no_resume", "其程序无法再次启动代理"),

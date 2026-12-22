@@ -2,8 +2,18 @@ use super::*;
 
 const ID: &str = "0b5f8c4e-6b7a-4d2e-9f1a-2c3d4e5f6a7b";
 
-fn running(agent: Option<bool>, need: Need, busy: bool) -> Running {
-    Running { agent, need, busy }
+#[cfg(unix)]
+const FOLDER: &str = "/p/app";
+#[cfg(windows)]
+const FOLDER: &str = r"C:\p\app";
+
+fn running(agent: Option<bool>, at_work: bool, runs: bool) -> Running {
+    Running {
+        stays: false,
+        agent,
+        at_work,
+        runs,
+    }
 }
 
 fn losses(of: &[Running]) -> Losses {
@@ -20,24 +30,22 @@ fn term() -> SavedTerm {
         title: "~/app".into(),
         shell: "/bin/zsh".into(),
         args: vec!["-l".into()],
-        folder: Some("/p/app".into()),
+        folder: Some(FOLDER.into()),
         claude: Some(ID.into()),
         codex: None,
         screen: "$ make\nok".into(),
         screen_at: 9,
-        viewed: Some("/p/app-wt".into()),
+        viewed: Some(FOLDER.into()),
     }
 }
 
 #[test]
 fn idle_shells_and_idle_agents_that_resume_ask_nothing() {
     let idle = losses(&[
-        running(None, Need::Calm, false),
-        running(None, Need::Error, false),
+        running(None, false, false),
         // Its shell runs it, which is no command of its own.
-        running(Some(true), Need::Calm, true),
-        running(Some(true), Need::Done, true),
-        running(Some(true), Need::Bell, false),
+        running(Some(true), false, true),
+        running(Some(true), false, false),
     ]);
     assert_eq!(idle, Losses::default());
     assert!(!idle.ask());
@@ -46,13 +54,13 @@ fn idle_shells_and_idle_agents_that_resume_ask_nothing() {
 #[test]
 fn each_loss_asks_and_is_counted_once() {
     let some = losses(&[
-        running(Some(true), Need::Working, true),
-        running(Some(true), Need::Waiting, false),
-        running(None, Need::Calm, true),
+        running(Some(true), true, true),
+        running(Some(true), true, false),
+        running(None, false, true),
         // An agent at work that cannot resume is lost, not stopped.
-        running(Some(false), Need::Working, true),
-        running(Some(false), Need::Calm, false),
-        running(None, Need::Calm, false),
+        running(Some(false), true, true),
+        running(Some(false), false, false),
+        running(None, false, false),
     ]);
     let counted = Losses {
         working: 2,
@@ -71,9 +79,9 @@ fn each_loss_asks_and_is_counted_once() {
         ]
     );
     for one in [
-        running(Some(true), Need::Waiting, false),
-        running(None, Need::Calm, true),
-        running(Some(false), Need::Calm, false),
+        running(Some(true), true, false),
+        running(None, false, true),
+        running(Some(false), false, false),
     ] {
         assert!(losses(&[one]).ask(), "{one:?}");
     }
@@ -93,15 +101,40 @@ fn unsaved_edits_are_told_but_ask_nothing_alone() {
 }
 
 #[test]
+fn a_terminal_that_stays_is_told_as_staying_and_asks_nothing() {
+    let stays = Running {
+        stays: true,
+        ..running(Some(true), true, true)
+    };
+    let held = losses(&[stays]);
+    assert!(!held.ask());
+    assert_eq!(held.told().collect::<Vec<_>>(), [("et.sleep.awake", 1)]);
+}
+
+#[test]
+fn the_user_is_asked_again_only_when_more_would_go() {
+    let told = losses(&[running(None, false, true), running(Some(true), true, true)]);
+    assert!(!told.passes(&told));
+    assert!(!Losses::default().passes(&told), "all ended meanwhile");
+    // Fewer agents at work make up for no command more.
+    let commands = losses(&[running(None, false, true), running(None, false, true)]);
+    assert!(commands.passes(&told));
+    let edited = Losses { edited: 3, ..told };
+    assert!(!edited.passes(&told), "edits stay");
+}
+
+#[test]
+fn an_agent_sleeps_only_where_its_launch_could_start_it_again() {
+    assert_eq!(stays(false, true, true), None);
+    assert_eq!(stays(false, true, false), Some("et.sleep.no_resume"));
+    assert_eq!(stays(false, false, false), None, "a plain program");
+    assert_eq!(stays(true, true, true), Some("et.sleep.restarting"));
+}
+
+#[test]
 fn a_tab_sleeps_as_a_quit_would_write_it() {
-    let kept = SavedTab::Terminal(term());
-    assert_eq!(asleep(Some(kept.clone()), false, true), Ok(term()));
-    assert_eq!(
-        asleep(Some(kept.clone()), true, true),
-        Err("et.sleep.restarting")
-    );
-    assert_eq!(asleep(Some(kept), false, false), Err("et.sleep.no_resume"));
-    assert_eq!(asleep(None, false, true), Err("et.sleep.unkept"));
+    assert_eq!(asleep(Some(SavedTab::Terminal(term()))), Ok(term()));
+    assert_eq!(asleep(None), Err("et.sleep.unkept"));
 }
 
 #[test]
@@ -116,7 +149,7 @@ fn a_tab_the_file_cannot_keep_stays_awake() {
     };
     for bad in [relative, odd] {
         let kept = Some(SavedTab::Terminal(bad));
-        assert_eq!(asleep(kept, false, true), Err("et.sleep.unkept"));
+        assert_eq!(asleep(kept), Err("et.sleep.unkept"));
     }
     #[cfg(unix)]
     {
@@ -126,7 +159,7 @@ fn a_tab_the_file_cannot_keep_stays_awake() {
             folder: Some(folder),
             ..term()
         }));
-        assert_eq!(asleep(kept, false, true), Err("et.sleep.unkept"));
+        assert_eq!(asleep(kept), Err("et.sleep.unkept"));
     }
 }
 
@@ -137,4 +170,29 @@ fn a_row_shows_its_sleep_until_a_terminal_runs() {
     assert!(!quiet([(true, false), (true, true)]), "one runs");
     assert!(!quiet([(false, false)]), "asleep since the start alone");
     assert!(!quiet([]));
+}
+
+#[test]
+fn an_agent_is_at_work_under_an_error_too() {
+    use crate::term::{Record, Records, State};
+    let record = |state| Record {
+        state,
+        kind: None,
+        progress: None,
+        app: None,
+        title: None,
+        msg: None,
+    };
+    let mut records = Records::default();
+    records.report("a".into(), record(State::Error), None);
+    records.report("b".into(), record(State::Done), None);
+    records.report("c".into(), record(State::Idle), None);
+    assert!(!records.at_work());
+    for state in [State::Working, State::Blocked] {
+        records.report("c".into(), record(state), None);
+        assert!(records.at_work(), "{state:?}");
+    }
+    records.report("c".into(), record(State::Working), None);
+    let shown = records.shown().map(|(_, record)| record.state);
+    assert_eq!(shown, Some(State::Error), "its row shows the error");
 }

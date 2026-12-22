@@ -276,7 +276,7 @@ impl Workspace {
             .as_ref()
             .map_or(&[][..], |persist| &persist.ended);
         let live = ends::merged(live, ended);
-        let slept = |home: &Home| self.shown.slept(home);
+        let slept = |home: &Home| self.shown.slept(home) || self.over_sleeper(home, cx);
         let mut state = state(&self.projects, live, &self.dormant, &self.selected, slept);
         state.panels = self.saved_panels(cx);
         state.parked = self.parked.clone();
@@ -366,6 +366,9 @@ impl Workspace {
         let next = neighbor(&left, id);
         let selected = self.selected == home;
         let showed = self.shown.moves(id, (&old, &home), next, selected);
+        if showed && next.is_some_and(|next| self.sleeps(next)) {
+            self.shown.rests(&old);
+        }
         if showed && self.selected == old {
             self.selected = home.clone();
         }

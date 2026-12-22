@@ -111,6 +111,19 @@ fn a_closed_tab_leaves_its_place_to_the_next() {
 }
 
 #[test]
+fn a_neighbor_asleep_takes_a_closed_tab_s_place_under_the_start_screen() {
+    let home = tree("/a");
+    for front in [true, false] {
+        let mut showing = shown(&home, A);
+        assert_eq!(
+            showing.closes(&home, A, Some(B), (front, true)),
+            Closed::Starts
+        );
+        assert_eq!((showing.get(&home), showing.last(&home)), (None, Some(B)));
+    }
+}
+
+#[test]
 fn a_rested_tab_closed_leaves_the_start_screen_and_its_neighbor_last() {
     let home = tree("/a");
     let mut showing = rested(&home, A);

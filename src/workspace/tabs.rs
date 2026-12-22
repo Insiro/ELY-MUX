@@ -2,7 +2,7 @@
 
 use gpui::{Context, EntityId, Focusable, Window};
 
-use super::{Asking, Workspace, showing::Closed, sleep::Nap};
+use super::{Asking, Workspace, showing::Closed};
 use crate::{
     projects::{Home, TabId},
     sessions::Session,
@@ -212,22 +212,20 @@ impl Workspace {
             .map(|at| self.tabs[at].id)
             .collect();
         let current = self.current_id() == Some(id);
-        if matches!(&self.asking, Some(Asking::RenameTab { id: asked, .. } | Asking::CloseClaude { id: asked } | Asking::CloseDoc { id: asked } | Asking::Park { id: asked } | Asking::Sleep { nap: Nap::Tab(asked), .. }) if *asked == id)
+        if matches!(&self.asking, Some(Asking::RenameTab { id: asked, .. } | Asking::CloseClaude { id: asked } | Asking::CloseDoc { id: asked } | Asking::Park { id: asked }) if *asked == id)
         {
             self.asking = None;
         }
         let tab = self.tabs.remove(index);
+        self.leaving.remove(&id);
+        self.unask_sleep();
         // A diff closed is rejected, and the tab or start screen it covered shows again.
         let (back, from_start) = match &tab.body {
             Body::Diff(diff) => {
                 let diff = diff.read(cx);
                 let (serial, back, from_start) = (diff.serial, diff.back, diff.from_start);
                 crate::ide::diff::closed(serial, cx);
-                let back = back.filter(|back| strip.contains(back));
-                // The tab it covered was put to sleep since, and starts for no one.
-                let slept = (back.and_then(|back| self.index(back)))
-                    .is_some_and(|at| self.tabs[at].asleep());
-                (back, from_start || slept)
+                (back.filter(|back| strip.contains(back)), from_start)
             }
             _ => (None, false),
         };
@@ -248,10 +246,11 @@ impl Workspace {
         }
         self.dirty(cx);
         let next = back.or_else(|| neighbor(&strip, id));
-        // An agent that restarts takes this place in a moment, so no tab wakes for it.
-        let respawns = tab.term().is_some_and(|session| session.restarting)
-            && (next.and_then(|next| self.index(next))).is_some_and(|at| self.tabs[at].asleep());
-        let screen = (current, from_start || respawns);
+        // A tab asleep starts only as the user opens it, so the start screen stands over it.
+        let screen = (
+            current,
+            from_start || next.is_some_and(|next| self.sleeps(next)),
+        );
         match self.shown.closes(&home, id, next, screen) {
             Closed::Shows(next) if current => return self.show(next, window, cx),
             Closed::Starts if current => return self.show_none(window, cx),

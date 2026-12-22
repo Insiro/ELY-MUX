@@ -93,6 +93,7 @@ impl Workspace {
                 ext.live = live;
             }
         }
+        self.unask_sleep();
         let pending = self.synced.pending.take();
         let waited = pending.is_some();
         if let Some(home) = pending.filter(|h| self.reachable(h)) {

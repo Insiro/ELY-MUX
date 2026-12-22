@@ -9,7 +9,7 @@ use super::super::{Workspace, dialogs::Asking, projects::notice};
 use crate::{
     agents::Agent,
     projects::{Home, TabId, claude::Watch},
-    sessions::{Hooked, Job, Need, Session},
+    sessions::{Hooked, Job, Session},
     term::shell::Start,
 };
 
@@ -117,7 +117,7 @@ impl Workspace {
     pub fn ask_restart(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
         let busy = (self.index(id))
             .and_then(|at| self.tabs[at].term())
-            .is_some_and(|session| matches!(session.need(), Need::Working | Need::Waiting));
+            .is_some_and(|session| session.at_work(cx));
         if busy {
             log::debug!("app: tab {}'s agent works, so its restart asks", id.0);
             self.asking = Some(Asking::Restart { id });
