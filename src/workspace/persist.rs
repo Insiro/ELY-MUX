@@ -360,7 +360,7 @@ impl Workspace {
 
     /// Homes the command line's tab again once no listing runs, should its folder belong elsewhere than the cache said.
     pub(super) fn rehome(&mut self, cx: &mut Context<Self>) {
-        if self.projects.iter().any(|project| project.listing.flight) {
+        if !self.listings.idle() {
             return;
         }
         let Some((id, folder)) = self.persist.as_mut().and_then(|p| p.pending.take()) else {

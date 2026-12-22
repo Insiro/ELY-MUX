@@ -63,11 +63,9 @@ pub(super) struct Tree {
     pub missing: bool,
 }
 
-/// The listing under way, another asked meanwhile, and the last one's failure.
+/// How a project's last listing went.
 #[derive(Default)]
 pub(super) struct Listing {
-    pub flight: bool,
-    pub again: bool,
     /// The last listing failed so; the trees before it stay.
     pub error: Option<String>,
 }
