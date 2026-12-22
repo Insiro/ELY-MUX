@@ -130,7 +130,6 @@ impl Session {
     }
 }
 
-/// How a tab's agent goes when its hook, not the tab, named it.
 /// Where a tab's agent session id came from: the agent's hook, or found without one.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Source {

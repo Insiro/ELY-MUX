@@ -5,7 +5,6 @@ use crate::{
     sessions::Job,
 };
 
-/// The programs that run an agent's script.
 /// How a restart reads an agent's arguments, as its `--help` lists them: a word no flag owns is a prompt, which goes.
 pub(in crate::workspace) struct Cut {
     /// Flags that name a session or start another, which go alone.
