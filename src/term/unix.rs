@@ -97,7 +97,7 @@ pub(crate) fn spawn(
     let folder = CString::new(cwd.as_os_str().as_bytes())?;
     let limits = crate::fds::started();
     let (master_fd, slave_fd) = (master.as_raw_fd(), slave.as_raw_fd());
-    // SAFETY: the hook calls only async-signal-safe libc functions.
+    // SAFETY: the hook calls only async-signal-safe libc functions and setrlimit, a plain system call without lock or allocation.
     unsafe {
         command.pre_exec(move || {
             if libc::setsid() == -1 || libc::chdir(folder.as_ptr()) == -1 {

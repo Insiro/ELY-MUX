@@ -6,6 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use futures::future::{Either, select};
 use gpui::Context;
 
 use super::{
@@ -17,11 +18,15 @@ use crate::{git, projects::normal};
 /// The least time between listings an activation of the window starts.
 const QUIET: Duration = Duration::from_secs(2);
 
-/// The projects whose worktrees wait to be listed, and the one being listed.
+/// How long a listing holds the others back.
+const WAIT: Duration = Duration::from_secs(10);
+
+/// The projects whose worktrees wait to be listed, the one being listed, and those whose listing outlasted `WAIT`.
 #[derive(Default)]
 pub(super) struct Queue {
     running: Option<u64>,
     waiting: VecDeque<u64>,
+    stuck: Vec<u64>,
 }
 
 impl Queue {
@@ -38,10 +43,12 @@ impl Queue {
         self.waiting.push_front(id);
     }
 
-    /// The project to list now and its folder, none while one is listed; one without a folder is dropped.
+    /// The project to list now and its folder, none while one is listed; a stuck one waits on, one without a folder is dropped.
     fn start(&mut self, folder: impl Fn(u64) -> Option<PathBuf>) -> Option<(u64, PathBuf)> {
+        self.stuck.retain(|id| folder(*id).is_some());
         while self.running.is_none() {
-            let id = self.waiting.pop_front()?;
+            let at = (self.waiting.iter()).position(|id| !self.stuck.contains(id))?;
+            let id = self.waiting.remove(at)?;
             if let Some(folder) = folder(id) {
                 self.running = Some(id);
                 return Some((id, folder));
@@ -50,13 +57,21 @@ impl Queue {
         None
     }
 
-    /// The listing under way ended, well or not.
-    fn end(&mut self) {
-        self.running = None;
+    /// Project `id`'s listing outlasted `WAIT`: the next may start, `id` not again until this one ends.
+    fn stall(&mut self, id: u64) {
+        self.end(id);
+        self.stuck.push(id);
     }
 
+    /// Project `id`'s listing ended, well or not, in time or late.
+    fn end(&mut self, id: u64) {
+        self.running.take_if(|running| *running == id);
+        self.stuck.retain(|stuck| *stuck != id);
+    }
+
+    /// Whether none is listed or waits, stuck ones aside.
     pub(super) fn idle(&self) -> bool {
-        self.running.is_none() && self.waiting.is_empty()
+        self.running.is_none() && self.waiting.iter().all(|id| self.stuck.contains(id))
     }
 }
 
@@ -98,21 +113,38 @@ impl Workspace {
         };
         log::debug!("app: listing the worktrees of {}", folder.display());
         cx.spawn(async move |this, cx| {
-            let trees = cx
-                .background_executor()
-                .spawn(async move { list(&folder) })
-                .await;
+            let listing = (cx.background_executor()).spawn(async move { list(&folder) });
+            let timer = cx.background_executor().timer(WAIT);
+            let trees = match select(listing, timer).await {
+                Either::Left((trees, _)) => trees,
+                Either::Right((_, listing)) => {
+                    let late = anyhow::anyhow!("git: no answer in {} s", WAIT.as_secs());
+                    let stalled = this.update(cx, |this, cx| {
+                        this.listings.stall(id);
+                        this.landed(id, Err(late), cx);
+                    });
+                    if let Err(error) = stalled {
+                        return log::debug!("app: a listing outlasts its window: {error:#}");
+                    }
+                    listing.await
+                }
+            };
             let landed = this.update(cx, |this, cx| {
-                this.listings.end();
-                this.listed(id, trees, cx);
-                this.list_next(cx);
-                this.rehome(cx);
+                this.listings.end(id);
+                this.landed(id, trees, cx);
             });
             if let Err(error) = landed {
                 log::debug!("app: worktrees listed for a closed window: {error:#}");
             }
         })
         .detach();
+    }
+
+    /// Takes what a listing gave, then starts the next.
+    fn landed(&mut self, id: u64, trees: anyhow::Result<Trees>, cx: &mut Context<Self>) {
+        self.listed(id, trees, cx);
+        self.list_next(cx);
+        self.rehome(cx);
     }
 
     /// Lists the worktrees of the project whose folder is `folder`.
@@ -152,10 +184,11 @@ impl Workspace {
         let folder = project.folder.display().to_string();
         match trees {
             Err(error) => {
-                if project.listing.error.is_none() {
-                    log::warn!("app: cannot list the worktrees of {folder}: {error:#}");
+                let error = format!("{error:#}");
+                if project.listing.error.as_ref() != Some(&error) {
+                    log::warn!("app: cannot list the worktrees of {folder}: {error}");
                 }
-                project.listing.error = Some(format!("{error:#}"));
+                project.listing.error = Some(error);
             }
             Ok(trees) => {
                 if project.listing.error.take().is_some() {
@@ -202,13 +235,13 @@ mod tests {
         }
         assert_eq!(start(&mut queue, 0), Some(1));
         assert_eq!(start(&mut queue, 0), None, "one runs");
-        queue.end();
+        queue.end(1);
         assert!(!queue.idle(), "two wait");
         assert_eq!(start(&mut queue, 0), Some(2));
-        queue.end();
+        queue.end(2);
         assert_eq!(start(&mut queue, 0), Some(3));
         assert!(!queue.idle(), "one runs");
-        queue.end();
+        queue.end(3);
         assert_eq!(start(&mut queue, 0), None);
         assert!(queue.idle());
     }
@@ -223,10 +256,10 @@ mod tests {
         queue.first(3);
         queue.last(1);
         let mut order = Vec::new();
-        queue.end();
+        queue.end(1);
         while let Some(id) = start(&mut queue, 0) {
             order.push(id);
-            queue.end();
+            queue.end(id);
         }
         assert_eq!(order, [3, 2, 1]);
     }
@@ -238,9 +271,59 @@ mod tests {
             queue.last(id);
         }
         assert_eq!(start(&mut queue, 1), Some(2));
-        queue.end();
+        queue.end(2);
         queue.last(1);
         assert_eq!(start(&mut queue, 1), None);
+        assert!(queue.idle());
+    }
+
+    #[test]
+    fn a_stuck_listing_frees_its_place_and_lists_again_only_once_it_ends() {
+        let mut queue = Queue::default();
+        for id in [1, 2] {
+            queue.last(id);
+        }
+        assert_eq!(start(&mut queue, 0), Some(1));
+        queue.stall(1);
+        queue.first(1);
+        queue.last(1);
+        assert_eq!(start(&mut queue, 0), Some(2), "past the stuck one");
+        queue.end(2);
+        assert_eq!(start(&mut queue, 0), None, "one git a project");
+        assert!(queue.idle(), "a stuck one holds nothing back");
+        queue.end(1);
+        assert!(!queue.idle());
+        assert_eq!(start(&mut queue, 0), Some(1), "asked while stuck");
+        queue.end(1);
+        assert_eq!(start(&mut queue, 0), None);
+        assert!(queue.idle());
+    }
+
+    #[test]
+    fn a_late_end_leaves_the_listing_under_way_alone() {
+        let mut queue = Queue::default();
+        for id in [1, 2, 3] {
+            queue.last(id);
+        }
+        assert_eq!(start(&mut queue, 0), Some(1));
+        queue.stall(1);
+        assert_eq!(start(&mut queue, 0), Some(2));
+        queue.end(1);
+        assert_eq!(start(&mut queue, 0), None, "2 still runs");
+        queue.end(2);
+        assert_eq!(start(&mut queue, 0), Some(3));
+    }
+
+    #[test]
+    fn a_stuck_project_removed_is_forgotten() {
+        let mut queue = Queue::default();
+        queue.last(1);
+        assert_eq!(start(&mut queue, 0), Some(1));
+        queue.stall(1);
+        queue.last(1);
+        assert_eq!(start(&mut queue, 1), None);
+        assert!(queue.stuck.is_empty() && queue.waiting.is_empty());
+        queue.end(1);
         assert!(queue.idle());
     }
 }
