@@ -37,14 +37,25 @@ use groups::{Entry, Spot, beneath, shown_trees};
 pub(super) use groups::{Group, orphan};
 
 impl Workspace {
-    /// Selects `home`, waking its saved tabs, showing the tab it showed last, else nothing.
+    /// Selects `home`, waking it, showing the tab it showed last, else nothing.
     pub(super) fn select_home(&mut self, home: Home, window: &mut Window, cx: &mut Context<Self>) {
+        self.turn(home, true, window, cx)
+    }
+
+    /// Selects `home` for a tab about to open in it, so the tab it showed sleeps on if asleep.
+    pub(super) fn make_room(&mut self, home: Home, window: &mut Window, cx: &mut Context<Self>) {
+        self.turn(home, false, window, cx)
+    }
+
+    fn turn(&mut self, home: Home, start: bool, window: &mut Window, cx: &mut Context<Self>) {
         if !self.reachable(&home) {
             log::info!("app: {home:?} has no row; Others is selected");
-            return self.select_home(Home::Others, window, cx);
+            return self.turn(Home::Others, start, window, cx);
         }
         let woken = self.wake(&home, window, cx);
-        match woken.or_else(|| self.shown.get(&home).copied()) {
+        let shown = woken.or_else(|| self.shown.get(&home).copied());
+        let sleeps = |id: &TabId| self.index(*id).is_some_and(|at| self.tabs[at].asleep());
+        match shown.filter(|id| start || !sleeps(id)) {
             Some(id) => self.show(id, window, cx),
             None => {
                 if let Some(tab) = self.current() {

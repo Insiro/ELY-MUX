@@ -88,7 +88,7 @@ impl Workspace {
             return;
         }
         if let Some(home) = home.filter(|home| *home != self.selected) {
-            self.select_home(home, window, cx);
+            self.make_room(home, window, cx);
         }
         self.open_doc(path, window, cx);
     }

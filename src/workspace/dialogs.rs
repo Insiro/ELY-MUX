@@ -10,6 +10,7 @@ use gpui::{AnyElement, AppContext, Context, Entity, IntoElement, Window};
 use super::{
     Workspace,
     projects::{folder_name, tabs_of},
+    tabs::Body,
 };
 use crate::projects::TabId;
 
@@ -63,10 +64,11 @@ impl Workspace {
         let Some(index) = self.index(id) else {
             return;
         };
-        let Some(session) = self.tabs[index].term() else {
-            return;
+        let (name, title) = match &self.tabs[index].body {
+            Body::Term(session) => (session.name.clone(), session.title.clone()),
+            Body::Asleep(saved) => (saved.name.clone(), saved.title.clone()),
+            _ => return,
         };
-        let (name, title) = (session.name.clone(), session.title.clone());
         let field = cx.new(|cx| {
             let mut input = TextInput::new(window, cx);
             input.set_text(name, cx);
@@ -91,14 +93,14 @@ impl Workspace {
             log::debug!("app: the tab renamed is gone");
             return;
         };
-        let Some(session) = self.tabs[index].term_mut() else {
+        let Some(kept) = self.tabs[index].name_mut() else {
             return;
         };
-        session.name = name.trim().to_string();
-        if session.name.is_empty() {
+        *kept = name.trim().to_string();
+        if kept.is_empty() {
             log::info!("app: tab {} takes its program's title again", id.0);
         } else {
-            log::info!("app: tab {} is named {:?}", id.0, session.name);
+            log::info!("app: tab {} is named {kept:?}", id.0);
         }
         self.dirty(cx);
         self.retitle(window, cx);
@@ -127,10 +129,8 @@ impl Workspace {
 
     /// Gives the shown tab the keys again, else the workspace.
     pub(super) fn refocus(&self, window: &mut Window, cx: &mut Context<Self>) {
-        match self.current() {
-            Some(tab) => tab.focus(window, cx),
-            None => window.focus(&self.focus, cx),
-        }
+        let handle = self.current().and_then(|tab| tab.handle(cx));
+        window.focus(handle.as_ref().unwrap_or(&self.focus), cx);
     }
 
     pub(super) fn dialog(&self, cx: &Context<Self>) -> Option<AnyElement> {

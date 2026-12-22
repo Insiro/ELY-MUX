@@ -2,7 +2,7 @@
 
 use gpui::{Context, EntityId, Focusable, Window};
 
-use super::{Asking, Workspace};
+use super::{Asking, Workspace, persist::wake::rests};
 use crate::{
     projects::{Home, TabId},
     sessions::Session,
@@ -49,6 +49,15 @@ pub fn moved(strip: &[usize], from: usize, to: usize) -> Option<(usize, usize)> 
     Some((*strip.get(from)?, *strip.get(to)?))
 }
 
+/// The place a step from `at` among `count` tabs lands on; from none shown, an end.
+fn stepped(at: Option<usize>, count: usize, forward: bool) -> Option<usize> {
+    match at {
+        Some(at) => Some(step(at, count, forward)),
+        None if forward => (count > 0).then_some(0),
+        None => count.checked_sub(1),
+    }
+}
+
 impl Workspace {
     /// Every session, in the tabs' order.
     pub fn sessions(&self) -> impl Iterator<Item = &Session> {
@@ -85,14 +94,13 @@ impl Workspace {
             .collect()
     }
 
-    /// Shows tab `id` in its home, selects that home, clears its marks and gives its terminal the keys.
+    /// Shows tab `id` in its home, started if asleep, selects that home, clears its marks and gives its terminal the keys.
     pub fn show(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
         let Some(index) = self.index(id) else {
             return;
         };
-        if self.current_id() == Some(id) {
-            self.tabs[index].focus(window, cx);
-            return;
+        if self.current_id() == Some(id) && !self.tabs[index].asleep() {
+            return self.refocus(window, cx);
         }
         if let Some(hidden) = self.current().filter(|tab| tab.id != id) {
             hidden.hide(window, cx);
@@ -102,10 +110,12 @@ impl Workspace {
             log::info!("app: tab {} lies in {home:?}, which has no row", id.0);
             return self.select_home(Home::Others, window, cx);
         }
+        self.start(index, window, cx);
         let turned = home != self.selected;
         self.enter(&home, window, cx);
         let tab = &mut self.tabs[index];
         self.selected = home.clone();
+        self.resting.remove(&home);
         let before = self
             .shown
             .insert(home.clone(), id)
@@ -120,6 +130,11 @@ impl Workspace {
                 window.focus(&session.terminal.focus_handle(cx), cx);
                 let folder = session.viewing().to_path_buf();
                 self.follow(&folder, cx);
+            }
+            // It did not start: its next opening tries again.
+            Body::Asleep(_) => {
+                window.focus(&self.focus, cx);
+                self.follow_home(&home, cx);
             }
             // The panels keep their folder while a document shows, unless the home turned.
             Body::Doc(doc) => {
@@ -151,6 +166,18 @@ impl Workspace {
         self.dirty(cx);
         self.retitle(window, cx);
         cx.notify();
+    }
+
+    /// Leaves the shown tab, its program running, for the start screen.
+    pub(super) fn show_start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self.current() else {
+            return;
+        };
+        tab.hide(window, cx);
+        log::info!("app: tab {} leaves for the start screen", tab.id.0);
+        rests(&self.selected, &mut self.shown, &mut self.resting);
+        self.dirty(cx);
+        self.show_none(window, cx);
     }
 
     /// Shows no tab: the workspace takes the keys, and the panels show the home's folder.
@@ -212,10 +239,21 @@ impl Workspace {
                     .terminal
                     .update(cx, |view, _| view.set_front(false, window));
             }
+            None if tab.asleep() => log::info!("app: tab {} closes, never started", id.0),
             None => log::info!("app: document tab {} closes", id.0),
         }
         self.dirty(cx);
         if self.shown.get(&home) != Some(&id) {
+            if self.resting.get(&home) == Some(&id) {
+                match neighbor(&strip, id) {
+                    Some(next) => self.resting.insert(home.clone(), next),
+                    None => self.resting.remove(&home),
+                };
+            }
+            if home == self.selected && self.current().is_none() && !self.reachable(&home) {
+                log::info!("app: {home:?} lost its row with its last tab");
+                self.select_home(Home::Others, window, cx);
+            }
             cx.notify();
             return;
         }
@@ -238,16 +276,15 @@ impl Workspace {
         }
     }
 
-    /// Shows the selected home's next tab, or the one before, round the ends.
+    /// Shows the selected home's next tab, or the one before, round the ends; with none shown, the first or the last.
     pub(super) fn step(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
         let strip = self.strip();
-        let Some(at) = self
+        let at = self
             .current_id()
-            .and_then(|id| strip.iter().position(|&tab| tab == id))
-        else {
-            return;
-        };
-        self.show(strip[step(at, strip.len(), forward)], window, cx);
+            .and_then(|id| strip.iter().position(|&tab| tab == id));
+        if let Some(next) = stepped(at, strip.len(), forward) {
+            self.show(strip[next], window, cx);
+        }
     }
 
     /// Moves the strip's tab `from` to place `to`, as a drag asks.

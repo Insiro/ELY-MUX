@@ -22,6 +22,7 @@ use crate::{
         Home, TabId,
         claude::{self, End, Heard, KEY, Mode, Watch},
     },
+    sessions::Session,
     term::{Launch, shell},
 };
 
@@ -102,6 +103,31 @@ pub(super) fn ready(
     Ok(if fish { Hearing::Key } else { Hearing::Marks })
 }
 
+/// `session` runs Claude, or Codex as `mode` says, by id `claude`, heard as `hearing` says.
+pub(super) fn watch_claude(
+    session: &mut Session,
+    claude: String,
+    mode: Mode,
+    hearing: Hearing,
+    cx: &mut App,
+) {
+    match mode {
+        Mode::Codex => session.codex = Some(claude),
+        Mode::New | Mode::Resume => session.claude = Some(claude),
+        // Its hook names it, as one typed.
+        Mode::CodexNew => {}
+    }
+    let watched = hearing != Hearing::Blind;
+    session.watch = if watched {
+        Watch::Starting
+    } else {
+        Watch::Blind
+    };
+    session.keyed = hearing == Hearing::Key;
+    let terminal = session.terminal.clone();
+    terminal.update(cx, |view, _| view.watch_marks(watched));
+}
+
 impl Workspace {
     /// A tab of `agent` in the set shell in `home`, else the selected one, where a new tab starts; a failure is told.
     pub fn new_agent(
@@ -112,7 +138,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if let Some(home) = home {
-            self.select_home(home, window, cx);
+            self.make_room(home, window, cx);
         }
         let mut gone = Gone::new();
         let Some(start) = self.start_in(&mut gone, window, cx) else {
@@ -161,13 +187,13 @@ impl Workspace {
     pub fn copy_claude(&self, id: TabId, cx: &mut App) {
         let claude = self
             .index(id)
-            .and_then(|at| self.tabs[at].term()?.claude.clone());
+            .and_then(|at| self.tabs[at].claude().cloned());
         match claude {
             Some(claude) => {
                 log::info!("app: copied Claude session {claude}");
                 cx.write_to_clipboard(ClipboardItem::new_string(claude));
             }
-            None => log::error!("app: tab {} runs no Claude to copy", id.0),
+            None => log::error!("app: tab {} holds no Claude to copy", id.0),
         }
     }
 
@@ -224,37 +250,6 @@ impl Workspace {
         terminal.update(cx, |view, _| view.watch_marks(false));
         self.dirty(cx);
         cx.notify();
-    }
-
-    /// Tab `id` runs Claude, or Codex as `mode` says, by id `claude`, heard as `hearing` says.
-    pub(super) fn watch_claude(
-        &mut self,
-        (id, claude): (TabId, String),
-        mode: Mode,
-        hearing: Hearing,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(index) = self.index(id) else {
-            return;
-        };
-        let Some(session) = self.tabs[index].term_mut() else {
-            return;
-        };
-        match mode {
-            Mode::Codex => session.codex = Some(claude),
-            Mode::New | Mode::Resume => session.claude = Some(claude),
-            // Its hook names it, as one typed.
-            Mode::CodexNew => {}
-        }
-        let watched = hearing != Hearing::Blind;
-        session.watch = if watched {
-            Watch::Starting
-        } else {
-            Watch::Blind
-        };
-        session.keyed = hearing == Hearing::Key;
-        let terminal = session.terminal.clone();
-        terminal.update(cx, |view, _| view.watch_marks(watched));
     }
 
     /// Tells and forgets tab `id`'s agent, held as `held`, if its command has not started 20 s after the shell's first prompt: a slow rc or a cold WSL counts not.

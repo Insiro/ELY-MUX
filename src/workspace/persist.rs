@@ -1,4 +1,4 @@
-//! `workspace.json` kept: a snapshot 0.5 s after a change and at close, restored at start, each home's tabs woken as it is selected.
+//! `workspace.json` kept: a snapshot 0.5 s after a change and at close, restored at start, each home's tabs woken as it is selected and started as each is first shown.
 
 use std::{
     fs,
@@ -30,8 +30,7 @@ use super::{
 use crate::{
     projects::{
         Home, TabId,
-        claude::Modes,
-        store::{self, Loaded, SavedTab, State},
+        store::{self, Loaded, State},
     },
     settings::SettingsStore,
     term::{Launch, config, shell::Start, spawn},
@@ -50,8 +49,6 @@ pub struct Boot {
     pub folder: Option<PathBuf>,
     /// A program to run in a tab of its folder's home, as `shot` asks.
     pub launch: Option<Launch>,
-    /// How each saved Claude tab starts, found off the main thread.
-    pub modes: Modes,
 }
 
 impl Boot {
@@ -60,17 +57,12 @@ impl Boot {
         let path = store::default_path()?;
         let loaded = store::load(&path)?;
         let mtime = modified(&path);
-        let modes = match &loaded {
-            Loaded::Fresh(state) | Loaded::Ok(state) => Modes::find(claude_ids(state)),
-            Loaded::Corrupt { .. } => Modes::default(),
-        };
         Ok(Self {
             path,
             loaded,
             mtime,
             folder,
             launch: None,
-            modes,
         })
     }
 }
@@ -128,17 +120,6 @@ impl Writer {
     }
 }
 
-/// Every Claude id `state` keeps.
-fn claude_ids(state: &State) -> Vec<String> {
-    let trees = state.projects.iter().flat_map(|project| &project.spaces);
-    let tabs = trees.flat_map(|tree| &tree.tabs).chain(&state.others.tabs);
-    tabs.filter_map(|tab| match tab {
-        SavedTab::Terminal { claude, .. } => claude.clone(),
-        SavedTab::Doc { .. } | SavedTab::Ext { .. } => None,
-    })
-    .collect()
-}
-
 fn modified(path: &Path) -> Option<SystemTime> {
     fs::metadata(path).and_then(|meta| meta.modified()).ok()
 }
@@ -167,7 +148,6 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> anyhow::Result<()> {
-        self.modes = boot.modes;
         self.hear_agents(cx);
         self.find_agents(cx);
         let (state, corrupt) = match boot.loaded {
@@ -212,15 +192,16 @@ impl Workspace {
         let mut pending = None;
         if let Some(launch) = boot.launch {
             let home = self.home_for(&launch.cwd);
-            self.select_home(home.clone(), window, cx);
+            self.make_room(home.clone(), window, cx);
             let (pty, events) = spawn(&launch, (80, 24), (8, 16), config(SettingsStore::get(cx)))?;
             let start = Some(launch.cwd.clone());
-            let id = self.add(pty, events, launch, (Vec::new(), home, start), window, cx);
+            let session = Self::hold(pty, events, launch, (Vec::new(), start), window, cx);
+            let id = self.add(session, home, cx);
             self.show(id, window, cx);
         } else if let Some(folder) = boot.folder {
             let home = self.home_for(&folder);
             log::info!("workspace: {} opens in {home:?}", folder.display());
-            self.select_home(home.clone(), window, cx);
+            self.make_room(home.clone(), window, cx);
             let mut gone = Gone::new();
             let shell = set_shell(&mut gone, cx);
             let start = Start::In(folder.clone());
@@ -232,8 +213,10 @@ impl Workspace {
             // An extension's home waits for its extension to be read, Others meanwhile.
             if let Home::Ext(_) = &selected {
                 self.synced.pending = Some(selected.clone());
+                self.make_room(selected, window, cx);
+            } else {
+                self.select_home(selected, window, cx);
             }
-            self.select_home(selected, window, cx);
             if self.tabs.is_empty() && self.dormant.is_empty() {
                 self.new_tab(window, cx)?;
             }
@@ -281,8 +264,8 @@ impl Workspace {
             .tabs
             .iter()
             .filter_map(|tab| {
-                let shown = (self.shown.get(&tab.home))
-                    .and_then(|id| self.index(*id))
+                let shown = wake::last_shown(&tab.home, &self.shown, &self.resting)
+                    .and_then(|id| self.index(id))
                     .and_then(|at| self.tabs[at].kept_shown(cx));
                 let shown = shown == Some(tab.id);
                 Some((tab.home.clone(), saved(&tab.body, cx)?, shown))
@@ -379,35 +362,33 @@ impl Workspace {
             .into_iter()
             .map(|at| self.tabs[at].id)
             .collect();
-        if self.shown.get(&old) == Some(&id) {
+        let front = self.shown.get(&old) == Some(&id);
+        if front {
             match neighbor(&left, id) {
                 Some(next) => self.shown.insert(old.clone(), next),
                 None => self.shown.remove(&old),
             };
         }
-        if self.selected == old {
+        if self.resting.get(&old) == Some(&id) {
+            self.resting.remove(&old);
+        }
+        if front && self.selected == old {
             self.selected = home.clone();
         }
         self.tabs[at].home = home.clone();
-        self.shown.insert(home, id);
+        match front {
+            true => self.shown.insert(home, id),
+            false => self.resting.insert(home, id),
+        };
         self.dirty(cx);
         cx.notify();
     }
 
-    /// What shows while the selected home's tabs wait for its missing folder, or failed to start.
-    pub(super) fn asleep(&self, cx: &Context<Self>) -> AnyElement {
+    /// What shows while the selected home's tabs wait for its missing folder.
+    pub(super) fn missing(&self, cx: &Context<Self>) -> AnyElement {
         let path = match &self.selected {
             Home::Tree { path, .. } => path.display().to_string(),
             Home::Ext(_) | Home::Others => String::new(),
-        };
-        let failed = self
-            .dormant
-            .get(&self.selected)
-            .is_some_and(|asleep| asleep.failed);
-        let (title, hint) = if failed {
-            ("et.empty.failed", "et.empty.failed_hint")
-        } else {
-            ("et.empty.missing", "et.empty.missing_hint")
         };
         let (workspace, retried) = (cx.entity(), cx.entity());
         let forget = Button::new("forget-tabs", text(cx, "et.empty.forget", &[]))
@@ -422,7 +403,7 @@ impl Workspace {
                 })
             });
         let actions = div().flex().gap_2().child(retry).child(forget);
-        let title = text(cx, title, &[]);
+        let title = text(cx, "et.empty.missing", &[]);
         div()
             .size_full()
             .flex()
@@ -430,7 +411,7 @@ impl Workspace {
             .justify_center()
             .child(
                 EmptyState::new("folder-missing", IconName::TriangleAlert, title)
-                    .body(text(cx, hint, &[("path", &path)]))
+                    .body(text(cx, "et.empty.missing_hint", &[("path", &path)]))
                     .action(actions),
             )
             .into_any_element()
@@ -441,4 +422,4 @@ mod ends;
 mod shape;
 #[cfg(test)]
 mod tests;
-mod wake;
+pub(super) mod wake;

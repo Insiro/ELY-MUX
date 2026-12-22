@@ -2,7 +2,12 @@ use std::path::PathBuf;
 
 use gpui::{App, AppContext, Context, Window};
 
-use super::{Body, Tab, Workspace, claude::ready, folder::said, projects::notice};
+use super::{
+    Body, Tab, Workspace,
+    claude::{ready, watch_claude},
+    folder::said,
+    projects::notice,
+};
 use crate::{
     projects::{
         Home, TabId,
@@ -99,8 +104,8 @@ impl Workspace {
             StartIn::Home => Some(Start::Home),
             StartIn::Session => Some(
                 self.current()
-                    .and_then(|tab| tab.term())
-                    .map_or(Start::Home, |s| Start::In(s.folder.clone())),
+                    .and_then(Tab::folder)
+                    .map_or(Start::Home, |folder| Start::In(folder.to_path_buf())),
             ),
             StartIn::Folder => {
                 let (start, why) = folder_or_home(&settings.start_folder);
@@ -188,10 +193,29 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> anyhow::Result<TabId> {
-        // A saved home wakes first, so its tabs come before this one.
+        // A saved home's tabs come before this one, asleep.
         if self.dormant.contains_key(&home) {
             let _ = self.wake(&home, window, cx);
         }
+        let session = self.session((shell, args), start, claude, window, cx)?;
+        let id = self.add(session, home, cx);
+        if let Some(at) = after.and_then(|after| self.index(after)) {
+            let tab = self.tabs.pop().expect("the tab just added");
+            self.tabs.insert(at + 1, tab);
+        }
+        self.dirty(cx);
+        Ok(id)
+    }
+
+    /// A session of `shell` with `args` from `start`, running `claude` if given, in no tab yet.
+    pub(super) fn session(
+        &self,
+        (shell, args): (&str, Vec<String>),
+        start: Start,
+        claude: Option<(String, Mode)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<Session> {
         let settings = SettingsStore::get(cx);
         let started = match &start {
             Start::Home => None,
@@ -204,28 +228,41 @@ impl Workspace {
             None => None,
         };
         let (pty, events) = spawn(&launch, (80, 24), (8, 16), config(settings))?;
-        let id = self.add(pty, events, launch, (args, home, started), window, cx);
+        let mut session = Self::hold(pty, events, launch, (args, started), window, cx);
         if let (Some((claude, mode)), Some(hearing)) = (claude, hearing) {
-            self.watch_claude((id, claude), mode, hearing, cx);
+            watch_claude(&mut session, claude, mode, hearing, cx);
         }
-        if let Some(at) = after.and_then(|after| self.index(after)) {
-            let tab = self.tabs.pop().expect("the tab just added");
-            self.tabs.insert(at + 1, tab);
-        }
-        self.dirty(cx);
-        Ok(id)
+        Ok(session)
     }
 
-    /// A tab of `pty` in `home`, last in the list.
-    pub(super) fn add(
-        &mut self,
+    /// The next tab's id.
+    pub(super) fn mint(&mut self) -> TabId {
+        let id = TabId(self.next_tab);
+        self.next_tab += 1;
+        id
+    }
+
+    /// A tab of `session` in `home`, last in the list.
+    pub(super) fn add(&mut self, session: Session, home: Home, cx: &App) -> TabId {
+        let id = self.mint();
+        session.opens(id, &home, cx);
+        self.tabs.push(Tab {
+            id,
+            home,
+            body: Body::Term(Box::new(session)),
+        });
+        id
+    }
+
+    /// The session of `pty`, its terminal heard, out of view.
+    pub(super) fn hold(
         pty: Pty,
         events: Events,
         launch: Launch,
-        (args, home, start): (Vec<String>, Home, Option<PathBuf>),
+        (args, start): (Vec<String>, Option<PathBuf>),
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> TabId {
+    ) -> Session {
         let terminal = cx.new(|cx| TerminalView::new(pty, events, window, cx));
         // WSL started at its own home stands where Windows' home is not; its OSC 7 says where.
         let wsl_home = (launch.program.as_ref())
@@ -241,21 +278,12 @@ impl Workspace {
             .program
             .as_ref()
             .map_or_else(String::new, |(program, _)| program.clone());
-        let pid = terminal.read(cx).pid();
         let pane = launch
             .env
             .iter()
             .find(|(name, _)| name == crate::agents::PANE);
         let pane = pane.map(|(_, pane)| pane.clone()).unwrap_or_default();
-        let id = TabId(self.next_tab);
-        self.next_tab += 1;
-        log::info!(
-            "app: tab {} opens {pid} in {} of {:?}",
-            id.0,
-            launch.cwd.display(),
-            home
-        );
-        let session = Session {
+        Session {
             terminal,
             title: String::new(),
             name: String::new(),
@@ -280,12 +308,6 @@ impl Workspace {
             restarting: false,
             job: Default::default(),
             _events: events,
-        };
-        self.tabs.push(Tab {
-            id,
-            home,
-            body: Body::Term(Box::new(session)),
-        });
-        id
+        }
     }
 }

@@ -111,10 +111,9 @@ impl Workspace {
     fn move_warnings(&self, from: &Path, cx: &App) -> Vec<SharedString> {
         let mut warnings = Vec::new();
         let open: Vec<String> = (self.tabs.iter())
-            .filter(|tab| match (tab.doc(), tab.term()) {
-                (Some(doc), _) => doc.read(cx).path().starts_with(from),
-                (_, Some(session)) => session.folder.starts_with(from),
-                _ => false,
+            .filter(|tab| match tab.doc() {
+                Some(doc) => doc.read(cx).path().starts_with(from),
+                None => tab.folder().is_some_and(|folder| folder.starts_with(from)),
             })
             .map(|tab| tab.title(cx).to_string())
             .collect();

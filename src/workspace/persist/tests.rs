@@ -4,23 +4,23 @@ use super::{shape::*, *};
 use crate::{
     projects::{
         Worktree, home_of,
-        store::{SavedProject, SavedSpace, SavedTree},
+        store::{SavedProject, SavedSpace, SavedTab, SavedTerm, SavedTree},
     },
-    workspace::projects::Trees,
+    workspace::{
+        projects::Trees,
+        tabs::{Body, Tab},
+    },
 };
 
 fn tab(folder: &str, name: &str) -> SavedTab {
-    SavedTab::Terminal {
+    SavedTab::Terminal(SavedTerm {
         name: name.into(),
         shell: "/bin/zsh".into(),
         args: vec!["-l".into()],
         folder: (!folder.is_empty()).then(|| PathBuf::from(folder)),
         claude: (name == "claude").then(|| "6f1c2b3a-1d2e-4f5a-8b6c-7d8e9f0a1b2c".into()),
-        codex: None,
-        screen: String::new(),
-        screen_at: 0,
-        viewed: None,
-    }
+        ..SavedTerm::default()
+    })
 }
 
 fn tree(project: &str, path: &str) -> Home {
@@ -124,6 +124,114 @@ fn live_tabs_save_in_order_with_the_one_shown() {
 }
 
 #[test]
+fn tabs_asleep_save_back_as_they_were_in_their_places() {
+    let mut original = saved_state();
+    let feat = &mut original.projects[0].spaces[1].tabs;
+    if let SavedTab::Terminal(term) = &mut feat[0] {
+        (term.title, term.screen, term.screen_at) = ("vim".into(), "$ ls\nsrc".into(), 9);
+        term.viewed = Some("/p/app".into());
+    }
+    // A document between them opened as the home woke.
+    let doc = SavedTab::Doc {
+        path: "/p/app-feat/README.md".into(),
+    };
+    feat.insert(1, doc.clone());
+    original.projects[0].spaces[1].shown = 2;
+    let (projects, mut dormant, selected) = parts(original.clone(), &mut 0);
+    let home = tree("/p/app", "/p/app-feat");
+    let asleep = dormant.remove(&home).expect("dormant feature tabs");
+    let tabs: Vec<Option<Tab>> = (asleep.tabs.into_iter().enumerate())
+        .map(|(at, saved)| match saved {
+            SavedTab::Terminal(saved) => Some(Tab {
+                id: TabId(at as u64),
+                home: home.clone(),
+                body: Body::Asleep(Box::new(saved)),
+            }),
+            _ => None,
+        })
+        .collect();
+    let sleepers = || tabs.iter().flatten();
+    assert_eq!(sleepers().count(), 2);
+    assert!(sleepers().all(|tab| tab.asleep() && tab.term().is_none() && tab.kept()));
+    assert_eq!(
+        sleepers().filter_map(|tab| tab.claude()).count(),
+        1,
+        "its session waits with it"
+    );
+    let live = tabs
+        .iter()
+        .enumerate()
+        .map(|(at, tab)| {
+            let kept = tab.as_ref().map(|tab| match &tab.body {
+                Body::Asleep(saved) => asleep_as(saved),
+                _ => unreachable!("each is asleep"),
+            });
+            (
+                home.clone(),
+                kept.unwrap_or_else(|| doc.clone()),
+                at == asleep.shown,
+            )
+        })
+        .collect();
+    assert_eq!(state(&projects, live, &dormant, &selected), original);
+}
+
+#[test]
+fn a_home_opens_with_its_last_tab_or_none_and_keeps_which_was_last() {
+    use super::wake::{last_shown, opens};
+    use crate::settings::OpenWith;
+    let home = tree("/p/app", "/p/app-feat");
+    let last = TabId(7);
+    for (with, open) in [(OpenWith::LastTab, Some(last)), (OpenWith::None, None)] {
+        let (mut shown, mut resting) = (HashMap::new(), HashMap::new());
+        assert_eq!(opens(with, &home, last, &mut shown, &mut resting), open);
+        assert_eq!(shown.get(&home).copied(), open, "{with:?}");
+        assert_eq!(last_shown(&home, &shown, &resting), Some(last), "{with:?}");
+        assert_eq!(last_shown(&Home::Others, &shown, &resting), None);
+        // A tab shown since is the last one.
+        shown.insert(home.clone(), TabId(9));
+        assert_eq!(last_shown(&home, &shown, &resting), Some(TabId(9)));
+    }
+}
+
+#[test]
+fn what_a_home_opens_with_counts_once_and_its_start_screen_stays() {
+    use super::wake::{last_shown, opens, rests};
+    use crate::settings::OpenWith;
+    let home = tree("/p/app", "/p/app-feat");
+    let (_, mut dormant, _) = parts(saved_state(), &mut 0);
+    let (mut shown, mut resting) = (HashMap::new(), HashMap::new());
+    // As `turn` picks the tab to show, `last` each home's saved one.
+    let mut enter = |with, shown: &mut HashMap<Home, TabId>, resting: &mut HashMap<Home, TabId>| {
+        let woken = dormant.remove(&home).map(|_| TabId(1));
+        woken
+            .and_then(|last| opens(with, &home, last, shown, resting))
+            .or_else(|| shown.get(&home).copied())
+    };
+    assert_eq!(enter(OpenWith::None, &mut shown, &mut resting), None);
+    assert_eq!(
+        enter(OpenWith::LastTab, &mut shown, &mut resting),
+        None,
+        "left on its start screen"
+    );
+    (_, _) = (resting.remove(&home), shown.insert(home.clone(), TabId(2)));
+    assert_eq!(
+        enter(OpenWith::None, &mut shown, &mut resting),
+        Some(TabId(2)),
+        "left on a tab"
+    );
+    assert_eq!(rests(&home, &mut shown, &mut resting), Some(TabId(2)));
+    assert_eq!(enter(OpenWith::LastTab, &mut shown, &mut resting), None);
+    assert_eq!(last_shown(&home, &shown, &resting), Some(TabId(2)), "saved");
+    assert_eq!(
+        rests(&home, &mut shown, &mut resting),
+        None,
+        "there already"
+    );
+    assert_eq!(last_shown(&home, &shown, &resting), Some(TabId(2)));
+}
+
+#[test]
 fn live_and_dormant_tabs_of_one_home_both_save() {
     let others = Home::Others;
     let dormant = HashMap::from([(
@@ -131,7 +239,6 @@ fn live_and_dormant_tabs_of_one_home_both_save() {
         Dormant {
             shown: 0,
             tabs: vec![tab("/b", "")],
-            failed: false,
         },
     )]);
     let live = vec![(others.clone(), tab("/a", ""), true)];
@@ -230,7 +337,6 @@ fn a_document_whose_file_is_gone_waits_to_wake_as_any_tab() {
     let (projects, dormant, selected) = parts(original.clone(), &mut next);
     let asleep = &dormant[&Home::Others];
     assert_eq!(asleep.tabs[1], gone);
-    assert!(!asleep.failed, "a missing file is no failed start");
     assert_eq!(state(&projects, Vec::new(), &dormant, &selected), original);
 }
 
@@ -259,11 +365,8 @@ fn a_plain_tab_keeps_its_screen_and_an_agent_s_keeps_none() {
 #[test]
 fn a_saved_screen_round_trips_and_none_writes_none() {
     let mut kept = tab("/p", "plain");
-    if let SavedTab::Terminal {
-        screen, screen_at, ..
-    } = &mut kept
-    {
-        (*screen, *screen_at) = ("$ make\nok".into(), 1_700_000_000);
+    if let SavedTab::Terminal(term) = &mut kept {
+        (term.screen, term.screen_at) = ("$ make\nok".into(), 1_700_000_000);
     }
     let text = serde_json::to_string(&kept).unwrap();
     assert!(text.contains("\"screen\":\"$ make\\nok\""), "{text}");

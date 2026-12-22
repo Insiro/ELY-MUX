@@ -302,7 +302,7 @@ impl Workspace {
         let places: Vec<usize> = (0..self.tabs.len())
             .filter(|&at| {
                 let tab = &self.tabs[at];
-                &tab.home == home && (tab.term().is_some() || tab.doc().is_some())
+                &tab.home == home && tab.kept()
             })
             .collect();
         match places.get(index) {

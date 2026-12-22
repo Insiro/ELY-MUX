@@ -1,20 +1,16 @@
 use std::{collections::HashMap, path::PathBuf};
 
 use super::*;
-use crate::workspace::persist::shape::state;
+use crate::{projects::store::SavedTerm, workspace::persist::shape::state};
 
 fn tab(name: &str) -> SavedTab {
-    SavedTab::Terminal {
+    SavedTab::Terminal(SavedTerm {
         name: name.into(),
         shell: "/bin/zsh".into(),
-        args: Vec::new(),
         folder: Some(PathBuf::from("/p/a")),
         claude: (name == "claude").then(|| "6f1c2b3a-1d2e-4f5a-8b6c-7d8e9f0a1b2c".into()),
-        codex: None,
-        screen: String::new(),
-        screen_at: 0,
-        viewed: None,
-    }
+        ..SavedTerm::default()
+    })
 }
 
 fn a() -> Home {
@@ -38,7 +34,9 @@ fn end(at: Instant, index: usize, shown: bool, name: &str) -> Ended {
 fn names(live: &[(Home, SavedTab, bool)]) -> Vec<String> {
     live.iter()
         .map(|(_, tab, shown)| match tab {
-            SavedTab::Terminal { name, .. } => format!("{name}{}", if *shown { "*" } else { "" }),
+            SavedTab::Terminal(SavedTerm { name, .. }) => {
+                format!("{name}{}", if *shown { "*" } else { "" })
+            }
             SavedTab::Doc { .. } | SavedTab::Ext { .. } => "doc".into(),
         })
         .collect()

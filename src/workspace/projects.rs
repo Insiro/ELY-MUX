@@ -464,6 +464,7 @@ impl Workspace {
             );
         }
         self.shown.retain(|home, _| !inside(home));
+        self.resting.retain(|home, _| !inside(home));
         self.dormant.retain(|home, _| !inside(home));
         self.drop_parked(inside);
         self.dirty(cx);

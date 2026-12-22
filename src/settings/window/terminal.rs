@@ -16,7 +16,7 @@ use gpui::{
 use super::{OpenSettings, SettingsWindow, choice, set, switch};
 use crate::{
     menus::{Bigger, Minimize, Quit, ResetSize, Smaller},
-    settings::{OptionAsAlt, SCROLLBACK, SettingsStore, StartIn},
+    settings::{OpenWith, OptionAsAlt, SCROLLBACK, SettingsStore, StartIn},
     term::input::{self, Clear, Find, NextPrompt, PreviousPrompt, ResetModes},
     updates::{self, Updates, VERSION},
     workspace::{
@@ -33,6 +33,12 @@ const OPTIONS: [(OptionAsAlt, &str, &str); 4] = [
     (OptionAsAlt::Left, "left", "et.option.left"),
     (OptionAsAlt::Right, "right", "et.option.right"),
     (OptionAsAlt::Both, "both", "et.option.both"),
+];
+
+/// What a workspace opens with, as its control shows them.
+const OPENS: [(OpenWith, &str, &str); 2] = [
+    (OpenWith::LastTab, "last_tab", "et.opens.last"),
+    (OpenWith::None, "none", "et.opens.none"),
 ];
 
 /// The sessions a digit shows, Cmd-1 to Cmd-8.
@@ -64,6 +70,14 @@ impl SettingsWindow {
                 let this = this.clone();
                 move |value, _, cx| start_in(&this, value, cx)
             });
+        let opens = choice(
+            &this,
+            "open_with",
+            &OPENS,
+            settings.open_with,
+            |settings, open| settings.open_with = open,
+            cx,
+        );
         let lines = NumberInput::new(("scrollback", self.drafts), f64::from(settings.scrollback))
             .range(f64::from(*SCROLLBACK.start()), f64::from(*SCROLLBACK.end()))
             .step(1000.)
@@ -85,6 +99,7 @@ impl SettingsWindow {
                     .description(word("et.terminal.start_folder_hint"))
                     .control(folder),
             )
+            .row(SettingsRow::new(word("et.terminal.opens")).control(opens))
             .row(SettingsRow::new(word("et.terminal.scrollback")).control(lines));
         // Off macOS, Alt is always Alt.
         if cfg!(target_os = "macos") {

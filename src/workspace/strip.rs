@@ -62,11 +62,21 @@ impl Workspace {
                 let claude = session.claude.clone();
                 let full = SettingsStore::get(cx).session_menu;
                 let restart = self.restartable(id, cx);
-                let menu = menu::tab(&workspace, id, (full, claude, restart), cx);
+                let menu = menu::tab(&workspace, id, (full, claude, restart), true, cx);
                 match self.view_menu(id, cx) {
                     Some(view) => menu.separator().item(view),
                     None => menu,
                 }
+            }
+            Body::Asleep(saved) => {
+                let full = SettingsStore::get(cx).session_menu;
+                menu::tab(
+                    &workspace,
+                    id,
+                    (full, saved.claude.clone(), None),
+                    false,
+                    cx,
+                )
             }
             Body::Doc(doc) => doctabs::menu(&workspace, id, doc.read(cx), cx),
             Body::Diff(diff) => crate::ide::diff::menu(diff.read(cx).serial, cx),
@@ -84,6 +94,10 @@ impl Workspace {
                     Need::Calm if session.agent() => IconName::Bot,
                     need => icon(need),
                 },
+                Body::Asleep(saved) if saved.claude.is_some() || saved.codex.is_some() => {
+                    IconName::Bot
+                }
+                Body::Asleep(_) => IconName::Terminal,
                 Body::Doc(doc) if doc.read(cx).missing() => IconName::CircleX,
                 Body::Doc(doc) => doc.read(cx).kind().icon(),
                 Body::Diff(diff) if !diff.read(cx).seen => IconName::Bell,
@@ -94,6 +108,7 @@ impl Workspace {
                 id,
                 title: tab.title(cx).into(),
                 icon,
+                asleep: tab.asleep(),
                 menu: self.tab_menu(id, cx),
             })
         });
@@ -103,6 +118,21 @@ impl Workspace {
             settings.drag_sessions,
             cx,
         );
+        // An empty home shows the start screen already.
+        let start = (!self.strip().is_empty()).then(|| {
+            let start = workspace.clone();
+            let variant = match self.current_id() {
+                Some(_) => ButtonVariant::Ghost,
+                None => ButtonVariant::Secondary,
+            };
+            IconButton::new("start-screen", IconName::House)
+                .variant(variant)
+                .size(ControlSize::Sm)
+                .tooltip(text(cx, "et.tip.start", &[]))
+                .on_click(move |_, window, cx| {
+                    start.update(cx, |this, cx| this.show_start(window, cx))
+                })
+        });
         let new = workspace.clone();
         let plus = IconButton::new("new-tab", IconName::Plus)
             .variant(ButtonVariant::Ghost)
@@ -119,10 +149,12 @@ impl Workspace {
             .flex_none()
             .items_center()
             .gap_1()
+            .pl_1()
             .pr_2()
             .on_drop(move |drag: &TreeDrag, window, cx| {
                 dropped.update(cx, |this, cx| this.dropped_on_strip(drag, window, cx))
             })
+            .children(start)
             .child(div().flex_1().min_w_0().child(strip))
             .child(plus)
             .child(crate::profiles::button(&workspace, &self.found, cx))
@@ -130,7 +162,7 @@ impl Workspace {
             .children(more)
     }
 
-    /// What the terminal's place shows while the home holds no tab; an extension's offers its views.
+    /// What the terminal's place shows while the home shows no tab, whether it holds some or none; an extension's offers its views.
     pub(super) fn empty(&self, cx: &Context<Self>) -> AnyElement {
         if let Home::Ext(id) = &self.selected {
             return self.ext_empty(id, cx);
@@ -166,14 +198,18 @@ impl Workspace {
             });
         let new = div().flex().gap_2().child(new).child(new_claude);
         let new = new.child(new_codex).child(add);
+        let (title, hint) = match self.strip().is_empty() {
+            true => ("et.tab.empty", "et.tab.empty_hint"),
+            false => ("et.tab.none", "et.tab.none_hint"),
+        };
         div()
             .size_full()
             .flex()
             .items_center()
             .justify_center()
             .child(
-                EmptyState::new("no-tab", IconName::Terminal, text(cx, "et.tab.empty", &[]))
-                    .body(text(cx, "et.tab.empty_hint", &[]))
+                EmptyState::new("no-tab", IconName::Terminal, text(cx, title, &[]))
+                    .body(text(cx, hint, &[]))
                     .action(new),
             )
             .into_any_element()

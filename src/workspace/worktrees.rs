@@ -286,6 +286,7 @@ impl Workspace {
         log::info!("app: worktree {} removed", path.display());
         self.forget_panels(|kept| *kept == home, vec![path.to_path_buf()], cx);
         self.shown.remove(&home);
+        self.resting.remove(&home);
         self.dormant.remove(&home);
         self.drop_parked(|parked| *parked == home);
         self.refresh(project, cx);
