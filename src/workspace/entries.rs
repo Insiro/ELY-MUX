@@ -114,7 +114,7 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Drops extension `id`'s entry and closes its tabs; a busy terminal or an agent among them asks first.
+    /// Drops extension `id`'s entry and closes its tabs; a busy terminal or an agent among them, asleep or not, asks first.
     fn drop_ext(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let home = Home::Ext(id.to_string());
         let Some(entry) = self
@@ -126,7 +126,8 @@ impl Workspace {
             return;
         };
         let terms = self.tabs.iter().filter(|tab| tab.home == home);
-        let busy = (terms.filter_map(Tab::term)).any(|s| s.agent() || s.terminal.read(cx).busy());
+        let busy = (terms.filter_map(Tab::term)).any(|s| s.agent() || s.terminal.read(cx).busy())
+            || self.sleeping_agents(|held| *held == home) > 0;
         match busy {
             true => {
                 log::info!("app: extension {id} went; its busy tabs ask before its entry goes");

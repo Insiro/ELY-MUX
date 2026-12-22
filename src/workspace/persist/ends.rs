@@ -82,7 +82,7 @@ impl Workspace {
         let end = Ended {
             id,
             at: Instant::now(),
-            shown: self.shown.get(&home) == Some(&id),
+            shown: self.shown.last(&home) == Some(id),
             tab,
             home,
             index,

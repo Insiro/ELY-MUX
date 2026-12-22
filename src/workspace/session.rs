@@ -195,7 +195,7 @@ impl Workspace {
     ) -> anyhow::Result<TabId> {
         // A saved home's tabs come before this one, asleep.
         if self.dormant.contains_key(&home) {
-            let _ = self.wake(&home, window, cx);
+            self.wake(&home, window, cx);
         }
         let session = self.session((shell, args), start, claude, window, cx)?;
         let id = self.add(session, home, cx);

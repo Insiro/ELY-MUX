@@ -208,6 +208,14 @@ impl Workspace {
                         format!("{message} {more}").into()
                     }
                 };
+                let message = match self.sleeping_agents(|home| project.holds(home)) {
+                    0 => message,
+                    count => {
+                        let count = count.to_string();
+                        let more = text(cx, "et.projects.remove_asleep", &[("count", &count)]);
+                        format!("{message} {more}").into()
+                    }
+                };
                 ConfirmDialog::new("remove-project", title, message, closed)
                     .confirm(text(cx, "et.projects.remove_confirm", &[]))
                     .destructive()
@@ -249,13 +257,20 @@ impl Workspace {
             }
             Asking::CloseClaude { id } => {
                 let id = *id;
-                let codex = self.index(id).and_then(|at| self.tabs[at].term());
-                // A fresh Codex holds no id until its hook names one; a Claude the tab started always does.
-                let codex = codex
-                    .is_some_and(|s| s.codex.is_some() || (s.claude.is_none() && s.watch.owns()));
-                let (title, message) = match codex {
-                    true => ("et.codex.close_title", "et.codex.close_body"),
-                    false => ("et.claude.close_title", "et.claude.close_body"),
+                let (codex, asleep) = match &self.tabs[self.index(id)?].body {
+                    // A fresh Codex holds no id until its hook names one; a Claude the tab started always does.
+                    Body::Term(s) => (
+                        s.codex.is_some() || (s.claude.is_none() && s.watch.owns()),
+                        false,
+                    ),
+                    Body::Asleep(saved) => (saved.claude.is_none(), true),
+                    _ => return None,
+                };
+                let (title, message) = match (codex, asleep) {
+                    (true, false) => ("et.codex.close_title", "et.codex.close_body"),
+                    (true, true) => ("et.codex.close_title", "et.codex.close_asleep"),
+                    (false, false) => ("et.claude.close_title", "et.claude.close_body"),
+                    (false, true) => ("et.claude.close_title", "et.claude.close_asleep"),
                 };
                 let (title, message) = (text(cx, title, &[]), text(cx, message, &[]));
                 ConfirmDialog::new("close-claude", title, message, closed)

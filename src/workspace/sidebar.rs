@@ -52,8 +52,8 @@ impl Workspace {
             log::info!("app: {home:?} has no row; Others is selected");
             return self.turn(Home::Others, start, window, cx);
         }
-        let woken = self.wake(&home, window, cx);
-        let shown = woken.or_else(|| self.shown.get(&home).copied());
+        self.wake(&home, window, cx);
+        let shown = self.shown.get(&home);
         let sleeps = |id: &TabId| self.index(*id).is_some_and(|at| self.tabs[at].asleep());
         match shown.filter(|id| start || !sleeps(id)) {
             Some(id) => self.show(id, window, cx),

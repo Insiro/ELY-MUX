@@ -264,7 +264,7 @@ impl Workspace {
             .tabs
             .iter()
             .filter_map(|tab| {
-                let shown = wake::last_shown(&tab.home, &self.shown, &self.resting)
+                let shown = (self.shown.last(&tab.home))
                     .and_then(|id| self.index(id))
                     .and_then(|at| self.tabs[at].kept_shown(cx));
                 let shown = shown == Some(tab.id);
@@ -362,24 +362,13 @@ impl Workspace {
             .into_iter()
             .map(|at| self.tabs[at].id)
             .collect();
-        let front = self.shown.get(&old) == Some(&id);
-        if front {
-            match neighbor(&left, id) {
-                Some(next) => self.shown.insert(old.clone(), next),
-                None => self.shown.remove(&old),
-            };
-        }
-        if self.resting.get(&old) == Some(&id) {
-            self.resting.remove(&old);
-        }
-        if front && self.selected == old {
+        let next = neighbor(&left, id);
+        let selected = self.selected == home;
+        let showed = self.shown.moves(id, (&old, &home), next, selected);
+        if showed && self.selected == old {
             self.selected = home.clone();
         }
-        self.tabs[at].home = home.clone();
-        match front {
-            true => self.shown.insert(home, id),
-            false => self.resting.insert(home, id),
-        };
+        self.tabs[at].home = home;
         self.dirty(cx);
         cx.notify();
     }
@@ -422,4 +411,4 @@ mod ends;
 mod shape;
 #[cfg(test)]
 mod tests;
-pub(super) mod wake;
+mod wake;

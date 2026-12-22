@@ -24,7 +24,7 @@ use crate::{
     files::{Files, Here},
     git::panel::{Acted, GitPanel},
     menus,
-    projects::{Home, TabId},
+    projects::Home,
     sessions::orb,
     settings::{PanelTab, SettingsStore, window::OpenSettings},
 };
@@ -46,6 +46,7 @@ mod preview;
 mod projects;
 mod refresh;
 mod session;
+mod showing;
 mod sidebar;
 mod strip;
 mod tabs;
@@ -98,9 +99,7 @@ pub struct Workspace {
     /// The home whose tabs the strip shows.
     selected: Home,
     /// The tab each home shows.
-    shown: HashMap<Home, TabId>,
-    /// The tab each home on its start screen showed last.
-    resting: HashMap<Home, TabId>,
+    shown: showing::Showing,
     next_tab: u64,
     /// The projects the left column lists, in order, and their groups.
     projects: Vec<Project>,
@@ -181,8 +180,7 @@ impl Workspace {
             focus: cx.focus_handle(),
             tabs: Vec::new(),
             selected: Home::Others,
-            shown: HashMap::new(),
-            resting: HashMap::new(),
+            shown: Default::default(),
             next_tab: 0,
             projects: Vec::new(),
             groups: Vec::new(),

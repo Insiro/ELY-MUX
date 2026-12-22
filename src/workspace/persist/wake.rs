@@ -1,9 +1,6 @@
 //! Each home's saved tabs brought back asleep as it is selected, and one started as it is first shown.
 
-use std::{
-    collections::{HashMap, HashSet},
-    path::Path,
-};
+use std::{collections::HashSet, path::Path};
 
 use ely_gpui_component::{buttons::Button, feedback::EmptyState, i18n::text, primitives::IconName};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div};
@@ -15,7 +12,7 @@ use crate::{
         claude::{self, Mode},
         store::{SavedTab, SavedTerm},
     },
-    settings::{OpenWith, SettingsStore},
+    settings::SettingsStore,
     term::shell::Start,
     workspace::{
         parked::show_again,
@@ -40,57 +37,23 @@ fn agent(saved: &SavedTerm) -> Option<(String, Mode)> {
     Some((id.clone(), mode))
 }
 
-/// Keeps `last` as the tab `home` shows, or as the one it showed while it opens with none; the tab to show.
-pub(super) fn opens(
-    with: OpenWith,
-    home: &Home,
-    last: TabId,
-    shown: &mut HashMap<Home, TabId>,
-    resting: &mut HashMap<Home, TabId>,
-) -> Option<TabId> {
-    let (kept, open) = match with {
-        OpenWith::LastTab => (shown, Some(last)),
-        OpenWith::None => (resting, None),
-    };
-    kept.entry(home.clone()).or_insert(last);
-    open
-}
-
-/// `home` shows no tab, the one it showed kept as its last; that tab.
-pub(in crate::workspace) fn rests(
-    home: &Home,
-    shown: &mut HashMap<Home, TabId>,
-    resting: &mut HashMap<Home, TabId>,
-) -> Option<TabId> {
-    let last = shown.remove(home)?;
-    resting.insert(home.clone(), last);
-    Some(last)
-}
-
-/// The tab `home` shows, else the last it showed.
-pub(super) fn last_shown(
-    home: &Home,
-    shown: &HashMap<Home, TabId>,
-    resting: &HashMap<Home, TabId>,
-) -> Option<TabId> {
-    shown.get(home).or_else(|| resting.get(home)).copied()
-}
-
 impl Workspace {
-    /// `home`'s saved tabs in their order, its terminals asleep, unless its folder is gone; the tab to show, none if the settings open it with none.
+    /// Brings `home`'s saved tabs back in their order, its terminals asleep, unless its folder is gone, and shows the last or none, as the settings say.
     pub(in crate::workspace) fn wake(
         &mut self,
         home: &Home,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<TabId> {
-        let asleep = self.dormant.remove(home)?;
+    ) {
+        let Some(asleep) = self.dormant.remove(home) else {
+            return;
+        };
         if let Home::Tree { path, .. } = home
             && !path.is_dir()
         {
             log::warn!("workspace: {} is missing; its tabs wait", path.display());
             self.dormant.insert(home.clone(), asleep);
-            return None;
+            return;
         }
         log::info!("workspace: {} tabs of {home:?} wake", asleep.tabs.len());
         let mut woken = Vec::new();
@@ -119,10 +82,23 @@ impl Workspace {
         }
         self.dirty(cx);
         let shown = woken.iter().find(|(at, _)| *at == asleep.shown);
-        let shown = shown.or(woken.first()).map(|(_, id)| *id)?;
-        let with = SettingsStore::get(cx).open_with;
-        log::info!("workspace: {home:?} opens with {with:?}");
-        opens(with, home, shown, &mut self.shown, &mut self.resting)
+        if let Some(&(_, last)) = shown.or(woken.first()) {
+            let with = SettingsStore::get(cx).open_with;
+            log::info!("workspace: {home:?} opens with {with:?}");
+            self.shown.opens(home, last, with);
+        }
+    }
+
+    /// The tabs asleep, or not woken yet, of the homes `within` names that hold a Claude or Codex session.
+    pub(in crate::workspace) fn sleeping_agents(&self, within: impl Fn(&Home) -> bool) -> usize {
+        let sleepers = (self.tabs.iter())
+            .filter(|tab| within(&tab.home))
+            .filter(|tab| matches!(&tab.body, Body::Asleep(saved) if saved.agent()));
+        let dormant = (self.dormant.iter())
+            .filter(|(home, _)| within(home))
+            .flat_map(|(_, asleep)| &asleep.tabs)
+            .filter(|tab| matches!(tab, SavedTab::Terminal(saved) if saved.agent()));
+        sleepers.count() + dormant.count()
     }
 
     /// A tab of `saved` in `home`, last in the list, asleep until shown.

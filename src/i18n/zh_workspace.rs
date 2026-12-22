@@ -181,6 +181,18 @@ pub const MESSAGES: &[(&str, &str)] = &[
         "et.codex.close_body",
         "Codex 仍在其中运行；关闭标签页会结束它。之后可以用 codex resume 恢复该会话。",
     ),
+    (
+        "et.codex.close_asleep",
+        "其中的 Codex 会话并未运行。标签页会被移除；之后可以用 codex resume 恢复该会话。",
+    ),
+    (
+        "et.claude.close_asleep",
+        "其中的 Claude 会话并未运行。标签页会被移除；之后可以用 claude --resume 恢复该会话。",
+    ),
+    (
+        "et.projects.remove_asleep",
+        "{count} 个保存的标签页中有未在运行的 Claude 或 Codex 会话，它们也会移除。",
+    ),
     ("et.agents.title", "注册 Claude 和 Codex 钩子"),
     (
         "et.agents.hint",

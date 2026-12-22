@@ -15,6 +15,7 @@ use super::{
     folder::said,
     projects::notice,
     session::{Gone, set_shell},
+    tabs::Body,
 };
 use crate::{
     agents::Agent,
@@ -159,7 +160,7 @@ impl Workspace {
         }
     }
 
-    /// Closes tab `id`, asking first while Claude runs in it or its document holds unsaved edits.
+    /// Closes tab `id`, asking first while it runs an agent, or holds one asleep, or its document holds unsaved edits.
     pub fn ask_close(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
         let dirty = (self.index(id))
             .and_then(|at| self.tabs[at].doc())
@@ -170,12 +171,13 @@ impl Workspace {
             cx.notify();
             return;
         }
-        let running = self
-            .index(id)
-            .and_then(|at| self.tabs[at].term())
-            .is_some_and(|session| session.agent() || session.watch.owns());
-        if running {
-            log::debug!("app: tab {} runs an agent, so closing asks", id.0);
+        let agent = (self.index(id)).is_some_and(|at| match &self.tabs[at].body {
+            Body::Term(session) => session.agent() || session.watch.owns(),
+            Body::Asleep(saved) => saved.agent(),
+            _ => false,
+        });
+        if agent {
+            log::debug!("app: tab {} holds an agent, so closing asks", id.0);
             self.asking = Some(Asking::CloseClaude { id });
             cx.notify();
         } else {

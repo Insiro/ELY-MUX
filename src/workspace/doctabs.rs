@@ -93,7 +93,7 @@ impl Workspace {
         self.open_doc(path, window, cx);
     }
 
-    /// A diff of Claude Code's as a tab of `home`, else of the selected home, after the tab it shows, unseen: the terminal Claude asks in stays.
+    /// A diff of Claude Code's as a tab of `home`, else of the selected home, after the tab it shows or showed last, unseen: the terminal Claude asks in stays.
     pub fn open_ide_diff(
         &mut self,
         home: Option<Home>,
@@ -101,7 +101,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> TabId {
         let home = home.unwrap_or_else(|| self.selected.clone());
-        let back = self.shown.get(&home).copied();
+        let back = self.shown.last(&home);
         let id = TabId(self.next_tab);
         self.next_tab += 1;
         log::info!("app: tab {} holds a diff in {home:?}", id.0);

@@ -190,6 +190,18 @@ pub const MESSAGES: &[(&str, &str)] = &[
         "et.codex.close_body",
         "Codex still runs in it; closing the tab ends it. Its session can be resumed later with codex resume.",
     ),
+    (
+        "et.codex.close_asleep",
+        "Its Codex session is not running. The tab goes for good; the session can be resumed later with codex resume.",
+    ),
+    (
+        "et.claude.close_asleep",
+        "Its Claude session is not running. The tab goes for good; the session can be resumed later with claude --resume.",
+    ),
+    (
+        "et.projects.remove_asleep",
+        "{count} saved tabs hold a Claude or Codex session that is not running; they go too.",
+    ),
     ("et.agents.title", "Register Claude and Codex hooks"),
     (
         "et.agents.hint",

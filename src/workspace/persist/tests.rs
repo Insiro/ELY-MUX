@@ -177,61 +177,6 @@ fn tabs_asleep_save_back_as_they_were_in_their_places() {
 }
 
 #[test]
-fn a_home_opens_with_its_last_tab_or_none_and_keeps_which_was_last() {
-    use super::wake::{last_shown, opens};
-    use crate::settings::OpenWith;
-    let home = tree("/p/app", "/p/app-feat");
-    let last = TabId(7);
-    for (with, open) in [(OpenWith::LastTab, Some(last)), (OpenWith::None, None)] {
-        let (mut shown, mut resting) = (HashMap::new(), HashMap::new());
-        assert_eq!(opens(with, &home, last, &mut shown, &mut resting), open);
-        assert_eq!(shown.get(&home).copied(), open, "{with:?}");
-        assert_eq!(last_shown(&home, &shown, &resting), Some(last), "{with:?}");
-        assert_eq!(last_shown(&Home::Others, &shown, &resting), None);
-        // A tab shown since is the last one.
-        shown.insert(home.clone(), TabId(9));
-        assert_eq!(last_shown(&home, &shown, &resting), Some(TabId(9)));
-    }
-}
-
-#[test]
-fn what_a_home_opens_with_counts_once_and_its_start_screen_stays() {
-    use super::wake::{last_shown, opens, rests};
-    use crate::settings::OpenWith;
-    let home = tree("/p/app", "/p/app-feat");
-    let (_, mut dormant, _) = parts(saved_state(), &mut 0);
-    let (mut shown, mut resting) = (HashMap::new(), HashMap::new());
-    // As `turn` picks the tab to show, `last` each home's saved one.
-    let mut enter = |with, shown: &mut HashMap<Home, TabId>, resting: &mut HashMap<Home, TabId>| {
-        let woken = dormant.remove(&home).map(|_| TabId(1));
-        woken
-            .and_then(|last| opens(with, &home, last, shown, resting))
-            .or_else(|| shown.get(&home).copied())
-    };
-    assert_eq!(enter(OpenWith::None, &mut shown, &mut resting), None);
-    assert_eq!(
-        enter(OpenWith::LastTab, &mut shown, &mut resting),
-        None,
-        "left on its start screen"
-    );
-    (_, _) = (resting.remove(&home), shown.insert(home.clone(), TabId(2)));
-    assert_eq!(
-        enter(OpenWith::None, &mut shown, &mut resting),
-        Some(TabId(2)),
-        "left on a tab"
-    );
-    assert_eq!(rests(&home, &mut shown, &mut resting), Some(TabId(2)));
-    assert_eq!(enter(OpenWith::LastTab, &mut shown, &mut resting), None);
-    assert_eq!(last_shown(&home, &shown, &resting), Some(TabId(2)), "saved");
-    assert_eq!(
-        rests(&home, &mut shown, &mut resting),
-        None,
-        "there already"
-    );
-    assert_eq!(last_shown(&home, &shown, &resting), Some(TabId(2)));
-}
-
-#[test]
 fn live_and_dormant_tabs_of_one_home_both_save() {
     let others = Home::Others;
     let dormant = HashMap::from([(

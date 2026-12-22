@@ -178,6 +178,13 @@ pub struct SavedTerm {
     pub viewed: Option<PathBuf>,
 }
 
+impl SavedTerm {
+    /// Whether it resumes a Claude or Codex session.
+    pub fn agent(&self) -> bool {
+        self.claude.is_some() || self.codex.is_some()
+    }
+}
+
 /// What the file gave.
 #[derive(Debug, PartialEq)]
 pub enum Loaded {

@@ -2,7 +2,7 @@
 
 use gpui::{Context, EntityId, Focusable, Window};
 
-use super::{Asking, Workspace, persist::wake::rests};
+use super::{Asking, Workspace, showing::Closed};
 use crate::{
     projects::{Home, TabId},
     sessions::Session,
@@ -78,7 +78,7 @@ impl Workspace {
 
     /// The tab the selected home shows.
     pub(super) fn current(&self) -> Option<&Tab> {
-        let id = *self.shown.get(&self.selected)?;
+        let id = self.shown.get(&self.selected)?;
         self.tabs.iter().find(|tab| tab.id == id)
     }
 
@@ -115,11 +115,7 @@ impl Workspace {
         self.enter(&home, window, cx);
         let tab = &mut self.tabs[index];
         self.selected = home.clone();
-        self.resting.remove(&home);
-        let before = self
-            .shown
-            .insert(home.clone(), id)
-            .filter(|before| *before != id);
+        let (before, rested) = self.shown.shows(&home, id);
         match &mut tab.body {
             Body::Term(session) => {
                 session.bell = false;
@@ -155,7 +151,10 @@ impl Workspace {
             Body::Diff(diff) => {
                 diff.update(cx, |diff, _| {
                     diff.seen = true;
-                    diff.back = before.or(diff.back);
+                    // Its home selected again changes neither.
+                    if before.is_some() || rested {
+                        (diff.back, diff.from_start) = (before.or(diff.back), rested);
+                    }
                 });
                 if turned {
                     self.follow_home(&home, cx);
@@ -175,7 +174,7 @@ impl Workspace {
         };
         tab.hide(window, cx);
         log::info!("app: tab {} leaves for the start screen", tab.id.0);
-        rests(&self.selected, &mut self.shown, &mut self.resting);
+        self.shown.rests(&self.selected);
         self.dirty(cx);
         self.show_none(window, cx);
     }
@@ -218,14 +217,15 @@ impl Workspace {
             self.asking = None;
         }
         let tab = self.tabs.remove(index);
-        // A diff closed is rejected, and the tab it covered shows again.
-        let back = match &tab.body {
+        // A diff closed is rejected, and the tab or start screen it covered shows again.
+        let (back, from_start) = match &tab.body {
             Body::Diff(diff) => {
-                let (serial, back) = (diff.read(cx).serial, diff.read(cx).back);
+                let diff = diff.read(cx);
+                let (serial, back, from_start) = (diff.serial, diff.back, diff.from_start);
                 crate::ide::diff::closed(serial, cx);
-                back.filter(|back| strip.contains(back))
+                (back.filter(|back| strip.contains(back)), from_start)
             }
-            _ => None,
+            _ => (None, false),
         };
         match tab.term() {
             Some(session) => {
@@ -243,37 +243,24 @@ impl Workspace {
             None => log::info!("app: document tab {} closes", id.0),
         }
         self.dirty(cx);
-        if self.shown.get(&home) != Some(&id) {
-            if self.resting.get(&home) == Some(&id) {
-                match neighbor(&strip, id) {
-                    Some(next) => self.resting.insert(home.clone(), next),
-                    None => self.resting.remove(&home),
-                };
-            }
-            if home == self.selected && self.current().is_none() && !self.reachable(&home) {
-                log::info!("app: {home:?} lost its row with its last tab");
-                self.select_home(Home::Others, window, cx);
-            }
-            cx.notify();
-            return;
+        let next = back.or_else(|| neighbor(&strip, id));
+        // An agent that restarts takes this place in a moment, so no tab wakes for it.
+        let respawns = tab.term().is_some_and(|session| session.restarting)
+            && (next.and_then(|next| self.index(next))).is_some_and(|at| self.tabs[at].asleep());
+        let screen = (current, from_start || respawns);
+        match self.shown.closes(&home, id, next, screen) {
+            Closed::Shows(next) if current => return self.show(next, window, cx),
+            Closed::Starts if current => return self.show_none(window, cx),
+            Closed::Empty => log::info!("app: no tab left in {home:?}"),
+            _ => {}
         }
-        match back.or_else(|| neighbor(&strip, id)) {
-            Some(next) if current => self.show(next, window, cx),
-            Some(next) => {
-                self.shown.insert(home, next);
-                cx.notify();
-            }
-            None => {
-                log::info!("app: no tab left in {home:?}");
-                self.shown.remove(&home);
-                if current && !self.reachable(&home) {
-                    log::info!("app: {home:?} lost its row with its last tab");
-                    self.select_home(Home::Others, window, cx);
-                } else if current {
-                    self.show_none(window, cx);
-                }
-            }
+        if home == self.selected && self.current().is_none() && !self.reachable(&home) {
+            log::info!("app: {home:?} lost its row with its last tab");
+            self.select_home(Home::Others, window, cx);
+        } else if current {
+            self.show_none(window, cx);
         }
+        cx.notify();
     }
 
     /// Shows the selected home's next tab, or the one before, round the ends; with none shown, the first or the last.

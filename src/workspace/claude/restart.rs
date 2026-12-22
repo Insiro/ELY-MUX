@@ -318,6 +318,7 @@ impl Workspace {
         };
         let home = self.tabs[at].home.clone();
         let shown = self.current_id() == Some(id);
+        let led = self.shown.get(&home) == Some(id);
         let Some(session) = self.tabs[at].term() else {
             return;
         };
@@ -382,6 +383,8 @@ impl Workspace {
                 log::info!("app: tab {} takes tab {}'s place", new.0, id.0);
                 if shown {
                     this.show(new, window, cx);
+                } else if led && this.selected != home {
+                    this.shown.shows(&home, new);
                 }
                 this.dirty(cx);
                 cx.notify();

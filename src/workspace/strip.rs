@@ -94,9 +94,7 @@ impl Workspace {
                     Need::Calm if session.agent() => IconName::Bot,
                     need => icon(need),
                 },
-                Body::Asleep(saved) if saved.claude.is_some() || saved.codex.is_some() => {
-                    IconName::Bot
-                }
+                Body::Asleep(saved) if saved.agent() => IconName::Bot,
                 Body::Asleep(_) => IconName::Terminal,
                 Body::Doc(doc) if doc.read(cx).missing() => IconName::CircleX,
                 Body::Doc(doc) => doc.read(cx).kind().icon(),
