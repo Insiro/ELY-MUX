@@ -314,4 +314,7 @@ pub const MESSAGES: &[(&str, &str)] = &[
         "et.sleep.unkept",
         "workspace.json cannot keep it; the log says why",
     ),
+    ("et.reveal.finder", "Reveal in Finder"),
+    ("et.reveal.explorer", "Reveal in File Explorer"),
+    ("et.reveal.manager", "Reveal in file manager"),
 ];

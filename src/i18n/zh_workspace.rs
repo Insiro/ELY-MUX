@@ -290,4 +290,7 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("et.sleep.restarting", "其代理正在重启"),
     ("et.sleep.no_resume", "其程序无法再次启动代理"),
     ("et.sleep.unkept", "workspace.json 无法保存它，原因见日志"),
+    ("et.reveal.finder", "在访达中显示"),
+    ("et.reveal.explorer", "在文件资源管理器中显示"),
+    ("et.reveal.manager", "在文件管理器中显示"),
 ];

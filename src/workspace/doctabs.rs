@@ -16,6 +16,7 @@ use super::{
 };
 use crate::{
     docs::{DocEvent, Document, Place, kind::Kind},
+    files,
     projects::{Home, TabId},
 };
 
@@ -183,6 +184,7 @@ impl Workspace {
 /// A document tab's ⋯ menu.
 pub fn menu(workspace: &Entity<Workspace>, id: TabId, doc: &Document, cx: &App) -> Menu {
     let path = doc.path().to_path_buf();
+    let shows = files::menu::reveal(&path, cx);
     let (copy, system, browser) = (path.clone(), path.clone(), path);
     let (close, moved) = (workspace.clone(), workspace.clone());
     let mut menu = Menu::new()
@@ -197,6 +199,7 @@ pub fn menu(workspace: &Entity<Workspace>, id: TabId, doc: &Document, cx: &App) 
                     None => log::error!("app: {} is no UTF-8 to copy", copy.display()),
                 }),
         )
+        .item(shows)
         .item(
             MenuItem::new(text(cx, "et.doc.open_system", &[]))
                 .icon(IconName::ExternalLink)
