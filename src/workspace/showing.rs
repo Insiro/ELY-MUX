@@ -1,6 +1,6 @@
 //! Which tab each home shows, or showed last while its start screen stands.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::{
     projects::{Home, TabId},
@@ -13,6 +13,8 @@ pub(super) struct Showing {
     shown: HashMap<Home, TabId>,
     /// The tab each home on its start screen showed last.
     resting: HashMap<Home, TabId>,
+    /// The homes put to sleep with no tab opened since, each opening with its start screen.
+    slept: HashSet<Home>,
 }
 
 /// What a home shows once a tab of its closed.
@@ -41,19 +43,34 @@ impl Showing {
         self.shown.keys().chain(self.resting.keys())
     }
 
-    /// `home` wakes, `last` the tab it showed when saved; one a tab opened in already stays as it is.
-    pub fn opens(&mut self, home: &Home, last: TabId, with: OpenWith) {
+    /// `home` wakes, `last` the tab it showed when saved, on its start screen if `slept`; one a tab opened in already stays as it is.
+    pub fn opens(&mut self, home: &Home, last: TabId, with: OpenWith, slept: bool) {
         if self.last(home).is_some() {
             return;
         }
         match with {
-            OpenWith::LastTab => self.shown.insert(home.clone(), last),
-            OpenWith::None => self.resting.insert(home.clone(), last),
+            OpenWith::LastTab if !slept => self.shown.insert(home.clone(), last),
+            _ => self.resting.insert(home.clone(), last),
         };
+        if slept {
+            self.slept.insert(home.clone());
+        }
+    }
+
+    /// `home` goes to its start screen, which stands over a restart too, until a tab of it shows.
+    pub fn sleeps(&mut self, home: &Home) {
+        self.rests(home);
+        self.slept.insert(home.clone());
+    }
+
+    /// Whether `home` was put to sleep, no tab of it opened since.
+    pub fn slept(&self, home: &Home) -> bool {
+        self.slept.contains(home)
     }
 
     /// `home` shows `id`: the other tab it showed last, and whether its start screen stood.
     pub fn shows(&mut self, home: &Home, id: TabId) -> (Option<TabId>, bool) {
+        self.slept.remove(home);
         let rested = self.resting.remove(home);
         let before = self.shown.insert(home.clone(), id).or(rested);
         (before.filter(|before| *before != id), rested.is_some())
@@ -76,6 +93,9 @@ impl Showing {
     ) -> Closed {
         if self.resting.get(home) == Some(&id) {
             put(&mut self.resting, home, next);
+        }
+        if next.is_none() {
+            self.slept.remove(home);
         }
         if self.get(home) != Some(id) {
             return Closed::Stays;
@@ -111,6 +131,9 @@ impl Showing {
         if self.resting.get(old) == Some(&id) {
             put(&mut self.resting, old, next);
         }
+        if next.is_none() {
+            self.slept.remove(old);
+        }
         if showed {
             self.shows(home, id);
         } else if self.last(home).is_none() {
@@ -126,6 +149,7 @@ impl Showing {
     pub fn forget(&mut self, gone: impl Fn(&Home) -> bool) {
         self.shown.retain(|home, _| !gone(home));
         self.resting.retain(|home, _| !gone(home));
+        self.slept.retain(|home| !gone(home));
     }
 }
 

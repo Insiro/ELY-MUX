@@ -22,6 +22,7 @@ fn entry(id: &str, tabs: Vec<SavedTab>) -> SavedProject {
         path: entry.folder.clone(),
         shown: 1,
         tabs,
+        slept: false,
     }];
     entry
 }

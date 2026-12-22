@@ -127,6 +127,9 @@ pub struct SavedTree {
     pub path: PathBuf,
     pub shown: usize,
     pub tabs: Vec<SavedTab>,
+    /// Put to sleep with no tab opened since, so it opens with its start screen.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub slept: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -134,6 +137,9 @@ pub struct SavedTree {
 pub struct SavedSpace {
     pub shown: usize,
     pub tabs: Vec<SavedTab>,
+    /// As a `SavedTree`'s.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub slept: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -182,6 +188,14 @@ impl SavedTerm {
     /// Whether it resumes a Claude or Codex session.
     pub fn agent(&self) -> bool {
         self.claude.is_some() || self.codex.is_some()
+    }
+}
+
+impl SavedTab {
+    /// Whether the file could keep it, or why not.
+    pub fn keeps(&self) -> Result<(), String> {
+        check_tabs(std::slice::from_ref(self))?;
+        serde_json::to_string(self).map_or_else(|why| Err(why.to_string()), |_| Ok(()))
     }
 }
 
@@ -329,6 +343,7 @@ impl State {
                     path,
                     shown: 0,
                     tabs: Vec::new(),
+                    slept: false,
                 });
             }
             let tabs = &mut entry.spaces[0].tabs;

@@ -6,7 +6,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use gpui::Context;
+use gpui::{Context, EntityId};
 
 use super::super::Workspace;
 use super::agents::{forgets_found, hand};
@@ -30,6 +30,8 @@ const FOUND: &str = "found";
 /// What a scan needs of a tab, read on the main thread.
 struct Seen {
     tab: u64,
+    /// The terminal it had, as a tab that sleeps and wakes takes another.
+    terminal: EntityId,
     folder: PathBuf,
     entered: Vec<SystemTime>,
     /// The Codex session it holds, which its own turns keep.
@@ -43,6 +45,7 @@ struct Seen {
 /// What a scan found in a tab: its agents, none known when they did not read, and the session Claude names.
 struct Found {
     tab: u64,
+    terminal: EntityId,
     running: Option<Vec<Running>>,
     claude: Option<Live>,
 }
@@ -164,6 +167,7 @@ fn scan(
                 .and_then(|(dir, pid)| claude_pid::find(dir, pid, born(pid)));
             Found {
                 tab: tab.tab,
+                terminal: tab.terminal,
                 running,
                 claude,
             }
@@ -259,6 +263,7 @@ impl Workspace {
                 let view = session.terminal.read(cx);
                 Seen {
                     tab: id.0,
+                    terminal: session.terminal.entity_id(),
                     folder: session.folder.clone(),
                     entered: view.entered(),
                     codex: session.codex.clone(),
@@ -276,7 +281,7 @@ impl Workspace {
         let mut changed = false;
         let Scan { tabs, mut turns } = scan;
         for found in tabs {
-            let Some(index) = self.tabs.iter().position(|tab| tab.id.0 == found.tab) else {
+            let Some(index) = self.holding(found.terminal) else {
                 continue;
             };
             let Some(session) = self.tabs[index].term_mut() else {

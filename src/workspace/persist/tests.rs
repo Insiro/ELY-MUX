@@ -56,11 +56,13 @@ fn saved_state() -> State {
                     path: PathBuf::from("/p/app"),
                     shown: 0,
                     tabs: vec![tab("/p/app", "")],
+                    slept: false,
                 },
                 SavedTree {
                     path: PathBuf::from("/p/app-feat"),
                     shown: 1,
                     tabs: vec![tab("/p/app-feat", "one"), tab("/p/app-feat/src", "claude")],
+                    slept: false,
                 },
             ],
             group: None,
@@ -83,6 +85,7 @@ fn saved_state() -> State {
     state.others = SavedSpace {
         shown: 0,
         tabs: vec![tab("/tmp", "x"), tab("", "home")],
+        slept: false,
     };
     state
 }
@@ -103,7 +106,10 @@ fn a_restored_state_saves_as_it_was_while_dormant() {
         trees.iter().all(|tree| !tree.missing),
         "no disk read at restore"
     );
-    assert_eq!(state(&projects, Vec::new(), &dormant, &selected), original);
+    assert_eq!(
+        state(&projects, Vec::new(), &dormant, &selected, |_| false),
+        original
+    );
 }
 
 #[test]
@@ -120,7 +126,10 @@ fn live_tabs_save_in_order_with_the_one_shown() {
         .enumerate()
         .map(|(at, saved)| (feat.clone(), saved, at == 1))
         .collect();
-    assert_eq!(state(&projects, live, &dormant, &selected), original);
+    assert_eq!(
+        state(&projects, live, &dormant, &selected, |_| false),
+        original
+    );
 }
 
 #[test]
@@ -173,7 +182,10 @@ fn tabs_asleep_save_back_as_they_were_in_their_places() {
             )
         })
         .collect();
-    assert_eq!(state(&projects, live, &dormant, &selected), original);
+    assert_eq!(
+        state(&projects, live, &dormant, &selected, |_| false),
+        original
+    );
 }
 
 #[test]
@@ -184,10 +196,11 @@ fn live_and_dormant_tabs_of_one_home_both_save() {
         Dormant {
             shown: 0,
             tabs: vec![tab("/b", "")],
+            slept: false,
         },
     )]);
     let live = vec![(others.clone(), tab("/a", ""), true)];
-    let saved = state(&[], live, &dormant, &others);
+    let saved = state(&[], live, &dormant, &others, |_| false);
     assert_eq!(saved.others.tabs, vec![tab("/a", ""), tab("/b", "")]);
     assert_eq!(saved.others.shown, 0);
 }
@@ -282,7 +295,10 @@ fn a_document_whose_file_is_gone_waits_to_wake_as_any_tab() {
     let (projects, dormant, selected) = parts(original.clone(), &mut next);
     let asleep = &dormant[&Home::Others];
     assert_eq!(asleep.tabs[1], gone);
-    assert_eq!(state(&projects, Vec::new(), &dormant, &selected), original);
+    assert_eq!(
+        state(&projects, Vec::new(), &dormant, &selected, |_| false),
+        original
+    );
 }
 
 #[test]
@@ -358,7 +374,7 @@ fn an_older_file_s_homes_keep_every_tab_through_load_and_save() {
     assert_eq!(counts(&tree("/p/a", "/p/a")), 3);
     assert_eq!(counts(&tree("/p/b", "/p/b")), 3);
     assert_eq!(counts(&Home::Others), 2);
-    let again = state(&projects, Vec::new(), &dormant, &selected);
+    let again = state(&projects, Vec::new(), &dormant, &selected, |_| false);
     assert_eq!(again.projects, loaded.projects);
     assert_eq!(again.others, loaded.others);
     let writer = Writer::new(path.clone(), modified(&path));
@@ -383,6 +399,7 @@ fn an_extension_s_entry_restores_hidden_with_its_tabs_and_saves_back() {
         path: acme.folder.clone(),
         shown: 1,
         tabs: vec![logs, tab("", "")],
+        slept: false,
     }];
     acme.open = false;
     original.projects.insert(0, acme);
@@ -394,8 +411,35 @@ fn an_extension_s_entry_restores_hidden_with_its_tabs_and_saves_back() {
     let ext = projects[0].ext.as_ref().expect("an extension's entry");
     assert!(!ext.live, "hidden until the extensions are read");
     assert_eq!(dormant[&Home::Ext("acme".into())].tabs.len(), 2);
-    assert_eq!(state(&projects, Vec::new(), &dormant, &selected), original);
+    assert_eq!(
+        state(&projects, Vec::new(), &dormant, &selected, |_| false),
+        original
+    );
     let mut gone = State::empty();
     gone.selected = Home::Ext("gone".into());
     assert_eq!(parts(gone, &mut 0).2, Home::Others);
+}
+
+#[test]
+fn a_home_put_to_sleep_is_kept_so_while_live_and_while_dormant() {
+    let mut original = saved_state();
+    original.projects[0].spaces[1].slept = true;
+    original.others.slept = true;
+    let (projects, mut dormant, selected) = parts(original.clone(), &mut 0);
+    let feat = tree("/p/app", "/p/app-feat");
+    assert!(dormant[&feat].slept && dormant[&Home::Others].slept);
+    assert!(!dormant[&tree("/p/app", "/p/app")].slept);
+    let again = state(&projects, Vec::new(), &dormant, &selected, |_| false);
+    assert_eq!(again, original, "no home woke");
+    let asleep = dormant.remove(&feat).expect("dormant feature tabs");
+    let live: Vec<_> = (asleep.tabs.into_iter().enumerate())
+        .map(|(at, saved)| (feat.clone(), saved, at == asleep.shown))
+        .collect();
+    let slept = |home: &Home| *home == feat;
+    let again = state(&projects, live.clone(), &dormant, &selected, slept);
+    assert_eq!(again, original);
+    // A tab opened there since.
+    original.projects[0].spaces[1].slept = false;
+    let again = state(&projects, live, &dormant, &selected, |_| false);
+    assert_eq!(again, original);
 }

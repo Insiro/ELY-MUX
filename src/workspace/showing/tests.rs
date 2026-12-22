@@ -16,13 +16,13 @@ fn tree(path: &str) -> Home {
 /// `home` on its start screen, `last` shown before.
 fn rested(home: &Home, last: TabId) -> Showing {
     let mut showing = Showing::default();
-    showing.opens(home, last, OpenWith::None);
+    showing.opens(home, last, OpenWith::None, false);
     showing
 }
 
 fn shown(home: &Home, id: TabId) -> Showing {
     let mut showing = Showing::default();
-    showing.opens(home, id, OpenWith::LastTab);
+    showing.opens(home, id, OpenWith::LastTab, false);
     showing
 }
 
@@ -31,7 +31,7 @@ fn a_home_opens_with_its_last_tab_or_none_and_keeps_which_was_last() {
     let home = tree("/a");
     for (with, open) in [(OpenWith::LastTab, Some(A)), (OpenWith::None, None)] {
         let mut showing = Showing::default();
-        showing.opens(&home, A, with);
+        showing.opens(&home, A, with, false);
         assert_eq!(showing.get(&home), open, "{with:?}");
         assert_eq!(showing.last(&home), Some(A), "{with:?}");
         assert_eq!(showing.last(&Home::Others), None);
@@ -48,10 +48,10 @@ fn what_a_home_opens_with_counts_once_and_its_start_screen_stays() {
     showing.rests(&home);
     assert_eq!((showing.get(&home), showing.last(&home)), (None, Some(A)));
     // The folder came back under a home left on its start screen, or on a tab.
-    showing.opens(&home, B, OpenWith::LastTab);
+    showing.opens(&home, B, OpenWith::LastTab, false);
     assert_eq!((showing.get(&home), showing.last(&home)), (None, Some(A)));
     showing.shows(&home, C);
-    showing.opens(&home, B, OpenWith::None);
+    showing.opens(&home, B, OpenWith::None, false);
     assert_eq!(showing.get(&home), Some(C));
 }
 
@@ -143,7 +143,7 @@ fn a_tab_moved_is_shown_where_none_was_and_leaves_its_neighbor() {
 
     for with in [OpenWith::LastTab, OpenWith::None] {
         let mut showing = shown(&old, B);
-        showing.opens(&home, C, with);
+        showing.opens(&home, C, with, false);
         let before = showing.get(&home);
         showing.moves(A, homes, Some(B), false);
         assert_eq!(showing.get(&home), before, "what the home shows stays");
@@ -153,4 +153,55 @@ fn a_tab_moved_is_shown_where_none_was_and_leaves_its_neighbor() {
     let mut showing = shown(&old, A);
     showing.moves(A, homes, None, false);
     assert_eq!(showing.last(&old), None, "no tab is left there");
+}
+
+#[test]
+fn a_home_put_to_sleep_stands_on_its_start_screen_until_a_tab_shows() {
+    let home = tree("/a");
+    let mut showing = shown(&home, A);
+    showing.sleeps(&home);
+    showing.sleeps(&home);
+    assert!(showing.slept(&home) && !showing.slept(&Home::Others));
+    assert_eq!((showing.get(&home), showing.last(&home)), (None, Some(A)));
+    // A neighbor closed leaves it asleep; a tab opened wakes it.
+    showing.closes(&home, A, Some(B), (true, false));
+    assert!(showing.slept(&home));
+    assert_eq!(showing.last(&home), Some(B));
+    showing.shows(&home, B);
+    assert!(!showing.slept(&home));
+    showing.rests(&home);
+    assert!(!showing.slept(&home), "a start screen alone is no sleep");
+}
+
+#[test]
+fn a_home_that_slept_opens_with_its_start_screen_whatever_the_settings_say() {
+    let home = tree("/a");
+    for with in [OpenWith::LastTab, OpenWith::None] {
+        let mut showing = Showing::default();
+        showing.opens(&home, A, with, true);
+        assert_eq!((showing.get(&home), showing.last(&home)), (None, Some(A)));
+        assert!(showing.slept(&home), "{with:?}: it saves back as slept");
+    }
+    let mut showing = shown(&home, B);
+    showing.opens(&home, A, OpenWith::LastTab, true);
+    assert!(!showing.slept(&home), "a tab opened in it already");
+}
+
+#[test]
+fn a_home_left_without_tabs_sleeps_no_more() {
+    let (home, other) = (tree("/a"), tree("/b"));
+    let slept = || {
+        let mut showing = shown(&home, A);
+        showing.sleeps(&home);
+        showing
+    };
+    let mut showing = slept();
+    showing.closes(&home, A, None, (true, false));
+    assert!(!showing.slept(&home));
+    let mut showing = slept();
+    showing.moves(A, (&home, &other), None, false);
+    assert!(!showing.slept(&home) && !showing.slept(&other));
+    let mut showing = slept();
+    showing.forget(|gone| *gone == home);
+    assert!(!showing.slept(&home));
 }

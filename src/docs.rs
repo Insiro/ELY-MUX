@@ -182,6 +182,11 @@ impl Document {
         cx.remove_asset::<ImageAssetLoader>(source);
     }
 
+    /// Whether its file was read.
+    pub fn loaded(&self) -> bool {
+        !matches!(self.shown, Shown::Loading)
+    }
+
     pub fn path(&self) -> &Path {
         &self.path
     }

@@ -5,9 +5,13 @@ use ely_gpui_component::{
 };
 use gpui::{App, Entity};
 
-use crate::{agents::Agent, projects::TabId, workspace::Workspace};
+use crate::{
+    agents::Agent,
+    projects::TabId,
+    workspace::{Nap, Workspace},
+};
 
-/// What the strip's ⋯ offers for tab `id`, the one shown: a rename, with `full` a duplicate and a close, Claude's id while it runs one, and a restart of its agent; one asleep, not `live`, neither saves for later nor duplicates.
+/// What the strip's ⋯ offers for tab `id`, the one shown: a rename, with `full` a duplicate and a close, Claude's id while it runs one, and a restart of its agent; one asleep, not `live`, neither saves for later, sleeps nor duplicates.
 pub fn tab(
     workspace: &Entity<Workspace>,
     id: TabId,
@@ -50,6 +54,14 @@ pub fn tab(
                 .icon(IconName::Archive)
                 .on_click(move |window, cx| {
                     parked.update(cx, |this, cx| this.ask_park(id, window, cx))
+                }),
+        );
+        let slept = workspace.clone();
+        menu = menu.item(
+            MenuItem::new(text(cx, "et.sleep.sleep", &[]))
+                .icon(IconName::Moon)
+                .on_click(move |window, cx| {
+                    slept.update(cx, |this, cx| this.ask_sleep(Nap::Tab(id), window, cx))
                 }),
         );
     }

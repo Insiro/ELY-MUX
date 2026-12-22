@@ -50,6 +50,11 @@ pub(super) enum Asking {
     Park {
         id: TabId,
     },
+    /// Putting to sleep a home, or a tab, that would lose something.
+    Sleep {
+        nap: super::sleep::Nap,
+        losses: super::sleep::Losses,
+    },
     DeleteParked(crate::projects::store::Parked),
     ParkedScreen(crate::projects::store::Parked),
     RenameParked {
@@ -147,6 +152,7 @@ impl Workspace {
             Asking::RemoveWorktree(removal) => self.removal_dialog(removal, closed, cx)?,
             Asking::Move(moving) => self.move_dialog(moving, closed, cx),
             Asking::NameGroup { naming, field } => self.group_dialog(*naming, field, closed, cx),
+            Asking::Sleep { nap, losses } => self.sleep_dialog(nap, losses, closed, cx),
             asking @ (Asking::Park { .. }
             | Asking::DeleteParked(_)
             | Asking::ParkedScreen(_)

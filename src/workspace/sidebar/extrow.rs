@@ -77,7 +77,14 @@ impl Workspace {
         if let Some(mark) = self.marks(&project.row(false), now, cx) {
             item = item.trailing(mark);
         }
-        let menu = menu::ext(&workspace, (project, &self.groups), (&ext.id, sections), cx);
+        let awake = self.awake(&home, cx);
+        let menu = menu::ext(
+            &workspace,
+            (project, &self.groups),
+            (&ext.id, sections),
+            awake,
+            cx,
+        );
         let head = ContextMenu::new(("ext-menu", id as usize), menu).child(item);
         let head = match SettingsStore::get(cx).drag_sessions {
             true => self.draggable(id, project.label().into(), head, cx),

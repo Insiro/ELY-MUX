@@ -84,8 +84,9 @@ impl Workspace {
         let shown = woken.iter().find(|(at, _)| *at == asleep.shown);
         if let Some(&(_, last)) = shown.or(woken.first()) {
             let with = SettingsStore::get(cx).open_with;
-            log::info!("workspace: {home:?} opens with {with:?}");
-            self.shown.opens(home, last, with);
+            let slept = if asleep.slept { ", asleep" } else { "" };
+            log::info!("workspace: {home:?} opens with {with:?}{slept}");
+            self.shown.opens(home, last, with, asleep.slept);
         }
     }
 

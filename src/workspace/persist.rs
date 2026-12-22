@@ -17,8 +17,8 @@ use gpui::{
     AnyElement, App, Context, IntoElement, ParentElement, Styled, Subscription, Task, Window, div,
 };
 
-pub(super) use shape::Dormant;
-use shape::{parts, saved, state};
+pub(super) use shape::{Dormant, saved};
+use shape::{parts, state};
 
 use super::{
     Workspace,
@@ -276,7 +276,8 @@ impl Workspace {
             .as_ref()
             .map_or(&[][..], |persist| &persist.ended);
         let live = ends::merged(live, ended);
-        let mut state = state(&self.projects, live, &self.dormant, &self.selected);
+        let slept = |home: &Home| self.shown.slept(home);
+        let mut state = state(&self.projects, live, &self.dormant, &self.selected, slept);
         state.panels = self.saved_panels(cx);
         state.parked = self.parked.clone();
         self.save_groups(&mut state);

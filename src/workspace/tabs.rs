@@ -2,7 +2,7 @@
 
 use gpui::{Context, EntityId, Focusable, Window};
 
-use super::{Asking, Workspace, showing::Closed};
+use super::{Asking, Workspace, showing::Closed, sleep::Nap};
 use crate::{
     projects::{Home, TabId},
     sessions::Session,
@@ -212,7 +212,7 @@ impl Workspace {
             .map(|at| self.tabs[at].id)
             .collect();
         let current = self.current_id() == Some(id);
-        if matches!(&self.asking, Some(Asking::RenameTab { id: asked, .. } | Asking::CloseClaude { id: asked } | Asking::CloseDoc { id: asked } | Asking::Park { id: asked }) if *asked == id)
+        if matches!(&self.asking, Some(Asking::RenameTab { id: asked, .. } | Asking::CloseClaude { id: asked } | Asking::CloseDoc { id: asked } | Asking::Park { id: asked } | Asking::Sleep { nap: Nap::Tab(asked), .. }) if *asked == id)
         {
             self.asking = None;
         }
@@ -223,7 +223,11 @@ impl Workspace {
                 let diff = diff.read(cx);
                 let (serial, back, from_start) = (diff.serial, diff.back, diff.from_start);
                 crate::ide::diff::closed(serial, cx);
-                (back.filter(|back| strip.contains(back)), from_start)
+                let back = back.filter(|back| strip.contains(back));
+                // The tab it covered was put to sleep since, and starts for no one.
+                let slept = (back.and_then(|back| self.index(back)))
+                    .is_some_and(|at| self.tabs[at].asleep());
+                (back, from_start || slept)
             }
             _ => (None, false),
         };

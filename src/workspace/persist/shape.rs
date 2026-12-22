@@ -22,6 +22,8 @@ use crate::{
 pub(in crate::workspace) struct Dormant {
     pub shown: usize,
     pub tabs: Vec<SavedTab>,
+    /// Put to sleep with no tab opened since.
+    pub slept: bool,
 }
 
 /// The order homes save in: projects' by path, extensions' by id, Others last.
@@ -75,12 +77,13 @@ fn cached(worktrees: Vec<Worktree>) -> Trees {
     )
 }
 
-/// The state to save: `live` tabs in order, each with its home and whether it shows, then the dormant ones.
+/// The state to save: `live` tabs in order, each with its home and whether it shows, their homes `slept` or not, then the dormant ones.
 pub(in crate::workspace) fn state(
     projects: &[Project],
     live: Vec<(Home, SavedTab, bool)>,
     dormant: &HashMap<Home, Dormant>,
     selected: &Home,
+    slept: impl Fn(&Home) -> bool,
 ) -> State {
     let mut spaces: Vec<(Home, Dormant)> = Vec::new();
     for (home, tab, shown) in live {
@@ -90,6 +93,7 @@ pub(in crate::workspace) fn state(
                 let empty = Dormant {
                     shown: 0,
                     tabs: Vec::new(),
+                    slept: slept(&home),
                 };
                 spaces.push((home, empty));
                 spaces.len() - 1
@@ -125,16 +129,21 @@ pub(in crate::workspace) fn state(
         })
         .collect();
     for (home, space) in spaces {
-        let Dormant { shown, tabs, .. } = space;
+        let Dormant { shown, tabs, slept } = space;
         match home {
-            Home::Others => state.others = SavedSpace { shown, tabs },
+            Home::Others => state.others = SavedSpace { shown, tabs, slept },
             Home::Ext(id) => {
                 match (state.projects.iter_mut())
                     .find(|saved| saved.extension.as_ref() == Some(&id))
                 {
                     Some(saved) => {
                         let path = saved.folder.clone();
-                        saved.spaces.push(SavedTree { path, shown, tabs });
+                        saved.spaces.push(SavedTree {
+                            path,
+                            shown,
+                            tabs,
+                            slept,
+                        });
                     }
                     None => log::warn!(
                         "workspace: {} tabs of extension {id} have no entry and are not saved",
@@ -146,7 +155,12 @@ pub(in crate::workspace) fn state(
                 match (state.projects.iter_mut())
                     .find(|saved| saved.extension.is_none() && saved.folder == project)
                 {
-                    Some(saved) => saved.spaces.push(SavedTree { path, shown, tabs }),
+                    Some(saved) => saved.spaces.push(SavedTree {
+                        path,
+                        shown,
+                        tabs,
+                        slept,
+                    }),
                     None => log::warn!(
                         "workspace: {} tabs of {} have no project and are not saved",
                         tabs.len(),
@@ -182,6 +196,7 @@ pub(in crate::workspace) fn parts(
             let asleep = Dormant {
                 shown: tree.shown,
                 tabs: tree.tabs,
+                slept: tree.slept,
             };
             dormant.insert(home, asleep);
         }
@@ -211,6 +226,7 @@ pub(in crate::workspace) fn parts(
         let asleep = Dormant {
             shown: state.others.shown,
             tabs: state.others.tabs,
+            slept: state.others.slept,
         };
         dormant.insert(Home::Others, asleep);
     }
