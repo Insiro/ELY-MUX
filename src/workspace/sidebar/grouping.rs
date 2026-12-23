@@ -34,7 +34,7 @@ impl Workspace {
             .filter_map(|entry| match entry {
                 Entry::Group(at) => Some(Spot::Group(self.groups[at].id)),
                 Entry::Project { at, .. } => Some(Spot::Project(self.projects[at].id)),
-                Entry::Others => None,
+                Entry::Others | Entry::Gap => None,
             })
             .collect()
     }

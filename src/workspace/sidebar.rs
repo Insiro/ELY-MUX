@@ -1,4 +1,4 @@
-//! The left column's rows: Others pinned first, then each project, its linked worktrees and the projects under it, and each extension's entry.
+//! The left column's rows: Others pinned first, then each project, its linked worktrees and the projects under it, and each extension's entry, at the bottom while in no group.
 
 use std::{path::Path, time::Instant};
 
@@ -241,11 +241,12 @@ impl Workspace {
         };
         let drags = SettingsStore::get(cx).drag_sessions;
         let entries = groups::entries(&self.placed(), &self.groups);
-        let last = entries.len().saturating_sub(1);
+        let end = self.end_row(&entries);
         let mut others = Some(others.into_any_element());
         let rows = entries.into_iter().enumerate().filter_map(|(ix, entry)| {
             let (spot, row) = match entry {
                 Entry::Others => return others.take(),
+                Entry::Gap => return Some(self.gap(end == Some(ix), cx)),
                 Entry::Group(at) => {
                     let group = &self.groups[at];
                     (Spot::Group(group.id), self.group_row(group, now, cx))
@@ -264,12 +265,14 @@ impl Workspace {
                 }
             };
             Some(match drags {
-                true => self.slot(spot, row, ix == last, cx),
+                true => self.slot(spot, row, end == Some(ix), cx),
                 false => row,
             })
         });
         let rows = div()
             .id("home-rows")
+            .flex_grow_1()
+            .flex_shrink_0()
             .flex()
             .flex_col()
             .children(rows.collect::<Vec<_>>());
