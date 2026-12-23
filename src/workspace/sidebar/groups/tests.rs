@@ -18,26 +18,26 @@ fn group(id: u64, open: bool) -> Group {
 
 #[test]
 fn others_is_pinned_first_then_groups_at_their_first_project() {
-    use Entry::{Group as G, Others};
+    use Entry::{Gap, Group as G, Others};
     let p = |at, member| Entry::Project { at, member };
     assert_eq!(
         entries(&grouped(&[None, None]), &[]),
-        [Others, p(0, false), p(1, false)]
+        [Others, p(0, false), p(1, false), Gap]
     );
-    assert_eq!(entries(&[], &[]), [Others]);
+    assert_eq!(entries(&[], &[]), [Others, Gap]);
     // Projects 0 and 2 lie in group 7, which draws where project 0 stands.
     let of = [Some(7), None, Some(7)];
     let groups = [group(7, true), group(8, true)];
     assert_eq!(
         entries(&grouped(&of), &groups),
-        [Others, G(0), p(0, true), p(2, true), p(1, false), G(1)],
+        [Others, G(0), p(0, true), p(2, true), p(1, false), G(1), Gap],
         "an empty group draws last"
     );
 }
 
 #[test]
 fn a_shut_group_hides_its_projects() {
-    use Entry::{Group as G, Others};
+    use Entry::{Gap, Group as G, Others};
     let of = [None, Some(7), Some(7)];
     assert_eq!(
         entries(&grouped(&of), &[group(7, false)]),
@@ -47,7 +47,8 @@ fn a_shut_group_hides_its_projects() {
                 at: 0,
                 member: false
             },
-            G(0)
+            G(0),
+            Gap
         ]
     );
 }

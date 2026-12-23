@@ -25,6 +25,8 @@ pub(super) enum Entry {
         at: usize,
         member: bool,
     },
+    /// The room left, between the projects and the extensions of no group.
+    Gap,
 }
 
 /// A project's id, group and parent project, whether it shows what lies under it, stands for an extension, and draws no row.
@@ -38,7 +40,12 @@ pub(in crate::workspace) struct Placed {
     pub hidden: bool,
 }
 
-/// The rows: Others first, then each group at its first shown project's place with its projects under it while open, each project of no group, each open project's children under it, and empty groups last; a hidden entry draws nothing.
+/// An extension of no group stands at the column's bottom, after every project.
+fn loose(p: &Placed) -> bool {
+    p.ext && p.group.is_none()
+}
+
+/// The rows: Others first, then each group at its first shown project's place with its projects under it while open, each project of no group, each open project's children under it, and empty groups; then the gap, and the extensions of no group; a hidden entry draws nothing.
 pub(super) fn entries(list: &[Placed], groups: &[Group]) -> Vec<Entry> {
     let mut rows = vec![Entry::Others];
     let place = |id: u64| groups.iter().position(|group| group.id == id);
@@ -53,7 +60,8 @@ pub(super) fn entries(list: &[Placed], groups: &[Group]) -> Vec<Entry> {
         }
     };
     let mut drawn = vec![false; groups.len()];
-    for (at, project) in list.iter().enumerate().filter(|(_, p)| !nested(p)) {
+    let shown = || list.iter().enumerate().filter(|(_, p)| !nested(p));
+    for (at, project) in shown().filter(|(_, p)| !loose(p)) {
         match project.group.and_then(place) {
             None => with_children(&mut rows, at, false),
             Some(g) if !drawn[g] => {
@@ -71,7 +79,29 @@ pub(super) fn entries(list: &[Placed], groups: &[Group]) -> Vec<Entry> {
         }
     }
     rows.extend((0..groups.len()).filter(|g| !drawn[*g]).map(Entry::Group));
+    rows.push(Entry::Gap);
+    let bottom = shown().filter(|(_, p)| loose(p));
+    rows.extend(bottom.map(|(at, _)| Entry::Project { at, member: false }));
     rows
+}
+
+/// The place in `rows` a drop at the end draws its line under: for an extension the last row, the gap while no extension stands there; for a project the last above the gap but the empty groups, which stay below it.
+pub(super) fn end_row(
+    rows: &[Entry],
+    list: &[Placed],
+    groups: &[Group],
+    ext: bool,
+) -> Option<usize> {
+    if ext {
+        return rows.len().checked_sub(1);
+    }
+    let gap = rows.iter().position(|row| *row == Entry::Gap)?;
+    let holds = |g: usize| (list.iter()).any(|p| !p.hidden && p.group == Some(groups[g].id));
+    (rows[..gap].iter()).rposition(|row| match row {
+        Entry::Group(at) => holds(*at),
+        Entry::Project { .. } => true,
+        Entry::Others | Entry::Gap => false,
+    })
 }
 
 /// A row a drag aims at, by id.
@@ -89,6 +119,7 @@ pub(in crate::workspace) enum Target {
     Into(u64),
     /// Last among the project's children.
     Under(u64),
+    /// Last among the projects, or an extension last among those at the bottom.
     End,
 }
 
@@ -122,10 +153,29 @@ pub(in crate::workspace) fn aim(
     inside.unwrap_or_else(before)
 }
 
+/// `target` as `id` would land there: an extension aimed out of every group goes first among those at the bottom, and a project aimed among those goes last among the projects.
+pub(in crate::workspace) fn settled(list: &[Placed], id: u64, target: Target) -> Target {
+    let find = |id: u64| list.iter().find(|p| p.id == id);
+    let (Some(held), Target::Before(spot)) = (find(id), target) else {
+        return target;
+    };
+    let row = match spot {
+        Spot::Project(at) => find(at),
+        Spot::Group(_) => None,
+    };
+    match held.ext {
+        true if row.is_some_and(|p| p.ext || p.group.is_some()) => target,
+        true => (list.iter().find(|p| loose(p) && !p.hidden))
+            .map_or(Target::End, |p| Target::Before(Spot::Project(p.id))),
+        false if row.is_some_and(loose) => Target::End,
+        false => target,
+    }
+}
+
 /// Where a project lands: its place, group and parent project.
 pub(in crate::workspace) type Landed = (usize, Option<u64>, Option<u64>);
 
-/// Project `id`'s new place, group and parent among `list` for `target`; none when nothing changes or it would lie too deep: a project holding others sits in no group and under no project, and one under a project holds none.
+/// Project `id`'s new place, group and parent among `list` for `target`; none when no row would move or it would lie too deep: a project holding others sits in no group and under no project, and one under a project holds none.
 pub(in crate::workspace) fn landing(list: &[Placed], id: u64, target: Target) -> Option<Landed> {
     let from = list.iter().position(|p| p.id == id)?;
     let rest: Vec<_> = list.iter().filter(|p| p.id != id).collect();
@@ -164,7 +214,11 @@ pub(in crate::workspace) fn landing(list: &[Placed], id: u64, target: Target) ->
     if held.ext && landed.2.is_some() {
         return None;
     }
-    (landed != (from, held.group, held.parent)).then_some(landed)
+    // Projects and the extensions at the bottom draw apart, so passing the other kind moves nothing.
+    let passed = &rest[from.min(landed.0)..from.max(landed.0)];
+    let stays = (landed.1, landed.2) == (held.group, held.parent)
+        && passed.iter().all(|p| loose(p) != loose(&held));
+    (!stays).then_some(landed)
 }
 
 /// Project `id` out from under its parent, right after the parent's block; none while it lies under none.

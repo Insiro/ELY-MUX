@@ -11,7 +11,7 @@ use gpui::{
 
 use super::{
     Workspace,
-    groups::{Placed, Spot, Target, aim, landing},
+    groups::{Entry, Placed, Spot, Target, aim, end_row, landing, settled},
 };
 
 /// A project's row on its way, by id.
@@ -62,6 +62,18 @@ fn ring(cx: &App) -> Div {
         .border_1()
         .border_color(theme.colors.accent)
         .rounded(theme.radius(Radius::Md))
+}
+
+/// The accent line where a drop lands.
+fn line(cx: &App) -> Div {
+    let theme = cx.theme();
+    div()
+        .absolute()
+        .left_0()
+        .right_0()
+        .h(theme.tab_indicator())
+        .rounded_full()
+        .bg(theme.colors.accent)
 }
 
 /// The place a pointer at `at` picks on one axis: before the first span whose middle lies past it, else last.
@@ -125,6 +137,7 @@ impl Workspace {
         };
         let heads = self.hold.heads.borrow();
         let target = aim(&spots, y, takes, |id| heads.get(&id).copied());
+        let target = settled(&placed, held.id, target);
         drop((bounds, heads));
         if target != held.target {
             log::debug!("app: project drag at {y:?} aims at {target:?}");
@@ -214,16 +227,6 @@ impl Workspace {
         let held = matches!(spot, Spot::Project(id) if self.hold.held.is_some_and(|h| h.id == id))
             && cx.has_active_drag();
         let bounds = self.hold.bounds.clone();
-        let theme = cx.theme();
-        let line = || {
-            div()
-                .absolute()
-                .left_0()
-                .right_0()
-                .h(theme.tab_indicator())
-                .rounded_full()
-                .bg(theme.colors.accent)
-        };
         let into = matches!((spot, target), (Spot::Group(id), Some(Target::Into(to))) if id == to);
         div()
             .relative()
@@ -241,12 +244,28 @@ impl Workspace {
                 .size_full(),
             )
             .when(target == Some(Target::Before(spot)), |slot| {
-                slot.child(line().top_0())
+                slot.child(line(cx).top_0())
             })
             .when(target == Some(Target::End) && last, |slot| {
-                slot.child(line().bottom_0())
+                slot.child(line(cx).bottom_0())
             })
             .when(into, |slot| slot.child(ring(cx)))
+            .into_any_element()
+    }
+
+    /// The place in `rows` a drop at the end draws its line under, for what is held.
+    pub(super) fn end_row(&self, rows: &[Entry]) -> Option<usize> {
+        let held = self.project(self.hold.held?.id)?;
+        end_row(rows, &self.placed(), &self.groups, held.ext.is_some())
+    }
+
+    /// The room between the projects and the extensions at the bottom, none once the rows fill the column; `last` as a `slot`'s.
+    pub(super) fn gap(&self, last: bool, cx: &Context<Self>) -> AnyElement {
+        let ends = last && self.drop_target(cx) == Some(Target::End);
+        div()
+            .relative()
+            .flex_1()
+            .when(ends, |gap| gap.child(line(cx).bottom_0()))
             .into_any_element()
     }
 
