@@ -325,14 +325,15 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("et.reveal.manager", "Reveal in file manager"),
     (
         "et.claude.restart_held",
-        "{program} holds the terminal after the agent ended, so nothing was typed; end it first.",
+        "{program} holds the terminal after the agent ended, so nothing was typed. End it, then try again.",
     ),
     (
         "et.codex.restart_unsure",
-        "Codex may have run elsewhere in this folder too, so this tab's session is not known and nothing was typed. Send it a message, then restart it, or quit it and resume its session yourself.",
+        "Codex may have run elsewhere in this folder too, so this tab's session is not known and nothing was typed. Send it a message, then try again, or quit it and resume its session yourself.",
     ),
     (
         "et.claude.restart_flag",
         "{flag} has a value this shell cannot take typed, so the agent runs on; quit it and start it again yourself.",
     ),
+    ("et.claude.restart_again", "Try again"),
 ];

@@ -212,7 +212,7 @@ impl Workspace {
             .map(|at| self.tabs[at].id)
             .collect();
         let current = self.current_id() == Some(id);
-        if matches!(&self.asking, Some(Asking::RenameTab { id: asked, .. } | Asking::CloseClaude { id: asked } | Asking::CloseDoc { id: asked } | Asking::Park { id: asked }) if *asked == id)
+        if matches!(&self.asking, Some(Asking::RenameTab { id: asked, .. } | Asking::CloseClaude { id: asked } | Asking::CloseDoc { id: asked } | Asking::Park { id: asked } | Asking::RestartFailed { id: asked, .. }) if *asked == id)
         {
             self.asking = None;
         }

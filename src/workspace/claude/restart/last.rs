@@ -5,11 +5,11 @@ use std::path::{Path, PathBuf};
 use gpui::App;
 
 use super::super::super::{Workspace, tabs::Body};
-use super::{args::codex_on, job_of};
+use super::{held, job_of};
 use crate::{
     agents::{
         Agent,
-        ended::{On, sure},
+        ended::{Again, Try},
         pair::{same_folder, works_in},
         untold::Untold,
     },
@@ -26,24 +26,21 @@ fn among(own: &Path, others: impl IntoIterator<Item = Option<PathBuf>>) -> bool 
 }
 
 impl Workspace {
-    /// The session tab `id`'s Codex, process `group` started with `args`, is on, if it is sure: the one the tab holds, else as its arguments say.
-    pub(super) fn codex_on(
-        &self,
-        id: TabId,
-        group: Option<i32>,
-        args: &[String],
-        cx: &App,
-    ) -> Option<On> {
-        let session = self.tabs[self.index(id)?].term()?;
-        let on = session.codex.clone().map(On::Id).or_else(|| codex_on(args));
-        let stray = (session.stray.and_then(|pid| i32::try_from(pid).ok()))
-            .is_some_and(|pid| group == Some(pid));
-        let own = works_in(args, &session.folder);
-        let entered = session.terminal.read(cx).entered();
-        sure(
-            on,
-            stray,
-            || self.shared(id, &own, cx),
+    /// `again` on the session its tab `id` holds by now, else the one it kept, if that is sure as the next try starts `from`; an Enter at the prompt its agent left tells nothing.
+    pub(super) fn settled(&self, id: TabId, again: Again, from: Try, cx: &App) -> Again {
+        let Some(session) = self.index(id).and_then(|at| self.tabs[at].term()) else {
+            return again;
+        };
+        let (agent, group) = (again.agent, again.group);
+        let own = works_in(&again.kept, &again.folder);
+        let entered = match from {
+            Try::End(_) => session.terminal.read(cx).entered(),
+            Try::Look => Vec::new(),
+        };
+        again.known(
+            held(session, agent),
+            session.stray,
+            || agent == Agent::Codex && self.shared(id, &own, cx),
             || Untold::quiet(session.untold, group, &entered),
         )
     }

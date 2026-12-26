@@ -1,9 +1,11 @@
 //! The wait, once a tab's agent is asked to end, for its shell to read again.
 
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
+
+use super::{Agent, procs::agent_in};
 
 /// How long the agent has to end, its exit hooks among it.
 pub const END: Duration = Duration::from_secs(30);
@@ -65,6 +67,59 @@ pub enum Stuck {
     Slow,
     Held(String),
     Runs,
+}
+
+/// A restart whose line was not typed, kept for its next try: a dead agent's arguments read no more.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Again {
+    pub agent: Agent,
+    /// The session it starts on; none while that is not known, so nothing starts.
+    pub on: Option<On>,
+    /// The arguments it carries.
+    pub kept: Vec<String>,
+    /// The group it asked to end.
+    pub group: Option<i32>,
+    /// Its shell's folder, whose last session or none it may start on.
+    pub folder: PathBuf,
+}
+
+/// Where a next try starts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Try {
+    /// The agent's group, asked to end again.
+    End(i32),
+    /// The shell, or a program that may give the terminal back to it.
+    Look,
+}
+
+impl Again {
+    /// Where the next try starts as `job` leads the terminal, its shell in `folder`; none once another agent does, or the agent went without a session named and left it unknown or its shell elsewhere.
+    pub fn next(&self, job: Option<&(i32, Vec<String>)>, folder: &Path) -> Option<Try> {
+        match job {
+            Some((group, _)) if Some(*group) == self.group => Some(Try::End(*group)),
+            Some((_, args)) if agent_in(args).is_some() => None,
+            Some(_) | None => match &self.on {
+                None => None,
+                Some(On::Last | On::New) if folder != self.folder => None,
+                Some(_) => Some(Try::Look),
+            },
+        }
+    }
+
+    /// It on the session its tab holds `now`, else the one it kept, if that is `sure`, `stray` the process whose turn no tab took.
+    pub fn known(
+        mut self,
+        now: Option<String>,
+        stray: Option<u32>,
+        shared: impl FnOnce() -> bool,
+        quiet: impl FnOnce() -> bool,
+    ) -> Self {
+        let stray = stray.and_then(|pid| i32::try_from(pid).ok());
+        let own = stray.is_some() && stray == self.group;
+        let on = now.map(On::Id).or(self.on.take());
+        self.on = sure(on, own, shared, quiet);
+        self
+    }
 }
 
 /// The program that leads `group`, by its arguments; a login shell without its dash.
@@ -197,6 +252,70 @@ mod tests {
             slow.next(Sees::Ending, start + END),
             Next::Stop(Stuck::Slow)
         );
+    }
+
+    fn again(agent: Agent, on: Option<On>) -> Again {
+        Again {
+            agent,
+            on,
+            kept: vec!["--verbose".into()],
+            group: Some(7),
+            folder: "/dev/x".into(),
+        }
+    }
+
+    #[test]
+    fn a_next_try_starts_from_how_the_terminal_stands() {
+        let again = again(Agent::Claude, Some(On::Id("x".into())));
+        let next = |job: Option<&(i32, Vec<String>)>| again.next(job, Path::new("/dev/y"));
+        assert_eq!(next(None), Some(Try::Look), "at its prompt");
+        let alive = next(Some(&job(7, &["claude"])));
+        assert_eq!(alive, Some(Try::End(7)), "still ending");
+        assert_eq!(next(Some(&job(7, &[]))), Some(Try::End(7)));
+        let held = next(Some(&job(9, &["zsh"])));
+        assert_eq!(held, Some(Try::Look), "told by its name again");
+        for other in ["claude", "codex"] {
+            assert_eq!(next(Some(&job(9, &[other]))), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn a_try_without_a_session_goes_with_its_folder_and_an_unknown_one_with_its_agent() {
+        let codex = job(7, &["codex"]);
+        let (here, there) = (Path::new("/dev/x"), Path::new("/dev/y"));
+        for on in [On::Last, On::New] {
+            let again = again(Agent::Codex, Some(on));
+            assert_eq!(again.next(None, here), Some(Try::Look));
+            assert_eq!(again.next(None, there), None, "after a cd");
+        }
+        let unknown = again(Agent::Codex, None);
+        assert_eq!(unknown.next(Some(&codex), here), Some(Try::End(7)));
+        assert_eq!(unknown.next(None, here), None, "no message can tell it");
+    }
+
+    #[test]
+    fn a_next_try_takes_the_session_a_scan_told_since_and_stays_unsure_until_then() {
+        let (yes, no) = (|| true, || false);
+        let unsure = again(Agent::Codex, None);
+        assert_eq!(unsure.clone().known(None, None, no, yes).on, None);
+        let known = unsure.clone().known(Some("x".into()), None, no, no);
+        assert_eq!(known.on, Some(On::Id("x".into())));
+        let forgot = known.clone().known(None, Some(9), yes, no);
+        assert_eq!(forgot, known, "its tab forgot, another Codex strayed");
+        let moved = known.known(Some("x".into()), Some(7), no, yes);
+        assert_eq!(moved.on, None, "a turn of its own went");
+    }
+
+    #[test]
+    fn a_next_try_without_a_session_is_checked_again() {
+        let (yes, no) = (|| true, || false);
+        let last = again(Agent::Codex, Some(On::Last));
+        assert_eq!(last.clone().known(None, None, no, no).on, Some(On::Last));
+        let other = last.known(None, None, yes, yes);
+        assert_eq!(other.on, None, "another tab sent there since");
+        let new = again(Agent::Codex, Some(On::New));
+        assert_eq!(new.clone().known(None, None, yes, yes).on, Some(On::New));
+        assert_eq!(new.known(None, None, no, no).on, None, "`/resume` since");
     }
 
     #[test]

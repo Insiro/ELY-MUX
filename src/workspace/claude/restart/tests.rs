@@ -1,4 +1,7 @@
+use std::path::Path;
+
 use super::{args::codex_on, *};
+use crate::agents::procs::agent_at;
 
 const ID: &str = "6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b";
 
@@ -283,4 +286,43 @@ fn a_codex_restarted_again_runs_the_same_line() {
         let other = strings(&["codex", "-c", "tui.resume_cwd=session"]);
         assert_eq!(again(&other, &on)[..3], other, "the user's own stays");
     }
+}
+
+#[test]
+fn a_next_try_types_the_first_one_s_flags_and_session() {
+    for (agent, args, flags) in [
+        (
+            Agent::Claude,
+            &["claude", "--model", "opus", "--permission-mode", "plan"][..],
+            "--model opus --permission-mode plan",
+        ),
+        (
+            Agent::Codex,
+            &["codex", "--yolo", "resume", ID],
+            "--yolo -c tui.resume_cwd=current",
+        ),
+    ] {
+        let on = Some(On::Id(ID.into()));
+        let folder = Path::new("/dev/x");
+        let again = first(agent, on, folder, Some(&(7, strings(args))));
+        assert_eq!(again.group, Some(7));
+        // The agent ended meanwhile, so its arguments read no more.
+        assert_eq!(again.next(None, folder), Some(Try::Look));
+        let line = line(agent, &again.on.unwrap(), Mode::Resume, again.kept);
+        let word = agent.word();
+        let resume = if agent == Agent::Claude {
+            "--resume"
+        } else {
+            "resume"
+        };
+        assert_eq!(line.join(" "), format!("{word} {flags} {resume} {ID}"));
+    }
+}
+
+#[test]
+fn a_first_try_at_the_prompt_carries_its_session_alone() {
+    let on = Some(On::Id(ID.into()));
+    let again = first(Agent::Claude, on.clone(), Path::new("/dev/x"), None);
+    assert_eq!((again.group, again.kept.len()), (None, 0));
+    assert_eq!(again.on, on);
 }

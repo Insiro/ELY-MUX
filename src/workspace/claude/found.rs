@@ -15,7 +15,7 @@ use crate::{
     agents::{
         Agent, Started, claude_pid,
         claude_pid::Live,
-        ended::On,
+        ended::{Again, On},
         install,
         pair::{Candidate, Pairing, fits, pair, same_folder, works_in},
         procs::{Running, agent_at},
@@ -422,6 +422,18 @@ impl Workspace {
             let Some(running) = found.running else {
                 continue;
             };
+            // One the user began since a restart failed.
+            let other = |again: &Again| {
+                (running.iter()).any(|run| i32::try_from(run.pid).ok() != again.group)
+            };
+            if session.again.as_ref().is_some_and(other) {
+                log::info!(
+                    "app: tab {} runs another agent; its failed restart is forgotten",
+                    found.tab
+                );
+                session.again = None;
+                changed = true;
+            }
             let gone = holds(session)
                 .is_some_and(|agent| !running.iter().any(|run| run.agent == agent))
                 && forgets_found(session.source)

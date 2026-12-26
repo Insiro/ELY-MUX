@@ -309,6 +309,7 @@ impl Workspace {
             stray: None,
             untold: None,
             restarting: false,
+            again: None,
             job: Default::default(),
             _events: events,
         }

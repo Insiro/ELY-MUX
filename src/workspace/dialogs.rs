@@ -5,7 +5,7 @@ use ely_gpui_component::{
     i18n::text,
     overlays::{ConfirmDialog, PromptDialog},
 };
-use gpui::{AnyElement, AppContext, Context, Entity, IntoElement, Window};
+use gpui::{AnyElement, AppContext, Context, Entity, IntoElement, SharedString, Window};
 
 use super::{
     Workspace,
@@ -38,6 +38,11 @@ pub(super) enum Asking {
     /// Restarting an agent that works or waits on the user.
     Restart {
         id: TabId,
+    },
+    /// A restart that failed, and may be tried again.
+    RestartFailed {
+        id: TabId,
+        why: SharedString,
     },
     /// Closing a document tab with unsaved edits.
     CloseDoc {
@@ -246,6 +251,7 @@ impl Workspace {
                     })
                     .into_any_element()
             }
+            Asking::RestartFailed { id, why } => self.failed_dialog(*id, why, closed, cx),
             Asking::Restart { id } => {
                 let id = *id;
                 let title = text(cx, "et.claude.restart_title", &[]);

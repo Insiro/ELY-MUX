@@ -9,8 +9,8 @@ use super::super::{Workspace, dialogs::Asking, persist::claude_mode, projects::n
 use crate::{
     agents::{
         Agent,
-        ended::{END, Next, On, Stuck, Wait, sees},
-        procs::{agent_at, named},
+        ended::{END, Next, On, Stuck, Try, Wait, sees},
+        procs::named,
     },
     projects::{
         Home, TabId,
@@ -32,9 +32,11 @@ const SETTLE: Duration = Duration::from_millis(150);
 /// How long a busy tab's job, read as the strip draws, is trusted.
 const SEEN: Duration = Duration::from_secs(2);
 
+mod again;
 pub(super) mod args;
 mod last;
 
+use again::{first, own};
 use args::{CLAUDE, CODEX, Cut, flags, job_of, kept, line, respawned, untyped};
 
 /// Logs what a restart carries over: flag names alone, since a value may be a secret.
@@ -55,10 +57,22 @@ fn direct(session: &Session) -> bool {
     named(&session.shell, "claude")
 }
 
-/// The agent a restart of `session`, its shell running `job`, starts again.
+/// The session id `session` holds for `agent`.
+fn held(session: &Session, agent: Agent) -> Option<String> {
+    match agent {
+        Agent::Claude => session.claude.clone(),
+        Agent::Codex => session.codex.clone(),
+    }
+}
+
+/// The agent a restart of `session`, its shell running `job`, starts again; at its prompt, first the one whose restart failed.
 fn agent_of(session: &Session, job: Job) -> Option<Agent> {
+    let again = (session.again.as_ref())
+        .filter(|again| again.next(None, &session.folder).is_some())
+        .map(|again| again.agent);
     match job {
         Job::Agent(agent) => Some(agent),
+        Job::Idle if let Some(agent) = again => Some(agent),
         Job::Idle if session.claude.is_some() => Some(Agent::Claude),
         Job::Idle if session.codex.is_some() => Some(Agent::Codex),
         Job::Idle | Job::Other | Job::Hidden => None,
@@ -121,7 +135,7 @@ impl Workspace {
             return None;
         }
         // Where no group shows a tab's job, its session alone tells its agent.
-        if cfg!(windows) && !session.agent() {
+        if cfg!(windows) && !session.agent() && session.again.is_none() {
             return None;
         }
         let busy = view.busy();
@@ -179,29 +193,43 @@ impl Workspace {
             return refuse("et.claude.restart_other", window, cx);
         }
         let found = view.job();
-        let job = job_of(view.runs(), found.as_ref());
-        let Some(agent) = agent_of(session, job) else {
-            log::warn!("app: tab {} runs {job:?}, no agent to restart", id.0);
-            let key = match job {
-                Job::Idle => "et.claude.restart_none",
-                Job::Hidden => "et.claude.restart_busy",
-                Job::Agent(_) | Job::Other => "et.claude.restart_other",
-            };
-            return refuse(key, window, cx);
+        let from =
+            (session.again.as_ref()).and_then(|again| again.next(found.as_ref(), &session.folder));
+        let (again, from) = match (session.again.clone(), from) {
+            (Some(again), Some(from)) => {
+                log::info!("app: tab {}'s restart is tried again, {from:?}", id.0);
+                (again, from)
+            }
+            _ => {
+                let job = job_of(view.runs(), found.as_ref());
+                let Some(agent) = agent_of(session, job) else {
+                    log::warn!("app: tab {} runs {job:?}, no agent to restart", id.0);
+                    let key = match job {
+                        Job::Idle => "et.claude.restart_none",
+                        Job::Hidden => "et.claude.restart_busy",
+                        Job::Agent(_) | Job::Other => "et.claude.restart_other",
+                    };
+                    return refuse(key, window, cx);
+                };
+                let on = match agent {
+                    Agent::Claude => Some(On::Last),
+                    Agent::Codex => args::codex_on(own(agent, found.as_ref())),
+                };
+                let again = first(agent, on, &session.folder, found.as_ref());
+                let from = again.group.map_or(Try::Look, Try::End);
+                (again, from)
+            }
         };
-        let group = found.as_ref().map(|(group, _)| *group);
-        let args = found.map(|(_, args)| args).unwrap_or_default();
-        let own = agent_at(&args, agent).map_or(&[][..], |at| &args[at..]);
-        let kept = kept(own, cut(agent));
-        tell(id, agent, &kept, cut(agent));
-        let on = match agent {
-            Agent::Claude => Some(session.claude.clone().map_or(On::Last, On::Id)),
-            Agent::Codex => self.codex_on(id, group, own, cx),
-        };
-        let Some(on) = on else {
+        let agent = again.agent;
+        let again = self.settled(id, again, from, cx);
+        let Some(on) = again.on.clone() else {
             log::warn!("app: tab {}'s Codex session is not known", id.0);
-            return refuse("et.codex.restart_unsure", window, cx);
+            self.keep(id, Some(again));
+            let why = text(cx, "et.codex.restart_unsure", &[]);
+            return self.failed(id, anyhow::anyhow!("{why}"), cx);
         };
+        let kept = again.kept.clone();
+        tell(id, agent, &kept, cut(agent));
         log::info!("app: tab {} starts {} on {on:?}", id.0, agent.word());
         if let Some(flag) = untyped(&kept, |word| view.takes(word)) {
             log::warn!("app: tab {}'s shell cannot take {flag}'s value typed", id.0);
@@ -210,10 +238,13 @@ impl Workspace {
             return notice("et.claude.restart_failed", why, window, cx);
         }
         let shell = session.shell.clone();
-        if let Some(group) = group
-            && let Err(error) = view.terminate(group)
-        {
-            return notice("et.claude.restart_failed", error, window, cx);
+        let (group, asked) = match from {
+            Try::End(group) => (Some(group), view.terminate(group)),
+            Try::Look => (None, Ok(())),
+        };
+        self.keep(id, Some(again));
+        if let Err(error) = asked {
+            return self.failed(id, error, cx);
         }
         self.restarting(id, true);
         cx.spawn_in(window, async move |this, cx| {
@@ -266,10 +297,10 @@ impl Workspace {
                         }
                         Turn::Failed(error) => error,
                     };
-                    let _ = cx
-                        .update(|window, cx| notice("et.claude.restart_failed", error, window, cx));
+                    let _ = this.update(cx, |this, cx| this.failed(id, error, cx));
                     return;
                 };
+                let _ = this.update(cx, |this, _| this.keep(id, None));
                 let On::Id(session_id) = on else {
                     return;
                 };
@@ -324,13 +355,6 @@ impl Workspace {
                     Err(error) => Turn::Failed(error),
                 }
             }
-        }
-    }
-
-    /// Marks tab `id` restarting or done.
-    fn restarting(&mut self, id: TabId, on: bool) {
-        if let Some(session) = self.index(id).and_then(|at| self.tabs[at].term_mut()) {
-            session.restarting = on;
         }
     }
 
@@ -402,7 +426,7 @@ impl Workspace {
         };
         log::info!("app: tab {} respawns {shell} in {}", id.0, folder.display());
         if let Err(error) = view.terminate(group) {
-            return notice("et.claude.restart_failed", error, window, cx);
+            return self.failed(id, error, cx);
         }
         self.restarting(id, true);
         cx.spawn_in(window, async move |this, cx| {
@@ -414,10 +438,9 @@ impl Workspace {
             {
                 if since.elapsed() >= END {
                     log::warn!("app: tab {}'s claude did not end in {END:?}", id.0);
-                    let _ = this.update_in(cx, |this, window, cx| {
-                        this.restarting(id, false);
+                    let _ = this.update(cx, |this, cx| {
                         let why = words(&Stuck::Slow, cx);
-                        notice("et.claude.restart_failed", why, window, cx);
+                        this.failed(id, why, cx);
                     });
                     return;
                 }
