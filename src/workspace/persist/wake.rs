@@ -31,15 +31,19 @@ fn agent(saved: &SavedTerm) -> Option<(String, Mode)> {
     let Some(id) = &saved.claude else {
         return saved.codex.clone().map(|id| (id, Mode::Codex));
     };
+    Some((id.clone(), claude_mode(&saved.shell, id)))
+}
+
+/// How Claude's session `id` starts again under `shell`, as its transcript stands now.
+pub(in crate::workspace) fn claude_mode(shell: &str, id: &str) -> Mode {
     // A WSL tab's transcripts lie inside its distribution, out of sight.
-    let wsl = Path::new(&saved.shell)
+    let wsl = Path::new(shell)
         .file_stem()
         .is_some_and(|stem| stem.eq_ignore_ascii_case("wsl"));
-    let mode = match wsl {
+    match wsl {
         true => Mode::Resume,
         false => claude::mode_now(id, claude::config_dir()),
-    };
-    Some((id.clone(), mode))
+    }
 }
 
 impl Workspace {

@@ -1,5 +1,11 @@
 //! The job a terminal's shell runs, ended and followed by a line typed for it.
 
+use alacritty_terminal::{
+    event::EventListener,
+    term::{Term, TermMode},
+    vte::ansi::Processor,
+};
+
 use super::*;
 use crate::term::Quote;
 
@@ -22,6 +28,16 @@ pub fn line_text(words: &[String], quote: Quote) -> anyhow::Result<String> {
         Quote::PowerShell => format!("& {line}"),
         Quote::Posix | Quote::Cmd => line.to_string(),
     })
+}
+
+/// Puts `term` back on its main screen, no kitty flag left there; whether a killed program had left it on the other.
+fn leave<T: EventListener>(term: &mut Term<T>) -> bool {
+    let left = term.mode().contains(TermMode::ALT_SCREEN);
+    if left {
+        let mut parser: Processor = Processor::new();
+        parser.advance(term, b"\x1b[?1049l\x1b[<65535u");
+    }
+    left
 }
 
 impl TerminalView {
@@ -97,15 +113,40 @@ impl TerminalView {
         self.started || self.done > 0 || !matches!(self.shell, super::super::click::Shell::Busy)
     }
 
+    /// Whether the program leading it reads raw keys, as a shell's line editor does; Windows does not say.
+    pub fn reads_keys(&self) -> bool {
+        #[cfg(unix)]
+        return self.pty.reads_keys();
+        #[cfg(not(unix))]
+        true
+    }
+
+    /// Leaves the alternate screen a killed program left its shell on.
+    pub fn leave_alternate(&self) {
+        if leave(&mut self.pty.term.lock()) {
+            log::info!(
+                "terminal {}: leaves the alternate screen a killed program left",
+                self.pty.pid
+            );
+        }
+    }
+
     /// Empties the line the shell's editor holds, as its own key does.
     pub fn clear_line(&self) {
         log::debug!("terminal {}: its line is emptied", self.pty.pid);
         self.type_bytes(clearing(self.pty.quote));
     }
 
+    /// Whether the session's shell can take `word` typed.
+    pub fn takes(&self, word: &str) -> bool {
+        line_text(&[word.to_string()], self.pty.quote).is_ok()
+    }
+
     /// Types `words` as one line, each kept literal for the session's shell, then Enter.
     pub fn type_line(&self, words: &[String]) -> anyhow::Result<()> {
-        let line = line_text(words, self.pty.quote)?;
+        // The error's own words hold the value, which may be a secret.
+        let line = line_text(words, self.pty.quote)
+            .map_err(|_| anyhow::anyhow!("the line holds a word its shell cannot take typed"))?;
         log::info!(
             "terminal {}: types a line of {} words",
             self.pty.pid,
@@ -139,6 +180,27 @@ mod tests {
         assert!(line_text(&words(&["a\nb"]), Quote::Posix).is_err());
         assert_eq!(clearing(Quote::Posix), b"\x15");
         assert_eq!(clearing(Quote::Cmd), b"\x1b");
+    }
+
+    #[test]
+    fn a_shell_leaves_the_screen_a_killed_codex_left() {
+        use alacritty_terminal::{
+            event::VoidListener,
+            term::{Config, test::TermSize},
+        };
+        let config = Config {
+            kitty_keyboard: true,
+            ..Config::default()
+        };
+        let mut term = Term::new(config, &TermSize::new(20, 4), VoidListener);
+        let mut parser: Processor = Processor::new();
+        // What codex 0.180 sets, and leaves on at SIGTERM.
+        parser.advance(&mut term, b"$ codex\r\n\x1b[>7u\x1b[?1049h\x1b[>7udrawn");
+        assert!(leave(&mut term));
+        let on = TermMode::ALT_SCREEN | TermMode::KITTY_KEYBOARD_PROTOCOL;
+        assert!(!term.mode().intersects(on), "{:?}", term.mode());
+        assert_eq!(term.grid().cursor.point.line.0, 1, "under its command");
+        assert!(!leave(&mut term), "on its main screen already");
     }
 
     #[cfg(windows)]

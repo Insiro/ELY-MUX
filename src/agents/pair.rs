@@ -10,12 +10,16 @@ use super::rollouts::Turn;
 /// How long before a turn its tab's Enter may come.
 pub const WINDOW: Duration = Duration::from_secs(3);
 
-/// A tab a Codex turn may be: its id, its shell's folder, whether Codex runs under it, and its recent Enters.
+/// How long before one the Enter of a tab holding a session may come to move it: a turn follows its own Enter within 30 ms.
+pub const HELD: Duration = Duration::from_millis(500);
+
+/// A tab a Codex turn may be: its id, the folder its Codex works in, whether Codex runs under it, whether it holds a session, and its recent Enters.
 #[derive(Clone, Debug)]
 pub struct Candidate {
     pub pane: String,
     pub folder: PathBuf,
     pub codex: bool,
+    pub held: bool,
     pub entered: Vec<SystemTime>,
 }
 
@@ -28,25 +32,50 @@ pub enum Pairing {
     None,
 }
 
-/// The one tab running Codex in `turn`'s folder with an Enter at most `WINDOW` before it.
+/// Whether `turn` may be `tab`'s: Codex runs there in its folder, with an Enter at most `window` before it.
+fn within(turn: &Turn, tab: &Candidate, window: Duration) -> bool {
+    let earliest = (turn.at.checked_sub(window)).unwrap_or(SystemTime::UNIX_EPOCH);
+    let mut entered = tab.entered.iter();
+    tab.codex
+        && same_folder(&tab.folder, &turn.cwd)
+        && entered.any(|at| earliest <= *at && *at <= turn.at)
+}
+
+/// Whether `turn` may be `tab`'s, its Enter at most `WINDOW` before it.
+pub fn fits(turn: &Turn, tab: &Candidate) -> bool {
+    within(turn, tab, WINDOW)
+}
+
+/// The one tab `turn` fits; one that holds a session takes it only right after its Enter, at most `HELD`.
 pub fn pair(turn: &Turn, tabs: &[Candidate]) -> Pairing {
-    let earliest = turn
-        .at
-        .checked_sub(WINDOW)
-        .unwrap_or(SystemTime::UNIX_EPOCH);
-    let fits: Vec<&Candidate> = tabs
-        .iter()
-        .filter(|tab| tab.codex && same_folder(&tab.folder, &turn.cwd))
-        .filter(|tab| {
-            tab.entered
-                .iter()
-                .any(|at| earliest <= *at && *at <= turn.at)
-        })
-        .collect();
-    match fits.as_slice() {
+    let tabs: Vec<&Candidate> = tabs.iter().filter(|tab| fits(turn, tab)).collect();
+    match tabs.as_slice() {
         [] => Pairing::None,
+        [one] if one.held && !within(turn, one, HELD) => Pairing::None,
         [one] => Pairing::Tab(one.pane.clone()),
         many => Pairing::Ambiguous(many.len()),
+    }
+}
+
+/// The folder a Codex of `args` works in, its shell in `folder`: the one its last `--cd` names.
+pub fn works_in(args: &[String], folder: &Path) -> PathBuf {
+    let mut dir = None;
+    let mut args = args.iter().take_while(|arg| *arg != "--");
+    while let Some(arg) = args.next() {
+        if arg == "-C" || arg == "--cd" {
+            dir = args.next().map(String::as_str);
+        } else if let Some(value) = arg.strip_prefix("--cd=").or(arg.strip_prefix("-C")) {
+            dir = Some(value.strip_prefix('=').unwrap_or(value));
+        }
+    }
+    let Some(dir) = dir else {
+        return folder.to_path_buf();
+    };
+    let at = folder.join(dir);
+    // Windows compares folders as they are written, so `..` goes here.
+    match cfg!(windows) {
+        true => std::path::absolute(&at).unwrap_or(at),
+        false => at,
     }
 }
 
@@ -109,6 +138,7 @@ mod tests {
             pane: pane.into(),
             folder: folder.into(),
             codex,
+            held: false,
             entered: entered.iter().copied().map(at).collect(),
         }
     }
@@ -170,6 +200,49 @@ mod tests {
             pair(&turn(DIR), &[tab("a", DIR, true, &[0])]),
             Pairing::Tab("a".into())
         );
+    }
+
+    #[test]
+    fn a_tab_holding_a_session_takes_another_s_turn_only_right_after_its_enter() {
+        let mut held = tab("a", DIR, true, &[-1]);
+        held.held = true;
+        assert_eq!(pair(&turn(DIR), &[held.clone()]), Pairing::None);
+        held.entered = vec![turn(DIR).at - Duration::from_millis(26)];
+        assert_eq!(pair(&turn(DIR), &[held]), Pairing::Tab("a".into()));
+    }
+
+    #[test]
+    fn a_tab_holding_a_session_may_be_a_turn_s_beside_another() {
+        // Tab a's own `/new` took a second to write its turn, so b's Enter alone proves nothing.
+        let mut held = tab("a", DIR, true, &[-1]);
+        held.held = true;
+        let fresh = tab("b", DIR, true, &[-2]);
+        assert_eq!(pair(&turn(DIR), &[held, fresh]), Pairing::Ambiguous(2));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_codex_s_folder_reads_without_its_dots() {
+        let args: Vec<String> = ["codex", "-C", r"..\y"].map(String::from).into();
+        assert_eq!(works_in(&args, Path::new(DIR)), Path::new(r"D:\Dev\y"));
+    }
+
+    #[test]
+    fn a_codex_works_in_the_folder_its_flag_names() {
+        let works = |args: &[&str]| {
+            let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
+            works_in(&args, Path::new(DIR))
+        };
+        let sub = Path::new(DIR).join("sub");
+        assert_eq!(works(&["codex", "--yolo"]), Path::new(DIR));
+        assert_eq!(works(&["codex", "-C", "sub"]), sub);
+        assert_eq!(works(&["codex", "resume", "--cd", "sub", "--last"]), sub);
+        for joined in ["--cd=sub", "-Csub", "-C=sub"] {
+            assert_eq!(works(&["codex", joined]), sub, "{joined}");
+        }
+        assert_eq!(works(&["codex", "--", "-C", "sub"]), Path::new(DIR));
+        let other = if cfg!(windows) { r"D:\Dev\y" } else { "/dev/y" };
+        assert_eq!(works(&["codex", "-C", other]), Path::new(other));
     }
 
     #[cfg(windows)]

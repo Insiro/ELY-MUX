@@ -382,13 +382,18 @@ pub fn terminate(group: i32) -> std::io::Result<()> {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(unix)]
 impl Pty {
     /// Whether the program reads raw keys, canonical mode off.
     pub(crate) fn reads_keys(&self) -> bool {
         use rustix_openpty::rustix::termios::{LocalModes, tcgetattr};
-        let modes = tcgetattr(&self.master).expect("the pty's modes");
-        !modes.local_modes.contains(LocalModes::ICANON)
+        match tcgetattr(&self.master) {
+            Ok(modes) => !modes.local_modes.contains(LocalModes::ICANON),
+            Err(error) => {
+                log::debug!("pty {}: its modes do not read: {error}", self.pid);
+                false
+            }
+        }
     }
 }
 

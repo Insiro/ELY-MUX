@@ -11,6 +11,7 @@ use ely_gpui_component::{
 use gpui::{AnyElement, App, Entity, SharedString, Subscription, div, prelude::*, rems};
 
 use crate::{
+    agents::ended::Again,
     projects::{Home, TabId},
     term::{Kind, Record, Records, State, TerminalView},
 };
@@ -70,8 +71,14 @@ pub struct Session {
     pub waiting: bool,
     /// The look its mark shows, and since when.
     pub look: Option<(Look, Instant)>,
+    /// The Codex process whose turn may have gone to no tab, so its session is not known.
+    pub stray: Option<u32>,
+    /// Its Codex while no turn told the session.
+    pub untold: Option<crate::agents::untold::Untold>,
     /// A restart of its agent is under way.
     pub restarting: bool,
+    /// Its agent's restart until its line is typed, for the next try.
+    pub again: Option<Again>,
     /// What its busy shell's job was last read to run, at which count of ends and when.
     pub job: std::cell::Cell<Option<(u64, Instant, Job)>>,
     pub _events: Subscription,

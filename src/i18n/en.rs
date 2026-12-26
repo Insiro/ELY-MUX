@@ -307,7 +307,7 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("et.claude.restart_failed", "Cannot restart the session"),
     (
         "et.claude.restart_slow",
-        "The agent did not exit within {seconds} seconds, so nothing was started; it may still be running.",
+        "The agent did not exit within {seconds} seconds, so nothing was typed. Its exit hooks may still run; try again in a while.",
     ),
     (
         "et.claude.restart_none",
@@ -327,7 +327,7 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ),
     (
         "et.claude.restart_not_prompt",
-        "The shell did not come back to its prompt after the agent ended, so nothing was typed.",
+        "The agent ended, but its shell still runs a command or its prompt asks for something, so nothing was typed. End it, then try again.",
     ),
     ("et.projects.others", "Others"),
     ("et.projects.title", "Projects"),

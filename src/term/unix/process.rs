@@ -181,8 +181,32 @@ pub(crate) fn owner(pid: i32) -> io::Result<u32> {
     Ok(std::fs::metadata(format!("/proc/{pid}"))?.uid())
 }
 
+/// The process that started process `pid`, or took it over.
+#[cfg(target_os = "linux")]
+pub(crate) fn parent(pid: i32) -> io::Result<i32> {
+    let stat = std::fs::read(format!("/proc/{pid}/stat"))?;
+    // The name, in parentheses, may hold any byte; the state and the parent follow it.
+    let end = stat.iter().rposition(|&byte| byte == b')').unwrap_or(0);
+    String::from_utf8_lossy(&stat[end + 1..])
+        .split_whitespace()
+        .nth(1)
+        .and_then(|parent| parent.parse().ok())
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "stat names no parent"))
+}
+
 #[cfg(target_os = "macos")]
 pub(crate) fn owner(pid: i32) -> io::Result<u32> {
+    info(pid).map(|info| info.pbi_uid)
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn parent(pid: i32) -> io::Result<i32> {
+    info(pid).map(|info| info.pbi_ppid as i32)
+}
+
+/// What macOS says of process `pid`, one of this user's.
+#[cfg(target_os = "macos")]
+fn info(pid: i32) -> io::Result<libc::proc_bsdinfo> {
     let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
     let size = std::mem::size_of::<libc::proc_bsdinfo>() as i32;
     // SAFETY: `info` holds `size` bytes.
@@ -191,7 +215,7 @@ pub(crate) fn owner(pid: i32) -> io::Result<u32> {
     if read != size {
         return Err(io::Error::last_os_error());
     }
-    Ok(info.pbi_uid)
+    Ok(info)
 }
 
 /// The name process `pid` runs, where its executable does not read.
@@ -295,5 +319,12 @@ mod tests {
         // launchd is root's, which macOS shows no one.
         #[cfg(target_os = "macos")]
         assert!(super::owner(1).is_err(), "launchd is root's");
+    }
+
+    #[test]
+    fn a_process_s_parent_is_the_one_that_started_it() {
+        let parent = std::os::unix::process::parent_id() as i32;
+        let own = std::process::id() as i32;
+        assert_eq!(super::parent(own).expect("our own process"), parent);
     }
 }
