@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Context as _;
 
+pub mod agents;
 pub mod cli;
 pub mod note;
 pub mod scope;
@@ -11,6 +12,7 @@ pub mod store;
 #[cfg(test)]
 mod tests;
 
+pub use agents::instructions;
 pub use note::{BODY, Draft, Edited, Filter, Id, Note, Reach, tidy};
 pub use scope::Scope;
 pub use store::Store;

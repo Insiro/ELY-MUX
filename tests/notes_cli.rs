@@ -374,3 +374,43 @@ fn no_password_of_an_origin_is_kept_or_shown() {
     let kept = fs::read(databases(&shell.home).remove(0)).expect("the file");
     assert!(!kept.windows(7).any(|bytes| bytes == b"hunter2"));
 }
+
+#[test]
+fn the_start_hook_hints_a_count_and_no_note_s_text() {
+    let shell = Shell::new("hint");
+    let hook = |bin: Option<&str>| {
+        let mut command = shell.program();
+        command
+            .args(["agent-hook", "claude"])
+            .env("ELY_PANE", "0b5f8c4e-6b7a-4d2e-9f1a-2c3d4e5f6a7b")
+            .env("ELY_AGENT_SPOOL", shell.home.join("spool.ndjson"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped());
+        if let Some(bin) = bin {
+            command.env("ELY_MUX_BIN", bin);
+        }
+        let mut child = command.spawn().expect("the hook starts");
+        let mut stdin = child.stdin.take().expect("its input");
+        stdin
+            .write_all(b"{\"session_id\":\"x\"}")
+            .expect("its input takes the payload");
+        drop(stdin);
+        let output = child.wait_with_output().expect("the hook ends");
+        assert!(output.status.success(), "the agent always starts");
+        String::from_utf8(output.stdout).expect("UTF-8")
+    };
+    assert_eq!(hook(None), "", "a tab with no command gets no hint");
+    assert!(hook(Some("/ely")).contains("Notes here now: 0."));
+    assert!(databases(&shell.home).is_empty(), "a hint writes nothing");
+    shell.said(&["add", "--title", "SECRETTITLE", "--body", "SECRETBODY"]);
+    shell.said(&["add", "--title", "whole", "--project"]);
+    shell.said(&["add", "--title", "elsewhere", "--branch", "other"]);
+    let hint = hook(Some("/ely"));
+    let said: serde_json::Value = serde_json::from_str(&hint).expect("JSON");
+    let words = &said["hookSpecificOutput"]["additionalContext"];
+    let words = words.as_str().expect("words");
+    assert!(words.ends_with("Notes here now: 2."), "{words}");
+    assert!(!words.contains("SECRET"), "{words}");
+    fs::write(databases(&shell.home).remove(0), "no database at all").expect("a bad file");
+    assert_eq!(hook(Some("/ely")), "", "trouble gives no hint");
+}

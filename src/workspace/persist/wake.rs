@@ -135,7 +135,8 @@ impl Workspace {
         }
         let start = saved.folder.clone().map_or(Start::Home, Start::In);
         let program = (saved.shell.as_str(), saved.args.clone());
-        let mut session = match self.session(program, start, agent(&saved), window, cx) {
+        let home = self.tabs[at].home.clone();
+        let mut session = match self.session(program, start, &home, agent(&saved), window, cx) {
             Ok(session) => session,
             Err(error) => {
                 let folder = saved.folder.as_deref().unwrap_or(Path::new("~"));

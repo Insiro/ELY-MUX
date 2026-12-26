@@ -197,7 +197,7 @@ impl Workspace {
         if self.dormant.contains_key(&home) {
             self.wake(&home, window, cx);
         }
-        let session = self.session((shell, args), start, claude, window, cx)?;
+        let session = self.session((shell, args), start, &home, claude, window, cx)?;
         let id = self.add(session, home, cx);
         if let Some(at) = after.and_then(|after| self.index(after)) {
             let tab = self.tabs.pop().expect("the tab just added");
@@ -207,11 +207,12 @@ impl Workspace {
         Ok(id)
     }
 
-    /// A session of `shell` with `args` from `start`, running `claude` if given, in no tab yet.
+    /// A session of `shell` with `args` from `start`, for a tab of `home`, running `claude` if given, in no tab yet.
     pub(super) fn session(
         &self,
         (shell, args): (&str, Vec<String>),
         start: Start,
+        home: &Home,
         claude: Option<(String, Mode)>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -223,6 +224,7 @@ impl Workspace {
         };
         let mut launch = launch(shell, &args, start, &cx.global::<ShellIntegration>().0)?;
         crate::agents::pane(&mut launch, cx);
+        crate::notes::agents::env(&mut launch, super::panels::tree_root(home).as_deref())?;
         let hearing = match &claude {
             Some((id, mode)) => Some(ready(&mut launch, id, *mode, &settings.claude_prelude, cx)?),
             None => None,
