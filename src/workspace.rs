@@ -10,11 +10,10 @@ use ely_gpui_component::{
     primitives::IconName,
     shell::{ColumnShell, ResizeBorder, ShellColumn},
     theme::ControlSize,
-    typography::Caption,
 };
 use gpui::{
     Action, App, AppContext, Context, Entity, FocusHandle, InteractiveElement, IntoElement,
-    ParentElement, Render, StyleRefinement, Styled, Subscription, Task, Window, actions, div,
+    ParentElement, Render, Styled, Subscription, Task, Window, actions, div,
     prelude::FluentBuilder,
 };
 
@@ -24,6 +23,7 @@ use crate::{
     files::{Files, Here},
     git::panel::{Acted, GitPanel},
     menus,
+    notes::panel::NotesPanel,
     projects::Home,
     sessions::orb,
     settings::{PanelTab, SettingsStore, window::OpenSettings},
@@ -94,7 +94,7 @@ pub struct SelectSession(pub usize);
 /// The key context of the main window's content.
 pub const CONTEXT: &str = "Workspace";
 
-/// The main window's content: homes, the tabs over the terminal, and Git or Files, in Ely's columns.
+/// The main window's content: homes, the tabs over the terminal, and Git, Files or Notes, in Ely's columns.
 pub struct Workspace {
     focus: FocusHandle,
     tabs: Vec<Tab>,
@@ -130,6 +130,7 @@ pub struct Workspace {
     /// The right column of each home left.
     panels: HashMap<Home, panels::Panel<panels::Shown>>,
     git: Entity<GitPanel>,
+    notes: Entity<NotesPanel>,
     /// What the window shows of the desktop, and the blur behind it.
     background: Blur,
     /// Column widths a drag shows before the settings hold them.
@@ -158,6 +159,7 @@ impl Workspace {
         let git = cx.new(|cx| GitPanel::new(folder.clone(), window, cx));
         // A change the Git panel made shows in Files' marks too.
         let acted = cx.subscribe(&git, |this, _, _: &Acted, cx| {
+            this.notes.update(cx, |notes, cx| notes.refresh(cx));
             if let Home::Tree { project, .. } = this.selected.clone() {
                 this.refresh_folder(&project, cx);
             }
@@ -169,6 +171,7 @@ impl Workspace {
             };
             this.files.update(cx, |files, cx| files.show(&folder, cx));
         });
+        let notes = cx.new(|cx| NotesPanel::new(folder.clone(), window, cx));
         let files = cx.new(|cx| {
             let mut files = Files::new(folder);
             files.poll(cx);
@@ -204,6 +207,7 @@ impl Workspace {
             tab: SettingsStore::get(cx).panel,
             seen_panel: SettingsStore::get(cx).panel,
             git,
+            notes,
             background: Blur::new(window, SettingsStore::get(cx)),
             dragged: Dragged::default(),
             hold: sidebar::Hold::default(),
@@ -258,13 +262,16 @@ impl Workspace {
         });
     }
 
-    /// Files and Git show `folder`; an extension's home has no right column to follow.
+    /// Files, Git and Notes show `folder`; an extension's home has no right column to follow.
     fn follow(&mut self, folder: &Path, cx: &mut Context<Self>) {
         if !panel_shows(&self.selected, true) {
             return;
         }
         self.files.update(cx, |files, cx| files.show(folder, cx));
         self.git.update(cx, |git, cx| git.show(folder, cx));
+        let home = panels::tree_root(&self.selected);
+        self.notes
+            .update(cx, |notes, cx| notes.show(folder, home, cx));
         self.keep_preview(folder, cx);
     }
 
@@ -373,47 +380,9 @@ impl Render for Workspace {
             terminal = terminal.leading(left);
         }
         if self.panel_shown(cx) {
-            let tab = self.tab;
-            let switch = self.panel_switch(cx);
-            let quiet = self
-                .current()
-                .and_then(|tab| tab.term())
-                .is_some_and(|s| !s.reports);
-            let caption = || {
-                Caption::new(text(cx, "et.panel.no_folder", &[]))
-                    .px_3()
-                    .pt_2()
-            };
-            // Hidden, not dropped, so each keeps its state.
-            let body = |on: bool| {
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .p_2()
-                    .when(!on, |body| body.hidden())
-            };
-            // Git's list draws every row, so terminal output must not redraw it.
-            let fill = || StyleRefinement::default().size_full();
-            shell = shell.column(terminal).column(
-                self.side_column(Side::Panel, cx)
-                    .action(end)
-                    .child(crate::interface::panel(
-                        div()
-                            .flex_1()
-                            .min_h_0()
-                            .flex()
-                            .flex_col()
-                            // Below the title bar, clear of Windows' caption buttons.
-                            .child(switch)
-                            .child(div().flex_none().child(self.folder_actions(cx)))
-                            .children(quiet.then(caption))
-                            .child(
-                                body(tab == PanelTab::Git).child(self.git.clone().cached(fill())),
-                            )
-                            .child(body(tab == PanelTab::Files).child(self.files_body(cx))),
-                        cx,
-                    )),
-            );
+            let content = self.panel_content(cx);
+            let column = self.side_column(Side::Panel, cx).action(end);
+            shell = shell.column(terminal).column(column.child(content));
         } else {
             shell = shell.column(terminal.action(end));
         }

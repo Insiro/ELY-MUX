@@ -6,7 +6,9 @@ use anyhow::Context as _;
 
 pub mod agents;
 pub mod cli;
+mod desk;
 pub mod note;
+pub mod panel;
 pub mod scope;
 pub mod store;
 #[cfg(test)]

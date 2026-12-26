@@ -314,6 +314,7 @@ impl Workspace {
 
     /// Saves now, on this thread, once, as the window closes or the app quits; later changes are the programs ending.
     fn flush(&mut self, cx: &App) {
+        self.notes.read(cx).flush(cx);
         if let Some(persist) = self.persist.as_mut().filter(|persist| !persist.closed) {
             ends::at_quit(&mut persist.ended, persist.recalled);
         }

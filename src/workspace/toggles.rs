@@ -42,7 +42,8 @@ impl Workspace {
             unreachable!("app: no {value} tab")
         };
         self.turn_tab(panel, window, cx);
-        if SettingsStore::get(cx).panel == panel {
+        // An older build refuses settings that name a tab it does not know.
+        if SettingsStore::get(cx).panel == panel || panel == PanelTab::Notes {
             return;
         }
         match SettingsStore::update(cx, |settings| settings.panel = panel) {
@@ -66,14 +67,17 @@ impl Workspace {
         self.retab(window, cx);
     }
 
-    /// What hangs on the tab shown: the preview's and Files' polls, and Files' folder row.
+    /// What hangs on the tab shown: the preview's, Files' and Notes' polls, and Files' folder row.
     pub(super) fn retab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let settings = SettingsStore::get(cx);
-        let files = self.panel_shown(cx) && self.tab == PanelTab::Files;
+        let shown = self.panel_shown(cx);
+        let files = shown && self.tab == PanelTab::Files;
+        let notes = shown && self.tab == PanelTab::Notes;
         if !(files && settings.files_menu) {
             self.folder_actions = false;
         }
         self.files.update(cx, |it, _| it.set_showing(files));
+        self.notes.update(cx, |it, cx| it.set_showing(notes, cx));
         self.sync_preview(window, cx);
         cx.notify();
     }

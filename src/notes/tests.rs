@@ -6,6 +6,7 @@ use std::{
 
 use super::*;
 
+mod desks;
 mod scopes;
 mod stores;
 

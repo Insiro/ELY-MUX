@@ -20,7 +20,7 @@ pub use extensions::ExtChoice;
 pub use picture::{PictureAxis, PictureLength, PicturePosition, PictureRepeat, PictureSize};
 pub use profiles::{Profile, command_line, words};
 pub use program::{alias, gone, program_path, program_path_in};
-pub use start::{OpenWith, StartIn};
+pub use start::{OpenWith, PanelTab, StartIn};
 pub use store::{SettingsStore, load, save};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -80,17 +80,6 @@ impl Language {
             Self::SimplifiedChinese => "zh-CN",
         }
     }
-}
-
-/// What the right panel shows.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PanelTab {
-    /// Files written before 2026-11-09 may name the Usage tab, now a popup; they read as Git.
-    #[default]
-    #[serde(alias = "usage")]
-    Git,
-    Files,
 }
 
 /// A Git panel section folded to its heading.

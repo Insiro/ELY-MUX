@@ -151,7 +151,8 @@ impl Workspace {
                 let open = tree_root(home).map(|root| self.files.read(cx).open_in(&root));
                 SavedPanel {
                     home: home.clone(),
-                    tab: Some(tab),
+                    // An older build moves a file that names a tab it does not know aside.
+                    tab: Some(tab).filter(|tab| *tab != PanelTab::Notes),
                     preview: preview.filter(|path| text(path)),
                     open: open
                         .unwrap_or_default()
