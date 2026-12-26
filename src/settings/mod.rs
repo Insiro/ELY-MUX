@@ -231,6 +231,9 @@ pub struct Settings {
     /// The main window was left maximized; written only when so, so a file left unmaximized reads in an older build.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub window_maximized: bool,
+    /// The notes' database, empty for the data folder's own; written only when named, as `window_maximized` is.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub notes_db: String,
 }
 
 /// A display's gpui uuid, and the window's top-left from its origin.
@@ -312,6 +315,7 @@ impl Default for Settings {
             window_place: None,
             extensions: BTreeMap::new(),
             window_maximized: false,
+            notes_db: String::new(),
         }
     }
 }
@@ -389,6 +393,9 @@ impl Settings {
         if !self.start_folder.is_empty() {
             full("start_folder", &self.start_folder)?;
         }
+        if !self.notes_db.is_empty() {
+            full("notes_db", &self.notes_db)?;
+        }
         for (at, profile) in self.profiles.iter().enumerate() {
             profile.check()?;
             anyhow::ensure!(
@@ -420,6 +427,9 @@ impl Settings {
         }
         if !self.background_image.is_empty() && self.background_image != was.background_image {
             background_image(&self.background_image)?;
+        }
+        if self.notes_db != was.notes_db {
+            crate::notes::folder(&self.notes_db)?;
         }
         for profile in &self.profiles {
             if !was.profiles.contains(profile) {

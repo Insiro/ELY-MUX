@@ -1,10 +1,10 @@
-//! The folder the command line names for the first session.
+//! The folder the command line names for the first session; `note` alone is `notes::cli`'s command, so a folder of that name opens as `./note`.
 
 use std::{ffi::OsString, path::PathBuf};
 
 use anyhow::Context as _;
 
-const USAGE: &str = "usage: elyterminal [FOLDER | --working-directory FOLDER | --startingDirectory FOLDER | -d FOLDER]";
+const USAGE: &str = "usage: elyterminal [FOLDER | --working-directory FOLDER | --startingDirectory FOLDER | -d FOLDER] | elyterminal note help";
 
 /// xdg-terminal-exec's, Windows Terminal's and the short form.
 const FOLDER_OPTIONS: [&str; 3] = ["--working-directory", "--startingDirectory", "-d"];

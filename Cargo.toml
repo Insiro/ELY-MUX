@@ -26,6 +26,7 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 log = "0.4"
 memchr = "2.8"
 polling = "3"
+rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
 ruzstd = "0.9"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
