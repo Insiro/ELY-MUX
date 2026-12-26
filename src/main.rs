@@ -46,6 +46,9 @@ fn main() {
     if elyterminal::agents::hook::run(&args) {
         std::process::exit(0);
     }
+    if let Some(code) = elyterminal::notes::cli::run(&args) {
+        std::process::exit(code);
+    }
     env_logger::Builder::from_env(
         env_logger::Env::default().default_filter_or("elyterminal=info,ely_gpui_component=info"),
     )

@@ -16,6 +16,7 @@ fn hook(spool: &Path, pane: Option<&str>) {
         .args(["agent-hook", "claude"])
         .env("ELY_AGENT_SPOOL", spool)
         .env_remove("ELY_PANE")
+        .env_remove("ELY_MUX_BIN")
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null());

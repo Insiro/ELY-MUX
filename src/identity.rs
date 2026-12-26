@@ -32,6 +32,14 @@ pub enum Variant {
 }
 
 impl Variant {
+    /// The word `ELY_MUX_VARIANT` names it by.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Main => "main",
+            Self::Dev => "dev",
+        }
+    }
+
     /// The name shown and the folder taken.
     pub fn name(self) -> &'static str {
         match self {
@@ -48,11 +56,15 @@ static VARIANT: OnceLock<Variant> = OnceLock::new();
 
 /// Reads this run's variant once, before any folder is named; a bad `ELY_MUX_VARIANT` stops the start.
 pub fn init() -> anyhow::Result<Variant> {
+    init_named(std::env::var_os(OVERRIDE))
+}
+
+/// `init`, for the variant `named`.
+pub fn init_named(named: Option<std::ffi::OsString>) -> anyhow::Result<Variant> {
     static READ: OnceLock<Variant> = OnceLock::new();
     if let Some(read) = READ.get() {
         return Ok(*read);
     }
-    let named = std::env::var_os(OVERRIDE);
     let variant = read(named.as_deref(), cfg!(target_os = "macos"), || {
         std::env::current_exe().and_then(|exe| exe.canonicalize())
     })?;

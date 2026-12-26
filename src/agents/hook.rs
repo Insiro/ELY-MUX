@@ -1,4 +1,4 @@
-//! `elyterminal agent-hook AGENT`: the SessionStart hook both agents run, which writes one spool line naming its tab's session and always succeeds.
+//! `elyterminal agent-hook AGENT`: the SessionStart hook both agents run, which writes one spool line naming its tab's session, answers with a hint of the notes, and always succeeds.
 
 use std::{
     ffi::OsString,
@@ -81,6 +81,7 @@ pub fn run(args: &[OsString]) -> bool {
     if let Ok(mut file) = options.open(spool) {
         let _ = file.write_all(line.as_bytes());
     }
+    crate::notes::agents::hint();
     true
 }
 

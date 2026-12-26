@@ -28,6 +28,7 @@ mod view;
 #[cfg(any(target_os = "macos", windows, test))]
 mod web;
 
+pub(crate) use code::Block;
 use kind::{Kind, language};
 use read::{Found, Read, Stamp, look};
 

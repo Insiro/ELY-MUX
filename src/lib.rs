@@ -15,6 +15,7 @@ pub mod ide;
 pub mod identity;
 pub mod interface;
 pub mod menus;
+pub mod notes;
 pub mod pet;
 pub mod profiles;
 pub mod projects;

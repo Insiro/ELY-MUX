@@ -16,6 +16,7 @@ mod graph;
 mod history;
 mod merge;
 pub mod panel;
+mod place;
 mod remote;
 mod status;
 mod worktree;
@@ -29,6 +30,7 @@ pub use discard::{discard, discard_all};
 pub use graph::graph;
 pub use history::{last_message, pushed, split_message, undo};
 pub use merge::{Merging, abort_merge, conclude, head_state, merge, merging, with_markers};
+pub use place::{Place, head, place, resolved};
 pub use remote::{failure, fetch, has_origin, publish, pull, push};
 #[cfg(test)]
 use status::{Head, Record, kind};
