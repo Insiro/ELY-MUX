@@ -1,4 +1,4 @@
-//! Settings › Agents: how Claude and Codex start, their usage, and the IDE server; the hook's switch in a dev run only hands tabs the spool.
+//! Settings › Agents: how Claude and Codex start, their usage, the IDE server, and the notes they share; the hook's switch in a dev run only hands tabs the spool.
 
 use ely_gpui_component::{
     feedback::InlineMessage,
@@ -21,7 +21,7 @@ use crate::{
 };
 
 impl SettingsWindow {
-    /// Launch, then usage, then the IDE, each under its heading.
+    /// Launch, usage, the IDE, then the notes, each under its heading.
     pub(super) fn agents_page(&self, cx: &Context<Self>) -> Div {
         let this = cx.entity();
         let word = |key: &str| text(cx, key, &[]);
@@ -41,6 +41,7 @@ impl SettingsWindow {
             .child(launch)
             .child(self.usage_page(cx))
             .child(ide)
+            .child(self.notes_section(cx))
     }
 
     /// Claude's prelude, with why its text is not saved.

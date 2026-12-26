@@ -52,4 +52,12 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("et.notes.age_minutes", "{n}m ago"),
     ("et.notes.age_hours", "{n}h ago"),
     ("et.notes.age_days", "{n}d ago"),
+    ("et.settings.agents_notes", "Notes"),
+    ("et.notes.db", "Notes database"),
+    (
+        "et.notes.db_hint",
+        "A SQLite file to keep notes in, one shared with others if you like. Empty keeps them in ELY Mux's own data folder. Notes already written stay where they are.",
+    ),
+    ("et.notes.db_default", "ELY Mux's data folder"),
+    ("et.notes.db_clear", "Use the data folder"),
 ];

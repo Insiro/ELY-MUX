@@ -25,6 +25,7 @@ mod appearance;
 mod explorer;
 pub mod extensions;
 mod ide;
+mod notes;
 mod open;
 mod picture;
 mod terminal;
@@ -76,6 +77,8 @@ pub struct SettingsWindow {
     refused_prelude: Option<SharedString>,
     /// The background picture's fields: its file, scope, size, position and repeat.
     picture: picture::Fields,
+    /// The notes' database.
+    notes: notes::Fields,
     /// Why the last change did not save.
     failed: Option<SharedString>,
     /// Refusals so far; a field keyed by it drops its draft and shows the settings again.
@@ -155,6 +158,7 @@ impl SettingsWindow {
             }),
         ];
         let picture = picture::Fields::new(window, cx);
+        let notes = notes::Fields::new(window, cx);
         let profiles = terminal::profiles::fields(window, cx);
         // Focus inside, so the window's keys find its context.
         let focus = cx.focus_handle();
@@ -170,6 +174,7 @@ impl SettingsWindow {
             prelude,
             refused_prelude: None,
             picture,
+            notes,
             failed: None,
             drafts: 0,
             font,
@@ -231,6 +236,7 @@ impl SettingsWindow {
             "shell" => (self.shell.clone(), &mut self.refused),
             "start_folder" => (self.folder.clone(), &mut self.refused_folder),
             "background_image" => (self.picture.image.clone(), &mut self.picture.refused_image),
+            "notes_db" => (self.notes.path.clone(), &mut self.notes.refused),
             other => unreachable!("settings: no path field {other}"),
         };
         let Some(text) = path.to_str() else {
@@ -243,6 +249,9 @@ impl SettingsWindow {
             return cx.notify();
         };
         input.update(cx, |input, cx| input.set_text(text, cx));
+        if field == "notes_db" {
+            self.look_at_notes(cx);
+        }
     }
 
     /// Saves a field through `put`, or returns the store's reason.

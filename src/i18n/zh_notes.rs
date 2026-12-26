@@ -46,4 +46,12 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("et.notes.age_minutes", "{n} 分钟前"),
     ("et.notes.age_hours", "{n} 小时前"),
     ("et.notes.age_days", "{n} 天前"),
+    ("et.settings.agents_notes", "笔记"),
+    ("et.notes.db", "笔记数据库"),
+    (
+        "et.notes.db_hint",
+        "保存笔记的 SQLite 文件，可与他人共用。留空则保存在 ELY Mux 自己的数据文件夹。已写的笔记留在原处。",
+    ),
+    ("et.notes.db_default", "ELY Mux 的数据文件夹"),
+    ("et.notes.db_clear", "使用数据文件夹"),
 ];
