@@ -299,4 +299,16 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("et.reveal.finder", "在访达中显示"),
     ("et.reveal.explorer", "在文件资源管理器中显示"),
     ("et.reveal.manager", "在文件管理器中显示"),
+    (
+        "et.claude.restart_held",
+        "智能体结束后 {program} 占用着终端，因此未输入任何内容；请先结束它。",
+    ),
+    (
+        "et.codex.restart_unsure",
+        "此文件夹中可能还运行过其他 Codex，因此无法确定此标签页的会话，未输入任何内容。请先向它发送一条消息，然后再重启，或自行退出并恢复其会话。",
+    ),
+    (
+        "et.claude.restart_flag",
+        "{flag} 的值无法输入到此 Shell 中，因此智能体继续运行；请自行退出并重新启动它。",
+    ),
 ];

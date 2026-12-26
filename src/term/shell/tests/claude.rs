@@ -2,7 +2,10 @@
 
 use std::sync::atomic::AtomicUsize;
 
-use crate::projects::claude::{self as session, End, Heard, Watch};
+use crate::{
+    agents::ended::{BACK, Next, Sees, Stuck, Wait, sees},
+    projects::claude::{self as session, End, Heard, Watch},
+};
 
 use super::*;
 
@@ -250,26 +253,120 @@ fn zsh_and_bash_keep_the_agent_s_name() {
     keeps_the_agent(&installed("bash"), &[".bashrc", ".bash_profile"]);
 }
 
-/// A restart's way: the shell's `claude` job read, asked to end by group, then a resume typed at the prompt again.
-#[test]
-fn a_claude_job_ends_by_its_group_and_resumes_at_the_prompt() {
+/// zsh with a fake `claude` and `codex` that run until SIGTERM and end at once as they resume, `rc` its `.zshrc`; each logs.
+fn agents(rc: &str) -> (Run, PathBuf, PathBuf) {
     use std::os::unix::fs::PermissionsExt;
+    static AGENTS: AtomicUsize = AtomicUsize::new(0);
     let zsh = installed("zsh");
-    let bin = folder("claude-restart-bin");
+    let at = AGENTS.fetch_add(1, Ordering::Relaxed);
+    let bin = folder(&format!("claude-restart-bin-{at}"));
     let log = bin.join("log");
     let fake = concat!(
         "#!/bin/sh\ntrap 'echo term >> \"$ELY_TEST_LOG\"; exit 143' TERM\n",
-        "printf 'claude %s\\n' \"$*\" >> \"$ELY_TEST_LOG\"\n",
-        "case \"$*\" in *--resume*) exit 0;; esac\nwhile :; do sleep 0.1; done\n",
+        "printf '%s %s\\n' \"${0##*/}\" \"$*\" >> \"$ELY_TEST_LOG\"\n",
+        "case \"$*\" in *resume*) exit 0;; esac\nwhile :; do sleep 0.1; done\n",
     );
-    fs::write(bin.join("claude"), fake).expect("a fake");
-    fs::set_permissions(bin.join("claude"), fs::Permissions::from_mode(0o755)).expect("755");
+    for name in ["claude", "codex"] {
+        fs::write(bin.join(name), fake).expect("a fake");
+        fs::set_permissions(bin.join(name), fs::Permissions::from_mode(0o755)).expect("755");
+    }
     let path = format!("{}:{}", bin.display(), env::var("PATH").unwrap_or_default());
     let env = vec![
         ("PATH".into(), path),
         ("ELY_TEST_LOG".into(), log.display().to_string()),
     ];
-    let mut run = Run::with(&zsh, &[], env);
+    (Run::with(&zsh, &[(".zshrc", rc)], env), bin, log)
+}
+
+/// The group of the job leading `run`'s terminal once its log holds `line`, asked to end.
+fn ended(run: &mut Run, log: &Path, line: &str) -> i32 {
+    run.until("the agent", |_| {
+        fs::read_to_string(log).unwrap_or_default().contains(line)
+    });
+    let (group, _) = run.pty.job().expect("the foreground").expect("a job");
+    crate::term::pty::terminate(group).expect("the group is signalled");
+    group
+}
+
+/// What `run`'s terminal shows now, as a restart that ended `group` reads it.
+fn shown(run: &mut Run, group: i32) -> Sees {
+    let at = Instant::now();
+    run.until("a look", |_| at.elapsed() >= Duration::from_millis(20));
+    let busy = run.marks.iter().rev().find_map(|mark| match mark {
+        Mark::Output => Some(true),
+        Mark::Done(_) => Some(false),
+        _ => None,
+    });
+    let job = run.pty.job().expect("the foreground");
+    let reads = run.pty.reads_keys();
+    sees(Some(group), job.as_ref(), busy == Some(true), reads)
+}
+
+/// A restart waits out a job the prompt runs in a group of its own, then types.
+#[test]
+fn a_prompt_s_own_job_does_not_stop_a_restart() {
+    let rc = "slow() { sleep 0.4 }\nprecmd_functions+=(slow)\n";
+    for (agent, resume) in [("claude", "claude --resume x"), ("codex", "codex resume x")] {
+        let (mut run, bin, log) = agents(rc);
+        run.send(agent);
+        let group = ended(&mut run, &log, agent);
+        let (mut wait, mut held) = (Wait::new(Instant::now()), Vec::new());
+        loop {
+            let sees = shown(&mut run, group);
+            if let Sees::Held(program) = &sees {
+                held.push(program.clone());
+            }
+            match wait.next(sees, Instant::now()) {
+                Next::Wait => {}
+                Next::Type => break,
+                Next::Stop(stuck) => panic!("{agent}: {stuck:?}, held by {held:?}"),
+            }
+        }
+        assert!(held.contains(&"sleep".into()), "{agent}: {held:?}");
+        run.pty.write(format!("{resume}\r").into_bytes());
+        run.until("the resume's end", |run| {
+            run.marks.contains(&Mark::Done(Some(0)))
+        });
+        let text = fs::read_to_string(&log).expect("the log");
+        assert_eq!(text, format!("{agent} \nterm\n{resume}\n"));
+        run.finish();
+        fs::remove_dir_all(bin).expect("cleanup");
+    }
+}
+
+/// An agent run in a shell inside the tab's leaves that shell, which gets no line.
+#[test]
+fn a_nested_shell_stops_a_restart_by_its_name() {
+    let (mut run, bin, log) = agents("");
+    run.send("zsh -f");
+    run.until("the nested shell", |run| {
+        run.pty.job().ok().flatten().is_some()
+    });
+    run.send("claude");
+    let group = ended(&mut run, &log, "claude");
+    let mut wait = Wait::new(Instant::now());
+    let zsh = Sees::Held("zsh".into());
+    loop {
+        let sees = shown(&mut run, group);
+        assert_eq!(wait.next(sees.clone(), Instant::now()), Next::Wait);
+        if sees == zsh {
+            break;
+        }
+    }
+    let stop = Next::Stop(Stuck::Held("zsh".into()));
+    assert_eq!(wait.next(zsh, Instant::now() + BACK), stop);
+    run.send("exit");
+    run.until("the tab's own shell", |run| {
+        run.pty.job().ok() == Some(None)
+    });
+    run.finish();
+    fs::remove_dir_all(bin).expect("cleanup");
+}
+
+/// A restart's way: the shell's `claude` job read, asked to end by group, then a resume typed at the prompt again.
+#[test]
+fn a_claude_job_ends_by_its_group_and_resumes_at_the_prompt() {
+    let (mut run, bin, log) = agents("");
     run.until("the first prompt", |run| run.marks.contains(&Mark::Input));
     assert_eq!(
         run.pty.job().expect("the foreground"),

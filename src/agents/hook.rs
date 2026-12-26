@@ -5,15 +5,29 @@ use std::{
     io::{self, Read as _, Write as _},
 };
 
-use super::{PANE, SPOOL};
+use super::{Agent, PANE, SPOOL, procs::agent_at};
 
 /// The command's word after the program.
 pub const WORD: &str = "agent-hook";
 /// The most of the hook's input a line keeps: a payload cut there no longer parses.
 const LIMIT: usize = 64 << 10;
 
-/// The spool line for tab `pane` and agent `agent`, its hook's `input` the payload; none unless the tab and its spool are named, the agent is one of ours and the input holds something.
-pub fn line(pane: &str, spool_set: bool, agent: &str, input: &[u8]) -> Option<String> {
+/// Whether Codex's app server ran the hook under `above`, its programs' arguments, nearest first, and not a tab's own Codex; none when no Codex did.
+pub fn served(above: &[Vec<String>]) -> Option<bool> {
+    above.iter().find_map(|args| {
+        let at = agent_at(args, Agent::Codex)?;
+        Some(args[at..].iter().any(|arg| arg == "app-server"))
+    })
+}
+
+/// The spool line for tab `pane` and agent `agent`, its hook's `input` the payload, `served` for Codex by its app server or not; none unless the tab and its spool are named, the agent is one of ours and the input holds something.
+pub fn line(
+    pane: &str,
+    spool_set: bool,
+    agent: &str,
+    served: Option<bool>,
+    input: &[u8],
+) -> Option<String> {
     let tab = !pane.is_empty()
         && pane
             .bytes()
@@ -31,8 +45,9 @@ pub fn line(pane: &str, spool_set: bool, agent: &str, input: &[u8]) -> Option<St
         return None;
     }
     let payload = String::from_utf8_lossy(&payload);
+    let served = served.map_or_else(String::new, |served| format!(",\"served\":{served}"));
     Some(format!(
-        "{{\"payload\":{payload},\"pane\":\"{pane}\",\"agent\":\"{agent}\"}}\n"
+        "{{\"payload\":{payload},\"pane\":\"{pane}\",\"agent\":\"{agent}\"{served}}}\n"
     ))
 }
 
@@ -52,7 +67,11 @@ pub fn run(args: &[OsString]) -> bool {
     let _ = stdin.lock().take(LIMIT as u64).read_to_end(&mut input);
     // The agent waits on a full pipe, so the rest is read and dropped.
     let _ = io::copy(&mut stdin.lock(), &mut io::sink());
-    let (Some(spool), Some(line)) = (&spool, line(&pane, spool.is_some(), agent, &input)) else {
+    let served = (agent == Agent::Codex.word())
+        .then(|| served(&crate::term::lineage::above()))
+        .flatten();
+    let line = line(&pane, spool.is_some(), agent, served, &input);
+    let (Some(spool), Some(line)) = (&spool, line) else {
         return true;
     };
     let mut options = std::fs::OpenOptions::new();
@@ -75,25 +94,50 @@ mod tests {
     fn line_keeps_the_script_s_rules() {
         let input = br#"{"session_id":"x"}"#;
         assert_eq!(
-            line(PANE, true, "claude", input),
+            line(PANE, true, "claude", None, input),
             Some(format!(
                 "{{\"payload\":{{\"session_id\":\"x\"}},\"pane\":\"{PANE}\",\"agent\":\"claude\"}}\n"
             ))
         );
-        assert_eq!(line("0b5fX", true, "claude", input), None);
-        assert_eq!(line("", true, "claude", input), None);
-        assert_eq!(line(PANE, false, "claude", input), None);
-        assert_eq!(line(PANE, true, "vim", input), None);
-        assert_eq!(line(PANE, true, "codex", b""), None);
-        assert_eq!(line(PANE, true, "codex", b"\r\n"), None);
-        let cut = line(PANE, true, "codex", b"{\"a\":1}\r\n").unwrap();
+        assert_eq!(line("0b5fX", true, "claude", None, input), None);
+        assert_eq!(line("", true, "claude", None, input), None);
+        assert_eq!(line(PANE, false, "claude", None, input), None);
+        assert_eq!(line(PANE, true, "vim", None, input), None);
+        assert_eq!(line(PANE, true, "codex", None, b""), None);
+        assert_eq!(line(PANE, true, "codex", None, b"\r\n"), None);
+        let cut = line(PANE, true, "codex", None, b"{\"a\":1}\r\n").unwrap();
         assert!(cut.starts_with("{\"payload\":{\"a\":1},"), "{cut}");
+    }
+
+    #[test]
+    fn a_codex_start_says_whether_its_app_server_ran_it() {
+        let words = |words: &[&str]| {
+            words
+                .iter()
+                .map(|word| word.to_string())
+                .collect::<Vec<_>>()
+        };
+        let (tab, shell) = (words(&["codex", "--no-daemon"]), words(&["-zsh", "-i"]));
+        let sh = words(&["/bin/sh", "-c", "'/Applications/ELY Mux' agent-hook codex"]);
+        assert_eq!(served(&[tab.clone(), shell.clone()]), Some(false));
+        assert_eq!(served(&[sh, tab.clone()]), Some(false), "through a shell");
+        // As 0.180.0's daemon runs it, under the first tab's own codex.
+        let daemon = words(&["/x/bin/codex", "app-server", "--listen", "unix://"]);
+        assert_eq!(served(&[daemon, tab, shell.clone()]), Some(true));
+        let npm = words(&["node", "/x/@openai/codex/bin/codex.js", "app-server"]);
+        assert_eq!(served(&[npm]), Some(true));
+        assert_eq!(served(&[shell]), None);
+        let line = line(PANE, true, "codex", Some(true), b"{}").unwrap();
+        assert!(
+            line.ends_with("\"agent\":\"codex\",\"served\":true}\n"),
+            "{line}"
+        );
     }
 
     #[test]
     fn line_cuts_input_at_64_kib() {
         let input = vec![b'x'; 70_000];
-        let line = line(PANE, true, "claude", &input).unwrap();
+        let line = line(PANE, true, "claude", None, &input).unwrap();
         let payload = line.strip_prefix("{\"payload\":").unwrap();
         let payload = &payload[..payload.find(",\"pane\"").unwrap()];
         assert_eq!(payload.len(), 65_536);

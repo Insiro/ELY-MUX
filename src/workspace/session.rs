@@ -306,6 +306,8 @@ impl Workspace {
             bell: false,
             waiting: false,
             look: None,
+            stray: None,
+            untold: None,
             restarting: false,
             job: Default::default(),
             _events: events,

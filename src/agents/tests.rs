@@ -37,7 +37,27 @@ fn folder(name: &str) -> PathBuf {
 }
 
 fn line(agent: &str, payload: Value) -> String {
-    json!({"pane": PANE, "agent": agent, "payload": payload}).to_string()
+    served(agent, payload, json!(false))
+}
+
+/// A line of an agent its app server ran, or not.
+fn served(agent: &str, payload: Value, served: Value) -> String {
+    json!({"pane": PANE, "agent": agent, "payload": payload, "served": served}).to_string()
+}
+
+#[test]
+fn a_codex_start_its_app_server_ran_names_no_tab() {
+    // As 0.180.0's daemon spools two tabs' starts: both with the first one's `ELY_PANE`.
+    for id in [ID, "01a2b014-3c4b-7321-941e-81d7c1603725"] {
+        let start = json!({"session_id": id, "source": "startup", "cwd": "/p/app"});
+        let by = |by: Value| parse(&served("codex", start.clone(), by));
+        assert_eq!(by(json!(true)), None);
+        assert_eq!(by(Value::Null), None, "one that cannot tell");
+        let own = by(json!(false)).expect("a tab's own codex");
+        assert_eq!((own.pane.as_str(), own.id.as_str()), (PANE, id));
+    }
+    let claude = served("claude", json!({"session_id": ID}), Value::Null);
+    assert!(parse(&claude).is_some(), "claude runs its own hooks");
 }
 
 #[test]

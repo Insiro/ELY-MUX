@@ -13,6 +13,7 @@ mod herdr;
 pub mod ink;
 pub mod input;
 pub mod keys;
+pub(crate) mod lineage;
 mod links;
 #[cfg(target_os = "macos")]
 pub mod mac;

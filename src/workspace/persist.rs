@@ -416,3 +416,4 @@ mod shape;
 #[cfg(test)]
 mod tests;
 mod wake;
+pub(super) use wake::claude_mode;

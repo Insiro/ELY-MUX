@@ -323,4 +323,16 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("et.reveal.finder", "Reveal in Finder"),
     ("et.reveal.explorer", "Reveal in File Explorer"),
     ("et.reveal.manager", "Reveal in file manager"),
+    (
+        "et.claude.restart_held",
+        "{program} holds the terminal after the agent ended, so nothing was typed; end it first.",
+    ),
+    (
+        "et.codex.restart_unsure",
+        "Codex may have run elsewhere in this folder too, so this tab's session is not known and nothing was typed. Send it a message, then restart it, or quit it and resume its session yourself.",
+    ),
+    (
+        "et.claude.restart_flag",
+        "{flag} has a value this shell cannot take typed, so the agent runs on; quit it and start it again yourself.",
+    ),
 ];

@@ -1,7 +1,8 @@
 //! An agent's arguments as a restart reads and carries them.
 
 use crate::{
-    agents::{Agent, procs::agent_in},
+    agents::{Agent, ended::On, procs::agent_in},
+    projects::claude::{Mode, valid},
     sessions::Job,
 };
 
@@ -51,6 +52,7 @@ pub(in crate::workspace) const CLAUDE: Cut = Cut {
         "--agent",
         "--agents",
         "--append-system-prompt",
+        "--append-system-prompt-file",
         "--autocompact",
         "--debug-file",
         "--effort",
@@ -70,6 +72,7 @@ pub(in crate::workspace) const CLAUDE: Cut = Cut {
         "--setting-sources",
         "--settings",
         "--system-prompt",
+        "--system-prompt-file",
         "--system-prompt-snapshot",
     ],
     many: &[
@@ -110,7 +113,13 @@ pub(in crate::workspace) const CLAUDE: Cut = Cut {
 };
 
 pub(in crate::workspace) const CODEX: Cut = Cut {
-    drop: &["--last", "--all", "--cloud", "--worktree"],
+    drop: &[
+        "--last",
+        "--all",
+        "--include-non-interactive",
+        "--cloud",
+        "--worktree",
+    ],
     drop_one: &["--env"],
     drop_maybe: &[],
     one: &[
@@ -161,20 +170,32 @@ pub(in crate::workspace) fn job_of(busy: bool, job: Option<&(i32, Vec<String>)>)
 
 /// An agent's `args` without the session flags `cut` names or the prompts no flag owns; a flag's `=` form keeps its value.
 pub(in crate::workspace) fn kept(args: &[String], cut: &Cut) -> Vec<String> {
-    let mut kept = Vec::new();
+    split(args, cut).0
+}
+
+/// The flag `arg` names, and whether its value is joined to it: `--flag=value`, `-f=value` or `-fvalue`.
+fn flag_of(arg: &str) -> (&str, bool) {
+    match arg.get(..2) {
+        Some(short) if short != "--" && arg.len() > 2 => (short, true),
+        _ => (arg.split('=').next().unwrap_or_default(), arg.contains('=')),
+    }
+}
+
+/// An agent's `args` as `cut` reads them: the flags kept, and the words no flag owns.
+fn split<'a>(args: &'a [String], cut: &Cut) -> (Vec<String>, Vec<&'a str>) {
+    let (mut kept, mut words) = (Vec::new(), Vec::new());
     let mut args = args.iter().peekable();
     while let Some(arg) = args.next() {
         // What follows `--` is the program's, a prompt among it.
         if arg == "--" {
+            words.extend(args.map(String::as_str));
             break;
         }
         if !arg.starts_with('-') {
+            words.push(arg.as_str());
             continue;
         }
-        let (flag, joined) = match arg.split_once('=') {
-            Some((flag, _)) => (flag, true),
-            None => (arg.as_str(), false),
-        };
+        let (flag, joined) = flag_of(arg);
         let has = |list: &[&str]| list.contains(&flag);
         let lists = [
             cut.drop,
@@ -214,34 +235,96 @@ pub(in crate::workspace) fn kept(args: &[String], cut: &Cut) -> Vec<String> {
             }
         }
     }
-    kept
+    (kept, words)
+}
+
+/// The session a Codex of `args` no turn named is on: the one its `resume` names, or none yet; None when it took a prompt, picked its session or forked one, as its arguments do not say which.
+pub(in crate::workspace) fn codex_on(args: &[String]) -> Option<On> {
+    let (_, words) = split(args, &CODEX);
+    let last = (args.iter())
+        .take_while(|arg| *arg != "--")
+        .any(|arg| arg == "--last");
+    match words.as_slice() {
+        [] => Some(On::New),
+        ["resume", ..] if last => Some(On::Last),
+        ["resume", id, ..] if valid(id) => Some(On::Id(id.to_string())),
+        _ => None,
+    }
+}
+
+/// The flag of `kept` a value of which the shell cannot take typed, as `takes` says of each word.
+pub(in crate::workspace) fn untyped(
+    kept: &[String],
+    takes: impl Fn(&str) -> bool,
+) -> Option<String> {
+    let at = kept.iter().position(|word| !takes(word))?;
+    let flag = kept[..=at].iter().rev().find(|word| word.starts_with('-'));
+    // A name that would act as typed is not shown as it is.
+    flag.map(|flag| {
+        let (name, _) = flag_of(flag);
+        name.chars().filter(|ch| !ch.is_control()).collect()
+    })
 }
 
 /// The flags among `kept`, without their values, for the log.
 pub(in crate::workspace) fn flags(kept: &[String]) -> Vec<&str> {
     (kept.iter())
         .filter(|arg| arg.starts_with('-'))
-        .map(|arg| arg.split('=').next().unwrap_or_default())
+        .map(|arg| flag_of(arg).0)
         .collect()
 }
 
-/// What a restart runs: Claude resuming `id`, else the folder's last session, or Codex likewise.
-pub(in crate::workspace) fn line(agent: Agent, id: Option<&str>, kept: Vec<String>) -> Vec<String> {
+/// Codex's setting that resumes a session in the tab's folder.
+const HERE: &str = "tui.resume_cwd=current";
+
+/// Codex's `kept` without `HERE`, which its resume adds, however an earlier line wrote it.
+fn without_here(kept: Vec<String>) -> Vec<String> {
+    let mut left: Vec<String> = Vec::new();
+    for arg in kept {
+        let after = matches!(left.last().map(String::as_str), Some("-c" | "--config"));
+        let joined = (arg.strip_prefix("--config=").or(arg.strip_prefix("-c")))
+            .is_some_and(|value| value.strip_prefix('=').unwrap_or(value) == HERE);
+        if after && arg == HERE {
+            left.pop();
+        } else if !joined {
+            left.push(arg);
+        }
+    }
+    left
+}
+
+/// What a restart runs: Claude resuming the session `on`, or starting it as `mode` says no turn was kept; Codex likewise, `mode` aside.
+pub(in crate::workspace) fn line(
+    agent: Agent,
+    on: &On,
+    mode: Mode,
+    kept: Vec<String>,
+) -> Vec<String> {
     let mut line = vec![agent.word().to_string()];
-    line.extend(kept);
-    let tail: &[&str] = match (agent, id) {
-        (Agent::Claude, Some(id)) => &["--resume", id],
-        (Agent::Claude, None) => &["--continue"],
-        (Agent::Codex, Some(id)) => &["-c", "tui.resume_cwd=current", "resume", id],
-        (Agent::Codex, None) => &["-c", "tui.resume_cwd=current", "resume", "--last"],
+    line.extend(match (agent, on) {
+        (Agent::Codex, On::Id(_) | On::Last) => without_here(kept),
+        _ => kept,
+    });
+    let tail: &[&str] = match (agent, on) {
+        (Agent::Claude, On::Id(id)) if mode == Mode::New => &["--session-id", id],
+        (Agent::Claude, On::Id(id)) => &["--resume", id],
+        (Agent::Claude, On::Last) => &["--continue"],
+        (Agent::Codex, On::Id(id)) => &["-c", HERE, "resume", id],
+        (Agent::Codex, On::Last) => &["-c", HERE, "resume", "--last"],
+        (_, On::New) => &[],
     };
     line.extend(tail.iter().map(|word| word.to_string()));
     line
 }
 
-/// A tab's own `claude` arguments again, resuming `id`, else continuing.
-pub(in crate::workspace) fn respawned(args: &[String], id: Option<&str>) -> Vec<String> {
-    let mut line = line(Agent::Claude, id, kept(args, &CLAUDE));
+/// A tab's own `claude` arguments again, resuming `id`, or starting it as `mode` says, else continuing.
+pub(in crate::workspace) fn respawned(
+    args: &[String],
+    id: Option<&str>,
+    mode: Mode,
+) -> Vec<String> {
+    let on = id.map_or(On::Last, |id| On::Id(id.to_string()));
+    let mut line = line(Agent::Claude, &on, mode, kept(args, &CLAUDE));
     line.remove(0);
     line
 }

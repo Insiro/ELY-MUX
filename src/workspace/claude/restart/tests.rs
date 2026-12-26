@@ -1,4 +1,4 @@
-use super::*;
+use super::{args::codex_on, *};
 
 const ID: &str = "6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b";
 
@@ -124,12 +124,22 @@ fn codex_keeps_its_flags_but_its_resume() {
 #[test]
 fn the_line_resumes_by_id_else_continues() {
     let flags = strings(&["--model", "opus"]);
-    let line_by_id = line(Agent::Claude, Some(ID), flags.clone());
+    let line_by_id = line(
+        Agent::Claude,
+        &On::Id(ID.into()),
+        Mode::Resume,
+        flags.clone(),
+    );
     let wanted = ["claude", "--model", "opus", "--resume", ID];
     assert_eq!(line_by_id, strings(&wanted));
-    let last = line(Agent::Claude, None, flags);
+    let last = line(Agent::Claude, &On::Last, Mode::Resume, flags);
     assert_eq!(last, strings(&["claude", "--model", "opus", "--continue"]));
-    let codex = line(Agent::Codex, Some(ID), strings(&["--yolo"]));
+    let codex = line(
+        Agent::Codex,
+        &On::Id(ID.into()),
+        Mode::Resume,
+        strings(&["--yolo"]),
+    );
     let wanted = [
         "codex",
         "--yolo",
@@ -158,8 +168,8 @@ fn a_tab_s_own_claude_resumes_without_its_old_session_flags() {
         "--session-id=z",
     ]);
     let wanted = ["--model", "opus", "--verbose", "--resume", ID];
-    assert_eq!(respawned(&args, Some(ID)), strings(&wanted));
-    let bare = respawned(&[], None);
+    assert_eq!(respawned(&args, Some(ID), Mode::Resume), strings(&wanted));
+    let bare = respawned(&[], None, Mode::Resume);
     assert_eq!(bare, strings(&["--continue"]));
 }
 
@@ -181,4 +191,96 @@ fn an_unlisted_flag_stays_a_switch_only_before_a_flag_or_the_end() {
 fn everything_after_a_double_dash_goes() {
     let args = strings(&["--verbose", "--", "--model", "opus", "a prompt"]);
     assert_eq!(kept(&args, &CLAUDE), strings(&["--verbose"]));
+}
+
+#[test]
+fn a_session_without_a_turn_starts_under_its_id_again() {
+    let flags = strings(&["--model", "opus"]);
+    let wanted = ["claude", "--model", "opus", "--session-id", ID];
+    assert_eq!(
+        line(Agent::Claude, &On::Id(ID.into()), Mode::New, flags.clone()),
+        strings(&wanted),
+        "claude finds no conversation to resume"
+    );
+    assert_eq!(
+        respawned(&flags, Some(ID), Mode::New),
+        strings(&wanted[1..])
+    );
+}
+
+#[test]
+fn prompt_files_stay_and_a_picker_s_flag_goes() {
+    let args = strings(&["--append-system-prompt-file", "/x/p.md", "fix it"]);
+    assert_eq!(kept(&args, &CLAUDE), args[..2]);
+    let args = strings(&["--yolo", "resume", "--include-non-interactive", ID]);
+    assert_eq!(kept(&args, &CODEX), strings(&["--yolo"]));
+}
+
+#[test]
+fn a_codex_without_a_turn_is_on_the_session_its_line_names_or_on_none() {
+    let on = |args: &[&str]| codex_on(&strings(args));
+    assert_eq!(on(&[]), Some(On::New));
+    assert_eq!(on(&["-m", "o3", "--yolo"]), Some(On::New));
+    let id = Some(On::Id(ID.into()));
+    assert_eq!(on(&["-c", "tui.resume_cwd=current", "resume", ID]), id);
+    assert_eq!(on(&["resume", "--cd", "/x", ID, "go on"]), id);
+    assert_eq!(on(&["resume", "--last"]), Some(On::Last));
+    assert_eq!(on(&["resume", "--last", "go on"]), Some(On::Last));
+    for unsaid in [
+        &["resume"][..],
+        &["resume", "a name"],
+        &["fork", ID],
+        &["fix the bug"],
+        &["--", "--last"],
+    ] {
+        assert_eq!(on(unsaid), None, "{unsaid:?}");
+    }
+    let new = line(Agent::Codex, &On::New, Mode::Resume, strings(&["--yolo"]));
+    assert_eq!(new, strings(&["codex", "--yolo"]), "no other's last");
+}
+
+#[test]
+fn a_value_no_shell_takes_typed_is_told_by_its_flag_alone() {
+    let posix = |word: &str| !word.contains('\n');
+    let cmd = |word: &str| !word.contains(['\n', '%', '!', '"']);
+    let args = strings(&["--model", "opus", "--append-system-prompt", "a\nsecret"]);
+    let flag = Some("--append-system-prompt".to_string());
+    assert_eq!(untyped(&args, posix), flag);
+    let args = strings(&["--verbose", "--settings={\"a\":\"100%\"}"]);
+    assert_eq!(untyped(&args, posix), None);
+    assert_eq!(untyped(&args, cmd), Some("--settings".to_string()));
+}
+
+#[test]
+fn a_short_flag_s_joined_value_is_its_own() {
+    let args = strings(&["-mo3", "-C../x", "-cmodel_x=1", "resume", ID]);
+    assert_eq!(kept(&args, &CODEX), args[..3]);
+    assert_eq!(codex_on(&args), Some(On::Id(ID.into())));
+    assert_eq!(flags(&args[..3]), ["-m", "-C", "-c"], "no value is logged");
+    let args = strings(&["-rpicked", "--verbose"]);
+    assert_eq!(kept(&args, &CLAUDE), args[1..]);
+}
+
+#[test]
+fn a_codex_restarted_again_runs_the_same_line() {
+    let again = |line_was: &[String], on: &On| {
+        line(Agent::Codex, on, Mode::Resume, kept(&line_was[1..], &CODEX))
+    };
+    for on in [On::Id(ID.into()), On::Last] {
+        let own = strings(&["codex", "-c", "x=y", "--yolo"]);
+        let first = again(&own, &on);
+        let here = ["-c", "tui.resume_cwd=current"];
+        assert_eq!(first[..6], [&own[..], &strings(&here)].concat());
+        assert_eq!(again(&first, &on), first);
+        for joined in [
+            "-ctui.resume_cwd=current",
+            "-c=tui.resume_cwd=current",
+            "--config=tui.resume_cwd=current",
+        ] {
+            let joined = strings(&["codex", "-c", "x=y", joined, "--yolo"]);
+            assert_eq!(again(&joined, &on), first);
+        }
+        let other = strings(&["codex", "-c", "tui.resume_cwd=session"]);
+        assert_eq!(again(&other, &on)[..3], other, "the user's own stays");
+    }
 }

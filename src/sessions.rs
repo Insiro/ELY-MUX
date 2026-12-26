@@ -70,6 +70,10 @@ pub struct Session {
     pub waiting: bool,
     /// The look its mark shows, and since when.
     pub look: Option<(Look, Instant)>,
+    /// The Codex process whose turn may have gone to no tab, so its session is not known.
+    pub stray: Option<u32>,
+    /// Its Codex while no turn told the session.
+    pub untold: Option<crate::agents::untold::Untold>,
     /// A restart of its agent is under way.
     pub restarting: bool,
     /// What its busy shell's job was last read to run, at which count of ends and when.

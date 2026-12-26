@@ -132,6 +132,7 @@ pub(super) fn hand(
     };
     session.agent_folder = started.cwd;
     session.source = from;
+    session.stray = None;
     true
 }
 

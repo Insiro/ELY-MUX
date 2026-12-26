@@ -16,6 +16,7 @@ use crate::{projects::claude, term::Launch};
 
 pub mod claude_pid;
 pub mod codex;
+pub mod ended;
 pub mod hook;
 pub mod install;
 pub mod pair;
@@ -24,6 +25,7 @@ pub mod rollouts;
 mod spool;
 #[cfg(test)]
 mod tests;
+pub mod untold;
 
 pub use spool::Spool;
 
@@ -93,6 +95,12 @@ pub fn parse(line: &str) -> Option<Started> {
     let id = payload.get("session_id").and_then(Value::as_str)?;
     if !claude::valid(id) || !claude::valid(pane) {
         log::warn!("agents: a {agent:?} start names no session or tab id; it is dropped");
+        return None;
+    }
+    // Codex's app server runs every tab's hook with the variables of the tab that began it.
+    let served = line.get("served").and_then(Value::as_bool);
+    if agent == Agent::Codex && served != Some(false) {
+        log::info!("agents: Codex {id} may be any tab's, served {served:?}; its rollout tells");
         return None;
     }
     let cwd = payload

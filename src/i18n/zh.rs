@@ -292,7 +292,7 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("et.claude.restart_failed", "无法重启会话"),
     (
         "et.claude.restart_slow",
-        "智能体在 {seconds} 秒内未退出，因此未启动任何内容；它可能仍在运行。",
+        "智能体在 {seconds} 秒内未退出，因此未输入任何内容；它的退出钩子可能仍在运行。",
     ),
     (
         "et.claude.restart_none",
@@ -309,7 +309,7 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("et.claude.restart_running", "此标签页的重启已在进行中。"),
     (
         "et.claude.restart_not_prompt",
-        "智能体结束后 Shell 未回到提示符，因此未输入任何内容。",
+        "智能体已结束，但 Shell 仍在运行命令或其提示符在等待输入，因此未输入任何内容；请先结束它。",
     ),
     ("et.projects.others", "其他"),
     ("et.projects.title", "项目"),
